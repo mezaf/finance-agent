@@ -7,13 +7,19 @@ Converts the raw PDF into a normalized statement extraction payload containing:
   - upcoming_installments[]
 """
 
+from __future__ import annotations
+
 import base64
 import json
 import os
 import re
 
-from google import genai
-from google.genai import types
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:  # pragma: no cover - optional when not running LLM PDF extraction
+    genai = None
+    types = None
 
 MODEL_NAME = "gemini-3.5-flash"
 SPEC_DIR = os.path.join(os.path.dirname(__file__), "specs")
@@ -24,6 +30,8 @@ _client: genai.Client | None = None
 def get_client() -> genai.Client:
     global _client
     if _client is None:
+        if genai is None:
+            raise ImportError("google-genai is required for Task 1 PDF extraction")
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
             raise ValueError("GEMINI_API_KEY environment variable is missing")
