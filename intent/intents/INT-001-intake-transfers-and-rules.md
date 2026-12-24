@@ -1,6 +1,6 @@
 # INT-001: Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules
 
-- **Status**: `approved`
+- **Status**: `in_progress`
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`

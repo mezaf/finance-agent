@@ -45,7 +45,8 @@ When a specialist role completes work, it reports back to `project-manager` with
 ## 4. Branching, Review & Deployment Policy
 
 - **Default Branch (`main`) = Deployment**: Treat every merge into `main` as a production deployment until a dedicated release/deploy pipeline is introduced.
-- **Branch-Per-Change Rule**: Never commit new feature, refactor, or fix work directly to `main`. Create a dedicated descriptive branch per intent/change (e.g., `intent/int-001-intake-transfers` or `phase-1/int-001-002`).
+- **Branch-Per-Change Naming Rule**: Never commit new feature, refactor, or fix work directly to `main`. Use `phase-<P>/int-<XXX>-c<C>-<short-slug>` (e.g., `phase-1/int-001-c1-intake-transfers-rules`). Increment `c<C>` (`c2`, `c3`, ...) for follow-up cycles on an intent after prior deployment.
+- **Commit Messages**: Keep commit messages **explicit and short** (single clear conventional-commit line, e.g., `feat(db): add user_version migrations and rules table`).
 - **Mandatory User Review Before Merge**: Every branch must pass `qa-verifier` checks and be reviewed and explicitly approved by the user before merging to `main`.
 - **No Unapproved Merges or Pushes to `main`**: Agents must never merge to `main` (or push directly to `origin/main`) without explicit user authorization.
 
