@@ -8,38 +8,80 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent
+for _path in (str(ROOT_DIR), str(APP_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+load_dotenv(ROOT_DIR / ".env")
+load_dotenv()
+
 # Configure verbose debugging & structured logging
 logging.basicConfig(
     level=logging.DEBUG,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)]
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger("web_app")
 
-from processor import (
-    get_all_chart_data,
-    get_analysis_data,
-    get_dashboard_summary,
-    get_recent_transactions,
-    get_uploaded_pdf_info,
-    init_db,
-    process_uploaded_pdf,
-    save_uploaded_pdf,
-)
-from chat import simple_intent_matches
+if __package__:
+    from .processor import (
+        PROCESSED_FOLDER,
+        UPLOAD_FOLDER,
+        apply_category_rules,
+        create_category_rule_entry,
+        get_all_chart_data,
+        get_analysis_data,
+        get_category_rules,
+        get_dashboard_summary,
+        get_recent_transactions,
+        get_transactions,
+        get_uploaded_pdf_info,
+        init_db,
+        override_transaction,
+        process_uploaded_pdf,
+        remove_category_rule,
+        save_uploaded_pdf,
+    )
+    from .chat import simple_intent_matches
+else:
+    from processor import (
+        PROCESSED_FOLDER,
+        UPLOAD_FOLDER,
+        apply_category_rules,
+        create_category_rule_entry,
+        get_all_chart_data,
+        get_analysis_data,
+        get_category_rules,
+        get_dashboard_summary,
+        get_recent_transactions,
+        get_transactions,
+        get_uploaded_pdf_info,
+        init_db,
+        override_transaction,
+        process_uploaded_pdf,
+        remove_category_rule,
+        save_uploaded_pdf,
+    )
+    from chat import simple_intent_matches
 
-load_dotenv()
+UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+PROCESSED_FOLDER.mkdir(parents=True, exist_ok=True)
 
-UPLOAD_FOLDER = os.environ.get("UPLOAD_FOLDER", "uploaded_pdfs")
-Path(UPLOAD_FOLDER).mkdir(parents=True, exist_ok=True)
-Path(UPLOAD_FOLDER, "processed").mkdir(parents=True, exist_ok=True)
-
-app = Flask(__name__, static_folder="frontend_static", static_url_path="/")
-app.debug = True
+app = Flask(__name__, static_folder=str(APP_DIR / "frontend_static"), static_url_path="/")
+app.debug = os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes")
 CORS(app)
-app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_MB", "50")) * 1024 * 1024
 
 init_db()
+
+
+def _parse_query_bool(raw: str | None) -> bool:
+    if raw is None:
+        return False
+    return raw.strip().lower() in ("1", "true", "yes")
 
 
 @app.before_request
@@ -136,8 +178,114 @@ def summary():
 
 @app.route("/api/transactions", methods=["GET"])
 def transactions():
-    limit = int(request.args.get("limit", 20))
-    return jsonify(get_recent_transactions(limit=limit))
+    raw_limit = request.args.get("limit", "20")
+    raw_offset = request.args.get("offset", "0")
+    try:
+        limit = max(1, min(int(raw_limit), 500))
+        offset = max(0, int(raw_offset))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit and offset must be valid integers."}), 400
+
+    uncategorized_only = _parse_query_bool(request.args.get("uncategorized"))
+    category = (request.args.get("category") or "").strip() or None
+    account_type = (request.args.get("account_type") or "").strip() or None
+    bank = (request.args.get("bank") or "").strip() or None
+
+    rows = get_transactions(
+        limit=limit,
+        offset=offset,
+        uncategorized_only=uncategorized_only,
+        category=category,
+        account_type=account_type,
+        bank=bank,
+    )
+    return jsonify(rows)
+
+
+@app.route("/api/transactions/<int:txn_id>", methods=["PATCH"])
+def patch_transaction(txn_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+
+    try:
+        updated = override_transaction(txn_id, data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during PATCH /api/transactions/{txn_id}: {exc}")
+        return jsonify({"error": f"Failed to update transaction: {str(exc)}"}), 500
+
+    if updated is None:
+        return jsonify({"error": f"Transaction {txn_id} not found."}), 404
+
+    return jsonify({
+        "transaction": updated,
+        "charts": get_all_chart_data(),
+    }), 200
+
+
+@app.route("/api/category_rules", methods=["GET"])
+def list_category_rules_route():
+    return jsonify(get_category_rules(enabled_only=False)), 200
+
+
+@app.route("/api/category_rules", methods=["POST"])
+def create_category_rule_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+
+    try:
+        result = create_category_rule_entry(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/category_rules: {exc}")
+        return jsonify({"error": f"Failed to create category rule: {str(exc)}"}), 500
+
+    if "applied" in result:
+        result["charts"] = get_all_chart_data()
+
+    return jsonify(result), 201
+
+
+@app.route("/api/category_rules/<int:rule_id>", methods=["DELETE"])
+def delete_category_rule_route(rule_id):
+    try:
+        deleted = remove_category_rule(rule_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/category_rules/{rule_id}: {exc}")
+        return jsonify({"error": f"Failed to delete category rule: {str(exc)}"}), 500
+
+    if not deleted:
+        return jsonify({"error": f"Category rule {rule_id} not found."}), 404
+
+    return jsonify({"deleted": True, "id": rule_id}), 200
+
+
+@app.route("/api/category_rules/apply", methods=["POST"])
+def apply_category_rules_route():
+    data = request.get_json(silent=True)
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+
+    uncategorized_only = data.get("uncategorized_only", True)
+    if not isinstance(uncategorized_only, bool):
+        return jsonify({"error": "uncategorized_only must be a boolean."}), 400
+
+    try:
+        stats = apply_category_rules(uncategorized_only=uncategorized_only, reembed=True)
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/category_rules/apply: {exc}")
+        return jsonify({"error": f"Failed to apply category rules: {str(exc)}"}), 500
+
+    return jsonify({
+        "applied": stats,
+        "charts": get_all_chart_data(),
+    }), 200
 
 
 @app.route("/api/analysis", methods=["GET"])
@@ -174,6 +322,8 @@ def serve_pdf(file_id):
 
         logger.info(f"Serving PDF file: {info['file_name']} from {file_path}")
         return send_file(file_path, as_attachment=True)
+    except FileNotFoundError:
+        return jsonify({"error": "Uploaded PDF not found."}), 404
     except Exception as exc:
         logger.exception(f"Exception during serve_pdf for file_id={file_id}: {exc}")
         return jsonify({"error": "Failed to retrieve the PDF file."}), 500
@@ -186,12 +336,15 @@ def source_pdf():
         return jsonify({"error": "Source filename is required."}), 400
 
     safe_name = Path(requested).name
-    project_root = Path(__file__).resolve().parent.parent
-    roots = [
-        project_root / "local_processed",
-        project_root / "uploaded_pdfs",
-        project_root / "uploaded_pdfs" / "processed",
-    ]
+    roots = list(
+        dict.fromkeys([
+            ROOT_DIR / "local_processed",
+            UPLOAD_FOLDER,
+            PROCESSED_FOLDER,
+            ROOT_DIR / "uploaded_pdfs",
+            ROOT_DIR / "uploaded_pdfs" / "processed",
+        ])
+    )
     matches = []
     for root in roots:
         if root.is_file():
@@ -216,5 +369,9 @@ def serve_static(path):
 
 
 if __name__ == "__main__":
-    logger.info("Starting Flask application with DEBUG=True...")
-    app.run(debug=True, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+    host = os.environ.get("FLASK_HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", 5000))
+    debug = os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes")
+    logger.info(f"Starting Flask application on {host}:{port} (debug={debug})...")
+    app.run(debug=debug, host=host, port=port)
+
