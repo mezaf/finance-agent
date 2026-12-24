@@ -1,11 +1,3 @@
-# Web Application Dependencies
-Flask>=3.0
-flask-cors>=4.0
-python-dotenv>=1.0
-google-genai
-sqlite-vec
-sentence-transformers
-pypdf
-google-api-python-client
-google-auth-httplib2
-google-auth-oauthlib
+# Web Application Dependencies (canonical pinned versions live in root requirements.txt — INV-11)
+-r ../requirements.txt
+
