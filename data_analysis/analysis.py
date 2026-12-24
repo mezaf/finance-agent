@@ -19,14 +19,21 @@ import os
 import re
 import unicodedata
 from datetime import datetime
-from google import genai
+from typing import Any
+
+try:
+    from google import genai
+except ImportError:
+    genai = None
 
 MODEL_NAME = "gemini-3.5-flash"
-_client: genai.Client | None = None
+_client: Any = None
 
 
-def get_client() -> genai.Client | None:
+def get_client() -> Any:
     global _client
+    if genai is None:
+        return None
     if _client is None:
         api_key = os.environ.get("GEMINI_API_KEY")
         if api_key:
