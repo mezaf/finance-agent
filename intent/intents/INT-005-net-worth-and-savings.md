@@ -1,0 +1,46 @@
+# INT-005: Liquid + Investments − Debt Net Worth & Savings Rate
+
+- **Status**: `proposed`
+- **Phase**: Phase 3 — Debt & Net Worth Visibility
+- **Depends On**: `INT-002`, `INT-004`
+- **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
+- **Owner Roles**: `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+- **Verifier**: `qa-verifier`
+
+---
+
+## User Outcome
+Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time via fast monthly balance snapshots (bank accounts, wallets, USD cash, FCI, Plazo Fijo, brokers/CEDEARs, crypto minus all debt), without illiquid asset clutter.
+
+---
+
+## Behavioral Contract
+
+### 1. Storage (`db-architect`)
+- Create `balance_snapshots(id, account_id FK, as_of_date, balance, currency, source)` where `source` is `'statement'` or `'manual'`.
+- Ensure every `accounts` row has `asset_class IN ('liquid', 'investment', 'liability')`.
+
+### 2. Analytics (`analytics-specialist`)
+- Compute **Net Worth Snapshot & Timeline** using latest `balance_snapshots` per account on or before each month-end (`INV-07`):
+  - `liquid_assets` (checking, savings, wallets, cash)
+  - `investment_assets` (FCI, Plazo Fijo, broker/CEDEARs, crypto)
+  - `total_debt` (from `INT-004`: card balances + remaining cuotas + manual/UVA loans)
+  - `net_worth = liquid_assets + investment_assets − total_debt`
+- Return native ARS & USD breakdowns side-by-side plus unified values when the UI FX toggle is enabled (`INV-01`).
+- Compute month-over-month Net Worth delta and pair it with monthly Savings Rate from `INT-003`.
+
+### 3. API & UI (`backend-api-engineer`, `ui-ux-expert`)
+- Expose `GET/POST/PUT/DELETE /api/accounts`, `GET/POST/DELETE /api/balance_snapshots`, and `GET /api/net_worth?convert_to=...`.
+- Provide a **Monthly Balance Check-In** UI (pre-filled with last month's accounts so updating balances takes ~2 minutes) and a Plotly.js Net Worth over time stacked area/line chart.
+
+---
+
+## Non-Goals
+- No illiquid real-estate or vehicle valuation tracking.
+- No live brokerage/crypto market price scraping (manual snapshots keep the app free and deterministic).
+
+---
+
+## Verification Criteria (`tests/intent_evals/`)
+1. Given Liquid (`1,000 USD` + `500,000 ARS`), Investments (`3,000 USD`), and Debt (`1,000,000 ARS` including a UVA loan) at `fx = 1,000 ARS/USD`: Net Worth unified in USD equals `1,000 + 500 + 3,000 - 1,000 = 3,500 USD` (`INV-01`, `INV-04`).
+2. Multiple balance snapshots for the same account within one month use only the latest snapshot on or before month-end (`INV-07`).

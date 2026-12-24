@@ -1,0 +1,41 @@
+# INT-003: Unified Cash Flow & 20/70/10 Budgeting
+
+- **Status**: `proposed`
+- **Phase**: Phase 2 — Budget & Cash Flow Control
+- **Depends On**: `INT-001`, `INT-002`
+- **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
+- **Owner Roles**: `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+- **Verifier**: `qa-verifier`
+
+---
+
+## User Outcome
+Establish a concrete monthly 20/70/10 budget anchored to real monthly Net Income (combining bank statements and manual entries), track actual vs. budget across every macro group and category, and see remaining monthly allowance in real time.
+
+---
+
+## Behavioral Contract
+
+### 1. Storage (`db-architect`)
+- Create `budget_targets(id, month, scope_type, scope_name, target_amount, currency)` where `month` is `'YYYY-MM'` or `'default'`.
+- Support manual cash-flow entries in `transactions` (`source_file_id = 'manual'`) for salary/freelance income or cash/fixed expenses not present in PDFs.
+
+### 2. Analytics (`analytics-specialist`)
+- Remove the legacy `account_type = 'tdc'` lock from budget & cash-flow aggregations so both bank accounts (`account`/`checking`/`savings`/`wallet`) and credit cards (`tdc`) contribute to cash flow, while `flow_type = 'transfer'` remains strictly excluded (`INV-03`).
+- Compute monthly **Cash Flow Summary**: `net_income`, `total_expenses`, `net_savings`, and `savings_rate` (native ARS & USD + optional FX-toggled unified view).
+- Compute **Budget vs. Actual**: compare actual spend against `budget_targets` (and 70%/20%/10% of monthly Net Income when no explicit category override is set), returning `target`, `actual`, `remaining`, `pct_used`, and `burn_status` (`on_track | watch | over_budget`).
+
+### 3. API & UI (`backend-api-engineer`, `ui-ux-expert`)
+- Expose `GET /api/budget?month=YYYY-MM&convert_to=...`, `POST/PUT/DELETE /api/budget_targets`, and `POST/DELETE /api/manual_transactions`.
+- Render **Actual vs. Budget progress bars** for the 3 macro groups and key categories, plus a quick-add form for manual income/fixed expenses and budget targets.
+
+---
+
+## Non-Goals
+- No automated bank open-banking/OAuth connections.
+
+---
+
+## Verification Criteria (`tests/intent_evals/`)
+1. Salary (`+2,000,000 ARS`, checking), rent (`-600,000 ARS`, checking), Visa supermarket (`-200,000 ARS`, tdc), and same-bank Visa payment (`-200,000 ARS` checking + `+200,000 ARS` Visa) yield: Net Income `2,000,000`, Total Expenses `800,000`, Savings Rate `60%` (`INV-03`, `INV-04`).
+2. Budget progress bars accurately reflect `actual / target` in both native and FX-converted views.

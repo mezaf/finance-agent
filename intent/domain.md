@@ -1,0 +1,74 @@
+# Canonical Financial Domain Definitions
+
+This glossary is the single authoritative definition for financial concepts across `db/`, `data_load/`, `data_analysis/`, `web_app/`, and `tests/`.
+
+---
+
+## 1. Accounts & Asset Classes
+
+| Concept | Definition |
+|---|---|
+| **Account** | A distinct financial container owned by the user, identified by `(bank, account_type, card_network, name)`. |
+| **`account_type`** | One of: `checking`, `savings`, `wallet` (e.g., Cencopay, Mercado Pago), `tdc` (credit card), `broker` (e.g., Balanz, IOL), `cash`, `crypto`, or `loan`. Legacy statements use `account` for checking/savings until mapped to a specific `account_id`. |
+| **`asset_class`** | Classification for Net Worth: `liquid` (checking, savings, wallet, cash), `investment` (FCI, Plazo Fijo, broker/CEDEARs/stocks/bonds, crypto), or `liability` (credit cards, loans). **Illiquid assets** (property, vehicles) are intentionally excluded from Net Worth. |
+
+---
+
+## 2. Transactions & Cash-Flow Semantics
+
+| Concept | Definition |
+|---|---|
+| **Transaction** | An immutable ledger movement (`flow`) with `date`, `close_date` (for credit cards), signed `amount`, native `currency`, raw `description`, `normalized_merchant`, and `flow_type`. |
+| **`flow_type`** | Strictly one of:<br>- `expense`: Outflow that reduces Net Worth.<br>- `income`: Inflow that increases Net Worth (salary, freelance, interest, dividends).<br>- `refund`: Credit offsetting an expense (bonification, chargeback, promo rebate).<br>- `transfer`: Internal movement between owned accounts, including paying a credit card.<br>- `investment_move`: Cash moving between a liquid account and an investment account (neutral to Net Worth). |
+| **Sign Convention** | Outflows/charges are **negative** (`< 0`); inflows/refunds/credits are **positive** (`> 0`). Net spend over a scope is `MAX(0, -SUM(amount))` across `flow_type IN ('expense', 'refund')` where `excluded_from_budget = 0`. |
+| **Budget Period (`YYYY-MM`)** | Credit card (`tdc`) movements belong to their statement `close_date` month (`YYYY-MM`), falling back to `date` if absent. Bank account, wallet, and manual cash-flow movements belong to their `date` month. |
+| **Same-Bank TDC Payment Rule** | A credit card is assumed to be paid from the checking/savings account at the **same bank**. Bank-side card-payment debits and card-side `"su pago"` / `"pago tarjeta"` credits are both tagged `flow_type = 'transfer'` and `excluded_from_budget = 1`, preventing double-counting as spend or income. |
+| **Owned-Account Transfer** | Any transfer between two accounts owned by the user (same-bank or cross-bank via own CUIT/CBU/CVU/name or matched opposite-sign transfer pair) is tagged `flow_type = 'transfer'` and `excluded_from_budget = 1`. |
+| **Normalized Merchant** | Canonical merchant label formed by stripping installment tags (`C.03/12`, `CUOTA 03/12`), transaction/reference codes, and branch noise while preserving raw `description` unmodified for auditability. |
+
+---
+
+## 3. Multi-Currency, FX & UVA Rates
+
+| Concept | Definition |
+|---|---|
+| **Native Currency Storage** | Transactions, balance snapshots, and upcoming installments are always stored in their **original currency** (`ARS` or `USD`, plus `UVA` for UVA-indexed loan principal). **Never convert currency during ingestion.** |
+| **Manual `fx_rates`** | User-maintained historical exchange rates (`as_of_date`, `ars_per_usd_mep`, optional `ars_per_usd_official`). Whenever conversion is requested and no exact date/month match exists, use the **last available rate** (`ORDER BY as_of_date DESC LIMIT 1`) and expose that rate + date to the UI. |
+| **UI Dual-Currency + Toggle** | The dashboard displays **both `ARS` and `USD` together** (no forced segregation) and provides a **UI toggle button** to convert values on the fly into a unified currency using the last available manual FX rate. |
+| **Manual `uva_rates`** | User-maintained UVA index values (`as_of_date`, `ars_per_uva`) used to value UVA-indexed loan principal and measure UVA indexation growth over time. |
+
+---
+
+## 4. Budgeting (20/70/10 Principle)
+
+| Macro Group | Target Share | Default Categories |
+|---|---|---|
+| **70% Needs/Fixed Pays** | 70% of Net Income | `Supermarket`, `Utilities`, `Insurance`, `Housing/Rent`, `Health`, `Taxes/Fees` |
+| **20% Savings & Invest** | 20% of Net Income | `Savings`, `Investment` |
+| **10% Leisure & Others** | 10% of Net Income | `Leisure`, `Streaming`, `Food Delivery`, `Other/Uncategorized` |
+
+- **Fixed Rule**: Food delivery (`Rappi`, `PedidosYa`, `UberEats`, etc.) is **always** `Food Delivery` (`10% Leisure & Others`).
+- **Budget Target**: Monthly limit per Macro Group and/or Category, measured against monthly Net Income (bank inflows + manual income entries).
+- **Savings Rate**: `(Monthly Net Income − Monthly Net Expenses) / Monthly Net Income`.
+
+---
+
+## 5. Debt, UVA Loans & Net Worth
+
+| Concept | Definition |
+|---|---|
+| **Net Worth** | `Liquid Assets + Investments − Total Debt` as of a snapshot date, viewable in native currency breakdown or unified via the UI FX toggle. |
+| **Balance Snapshot** | A point-in-time `stock` reading (`account_id`, `as_of_date`, `balance`, `currency`, `source: 'statement' | 'manual'`). |
+| **Total Debt** | Sum of: (1) current unpaid credit card statement balances, (2) remaining unbilled credit card installment principal (`upcoming_installments`, latest snapshot per card), and (3) manually aggregated non-card loans (`debts`). |
+| **Active Installment Plan** | A recurring credit card purchase tagged `C.xx/yy`, tracking current installment, remaining installments (`yy - xx`), monthly cuota, payoff month, and cash flow freed once paid off. |
+| **UVA-Indexed Loan** | A manually tracked loan whose remaining principal is denominated in **UVAs** (`principal_remaining` in `UVA`) with a fixed annual interest rate (`interest_rate_tna`). Its ARS balance equals `principal_remaining_uva × latest_ars_per_uva`, and its **effective cost** combines `interest + UVA indexation`. |
+| **UVA Leakage Signal** | Tracks month-over-month ARS principal/payment expansion from UVA indexation + interest, and compares UVA growth against USD MEP movement to flag when a UVA loan is getting more expensive in real USD terms. |
+
+---
+
+## 6. Money Leakage & Semantic Search
+
+| Concept | Definition |
+|---|---|
+| **Money Leakage** | Avoidable, unintended, or silently growing drains on wealth: (1) UVA loan indexation + interest drag, (2) forgotten active recurring subscriptions, (3) recurring price creep, (4) duplicate charges within 48h, (5) bank/card maintenance fees, financing interest, and USD-on-ARS FX tax perceptions, (6) `Other/Uncategorized` blind spots, and (7) high-frequency small discretionary spend (*gastos hormiga*) ranked by annualized cost. |
+| **Semantic Vector Document** | A 384-dim local `all-MiniLM-L6-v2` embedding stored in `transaction_vectors` (`sqlite-vec`), constructed from normalized merchant, raw description, category, and user notes — excluding raw numeric amounts and dates so similarity reflects meaning rather than magnitudes. |

@@ -1,0 +1,36 @@
+# Finance Agent — Intent North Star
+
+**Finance Agent** is a local-first, free-first personal finance system for Argentina designed around five user outcomes:
+1. **Load Financial Data** — reliably ingest Argentine bank statements (checking/savings + credit cards), digital wallets, and manual entries without losing or duplicating records.
+2. **Establish & Track a Budget** — anchor the **20/70/10** budget (`70% Needs/Fixed Pays`, `20% Savings & Invest`, `10% Leisure & Others`) to real monthly income across both bank accounts and credit cards.
+3. **Understand Net Worth** — measure **Liquid Assets + Investments − Debt** over time in native currencies (`ARS` / `USD`) with an on-the-fly UI FX conversion toggle.
+4. **Understand Debt** — track credit card balances, active installment plans (`cuotas`), and manually aggregated loans — with first-class **UVA-indexed loan** monitoring (`TNA + UVA indexation`).
+5. **Reduce Money Leakage** — proactively surface hidden subscriptions, price creep, UVA/interest drain, bank/card fees, USD-on-ARS FX tax perceptions, duplicate charges, uncategorized spend, and annualized *gastos hormiga*, backed by free local semantic search (`sqlite-vec`).
+
+---
+
+## Single Source of Truth
+
+This repository follows **Intent-Driven Development (IDD)** with strict **Segregation of Duties**:
+- **Domain Glossary**: [`intent/domain.md`](intent/domain.md)
+- **System Invariants**: [`intent/invariants.md`](intent/invariants.md)
+- **Agent Roles & Boundaries**: [`AGENTS.md`](AGENTS.md) and [`intent/roles/`](intent/roles/)
+- **Capability Intents**: [`intent/intents/`](intent/intents/)
+
+No code change is valid unless it maps to an approved intent in `intent/intents/` and preserves every invariant in `intent/invariants.md`.
+
+---
+
+## Active Intent Registry
+
+| ID | Title | Phase | Owner Role(s) | Status |
+|---|---|---|---|---|
+| [`INT-001`](intent/intents/INT-001-intake-transfers-and-rules.md) | Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules | Phase 1 | `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert` | `approved` |
+| [`INT-002`](intent/intents/INT-002-multicurrency-fx-and-accuracy.md) | Multi-Currency Native Storage, Manual FX Toggle & Accounting Accuracy | Phase 1 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `approved` |
+| [`INT-003`](intent/intents/INT-003-cashflow-and-budgeting.md) | Unified Cash Flow & 20/70/10 Budgeting | Phase 2 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
+| [`INT-004`](intent/intents/INT-004-debt-installments-and-uva-monitoring.md) | Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
+| [`INT-005`](intent/intents/INT-005-net-worth-and-savings.md) | Liquid + Investments − Debt Net Worth & Savings Rate | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
+| [`INT-006`](intent/intents/INT-006-money-leakage-and-semantic-search.md) | Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`) | Phase 4 | `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
+| [`INT-007`](intent/intents/INT-007-dashboard-ux-and-workspace-hygiene.md) | Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene | Phase 4 | `backend-api-engineer`, `ui-ux-expert`, `qa-verifier` | `proposed` |
+
+> Status lifecycle: `proposed` → `approved` → `in_progress` → `verified` (only `qa-verifier` evidence can promote an intent to `verified`).

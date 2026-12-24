@@ -1,8 +1,8 @@
 # Finance Agent Web App
 
-This folder contains the Flask + React web application for the Finance Agent project.
+This folder contains the Flask backend and static frontend (`web_app/frontend_static/`) for the Finance Agent project.
 
-## Running the backend
+## Running the application
 
 From the project root:
 
@@ -12,20 +12,15 @@ export FLASK_APP=web_app/app.py
 flask run
 ```
 
-## Running the frontend
-
-From `web_app/frontend`:
-
-```bash
-npm install
-npm start
-```
-
-The frontend is designed to talk to the Flask backend on `/api` endpoints.
+Flask serves `web_app/frontend_static/index.html` directly at `/` — no separate Node.js or React build step is required. The static dashboard communicates with the Flask backend via `/api/*` endpoints.
 
 ## Notes
 
-- Uploaded PDFs are stored in `web_app/uploaded_pdfs`.
-- Processed uploads are moved to `web_app/uploaded_pdfs/processed`.
-- The backend reuses the existing statement ingestion and categorization modules.
-- The React app includes a dashboard with interactive chart foundations and a chat panel for LLM-based interaction.
+- Uploaded PDFs are stored in `uploaded_pdfs` (configurable via `UPLOAD_FOLDER`).
+- Processed uploads are moved to `uploaded_pdfs/processed`.
+- The backend reuses the existing statement ingestion, categorization, and analysis modules.
+- The frontend (`web_app/frontend_static/index.html`) uses vanilla HTML/CSS/JS and Plotly.js for interactive charts, PDF statement upload, and the Finance Assistant side panel.
+
+## Governance
+
+All changes to this web application follow the project's Intent-Driven Development (IDD) workflow and role ownership rules defined in the root [`INTENT.md`](../INTENT.md) and [`AGENTS.md`](../AGENTS.md).
