@@ -25,7 +25,7 @@ No code change is valid unless it maps to an approved intent in `intent/intents/
 
 | ID | Title | Phase | Owner Role(s) | Status |
 |---|---|---|---|---|
-| [`INT-001`](intent/intents/INT-001-intake-transfers-and-rules.md) | Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules | Phase 1 | `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` |
+| [`INT-001`](intent/intents/INT-001-intake-transfers-and-rules.md) | Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules | Phase 1 | `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-002`](intent/intents/INT-002-multicurrency-fx-and-accuracy.md) | Multi-Currency Native Storage, Manual FX Toggle & Accounting Accuracy | Phase 1 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `approved` |
 | [`INT-003`](intent/intents/INT-003-cashflow-and-budgeting.md) | Unified Cash Flow & 20/70/10 Budgeting | Phase 2 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
 | [`INT-004`](intent/intents/INT-004-debt-installments-and-uva-monitoring.md) | Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
