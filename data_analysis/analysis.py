@@ -3,18 +3,21 @@ data_analysis/analysis.py — Data Analysis Middleware.
 
 Sits between the database (relational + vector store) and the UI dashboard.
 Never modifies data — only queries, aggregates, and shapes it into UI-ready JSON.
-Exclusively focuses on Credit Card ('tdc') statement data for budget analysis.
 
-TIER 1: Layout Queries (100% deterministic SQL, no LLM reasoning)
+TIER 1: Layout & Budgeting Queries (100% deterministic SQL, no LLM reasoning)
   - get_monthly_expenses()
   - get_macro_groups()
   - get_category_sunburst()
   - get_installments()
+  - get_cash_flow_summary()
+  - get_budget_status()
 
 TIER 2: Natural-Language Insight Queries (Hybrid SQL + vector + LLM judgment)
   - query_insights()
+  - answer_chat_query()
 """
 
+import calendar
 import math
 import os
 import re
@@ -23,7 +26,7 @@ import unicodedata
 from datetime import datetime
 from typing import Any
 
-from db.db import get_latest_fx_rate
+from db.db import get_latest_fx_rate, list_budget_targets
 
 try:
     from google import genai
@@ -32,6 +35,30 @@ except ImportError:
 
 MODEL_NAME = "gemini-3.5-flash"
 SUPPORTED_CURRENCIES = ("ARS", "USD")
+VALID_ACCOUNT_SCOPES = ("all", "tdc")
+BUDGET_MONTH_EXPR = (
+    "strftime('%Y-%m', CASE WHEN account_type = 'tdc' THEN COALESCE(close_date, date) ELSE date END)"
+)
+CANONICAL_MACRO_GROUPS: tuple[tuple[str, float], ...] = (
+    ("70% Needs/Fixed Pays", 70.0),
+    ("20% Savings & Invest", 20.0),
+    ("10% Leisure & Others", 10.0),
+)
+DEFAULT_CATEGORY_MACRO_MAP: dict[str, str] = {
+    "Supermarket": "70% Needs/Fixed Pays",
+    "Utilities": "70% Needs/Fixed Pays",
+    "Insurance": "70% Needs/Fixed Pays",
+    "Housing/Rent": "70% Needs/Fixed Pays",
+    "Health": "70% Needs/Fixed Pays",
+    "Taxes/Fees": "70% Needs/Fixed Pays",
+    "Savings": "20% Savings & Invest",
+    "Investment": "20% Savings & Invest",
+    "Leisure": "10% Leisure & Others",
+    "Streaming": "10% Leisure & Others",
+    "Food Delivery": "10% Leisure & Others",
+    "Other/Uncategorized": "10% Leisure & Others",
+}
+_ISO_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 _client: Any = None
 
 
@@ -147,6 +174,66 @@ def convert_amount(
 
 
 # =====================================================================
+# Shared Scope & Period Helpers
+# =====================================================================
+
+def _normalize_account_scope(account_scope: str | None) -> str:
+    if account_scope is None:
+        return "all"
+    if not isinstance(account_scope, str):
+        raise ValueError(f"Unsupported account_scope: {account_scope!r}")
+    cleaned = account_scope.strip().lower()
+    if cleaned not in VALID_ACCOUNT_SCOPES:
+        raise ValueError(
+            f"Unsupported account_scope '{account_scope}'. Expected one of: {', '.join(VALID_ACCOUNT_SCOPES)}."
+        )
+    return cleaned
+
+
+def _validate_month_filter(month: str | None) -> str | None:
+    if month is None:
+        return None
+    if not isinstance(month, str):
+        raise ValueError(f"month must be a YYYY-MM string, got {month!r}")
+    cleaned = month.strip()
+    if cleaned == "":
+        return None
+    if not _ISO_MONTH_RE.match(cleaned):
+        raise ValueError(f"Invalid month '{month}'. Expected YYYY-MM.")
+    try:
+        datetime.strptime(cleaned, "%Y-%m")
+    except ValueError as exc:
+        raise ValueError(f"Invalid calendar month '{month}'. Expected YYYY-MM.") from exc
+    return cleaned
+
+
+def _compute_savings_rate(income: float, net_savings: float) -> float | None:
+    if income <= 0.0:
+        return None
+    return round((net_savings / income) * 100.0, 2)
+
+
+def _evaluate_burn_status(
+    macro_group: str,
+    target: float | None,
+    pct_used: float | None,
+) -> str:
+    if target is None or pct_used is None:
+        return "no_target"
+    if macro_group == "20% Savings & Invest":
+        if pct_used >= 100.0:
+            return "on_track"
+        if pct_used >= 70.0:
+            return "watch"
+        return "behind"
+    if pct_used > 100.0:
+        return "over_budget"
+    if pct_used >= 80.0:
+        return "watch"
+    return "on_track"
+
+
+# =====================================================================
 # TIER 1: Layout Queries (deterministic, no LLM reasoning)
 # =====================================================================
 
@@ -155,27 +242,31 @@ def get_monthly_expenses(
     month: str | None = None,
     macro_group: str | None = None,
     convert_to: str | None = None,
+    account_scope: str = "all",
 ) -> dict:
     """
     Tier 1 Function: get_monthly_expenses()
-    Groups TDC credit card net spend (expenses netted with refunds) by close_date month
-    and native currency, optionally converting via the latest manual FX rate.
+    Groups net spend (expenses netted with refunds) by canonical budget month
+    and native currency across all accounts (or TDC-only when account_scope='tdc'),
+    optionally converting via the latest manual FX rate.
     """
+    scope = _normalize_account_scope(account_scope)
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
 
-    query = """
-        SELECT strftime('%Y-%m', COALESCE(close_date, date)) AS month_key,
+    query = f"""
+        SELECT {BUDGET_MONTH_EXPR} AS month_key,
                UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
                MAX(0.0, ROUND(-SUM(amount), 2)) AS total
         FROM transactions
         WHERE excluded_from_budget = 0
-          AND account_type = 'tdc'
           AND COALESCE(category, '') != 'Payment'
           AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
     """
     params: list[Any] = []
+    if scope == "tdc":
+        query += " AND account_type = 'tdc'"
     if month:
-        query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
+        query += f" AND {BUDGET_MONTH_EXPR} = ?"
         params.append(month)
     if macro_group:
         query += " AND macro_group = ?"
@@ -220,6 +311,7 @@ def get_monthly_expenses(
 
     return {
         "chart": "monthly_expenses",
+        "filter_applied": {"month": month, "macro_group": macro_group, "account_scope": scope},
         "mode": fx_ctx["mode"],
         "currency": fx_ctx["currency"],
         "fx_applied": fx_ctx["fx_applied"],
@@ -233,12 +325,15 @@ def get_macro_groups(
     conn,
     month: str | None = None,
     convert_to: str | None = None,
+    account_scope: str = "all",
 ) -> dict:
     """
     Tier 1 Function: get_macro_groups()
-    Groups TDC credit card net spend (expenses netted with refunds) by macro_group
-    and native currency, optionally converting via the latest manual FX rate.
+    Groups net spend (expenses netted with refunds) by macro_group and native currency
+    across all accounts (or TDC-only when account_scope='tdc'), optionally converting
+    via the latest manual FX rate.
     """
+    scope = _normalize_account_scope(account_scope)
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
 
     query = """
@@ -247,13 +342,14 @@ def get_macro_groups(
                MAX(0.0, ROUND(-SUM(amount), 2)) AS total
         FROM transactions
         WHERE excluded_from_budget = 0
-          AND account_type = 'tdc'
           AND COALESCE(category, '') != 'Payment'
           AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
     """
     params: list[Any] = []
+    if scope == "tdc":
+        query += " AND account_type = 'tdc'"
     if month:
-        query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
+        query += f" AND {BUDGET_MONTH_EXPR} = ?"
         params.append(month)
 
     query += " GROUP BY macro_group, currency ORDER BY currency ASC, total DESC, macro_group ASC"
@@ -298,7 +394,7 @@ def get_macro_groups(
 
     return {
         "chart": "macro_groups",
-        "filter_applied": {"month": month},
+        "filter_applied": {"month": month, "account_scope": scope},
         "mode": fx_ctx["mode"],
         "currency": fx_ctx["currency"],
         "fx_applied": fx_ctx["fx_applied"],
@@ -401,12 +497,15 @@ def get_category_sunburst(
     month: str | None = None,
     macro_group: str | None = None,
     convert_to: str | None = None,
+    account_scope: str = "all",
 ) -> dict:
     """
     Tier 1 Function: get_category_sunburst()
-    Multi-currency category -> description sunburst for TDC net spend (refunds netted).
+    Multi-currency category -> description sunburst for net spend (refunds netted)
+    across all accounts (or TDC-only when account_scope='tdc').
     Never sums raw ARS and USD together in native mode.
     """
+    scope = _normalize_account_scope(account_scope)
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
 
     query = """
@@ -416,13 +515,14 @@ def get_category_sunburst(
                ROUND(-SUM(amount), 2) AS raw_net
         FROM transactions
         WHERE excluded_from_budget = 0
-          AND account_type = 'tdc'
           AND COALESCE(category, '') != 'Payment'
           AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
     """
     params: list[Any] = []
+    if scope == "tdc":
+        query += " AND account_type = 'tdc'"
     if month:
-        query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
+        query += f" AND {BUDGET_MONTH_EXPR} = ?"
         params.append(month)
     if macro_group:
         query += " AND macro_group = ?"
@@ -498,7 +598,7 @@ def get_category_sunburst(
 
     return {
         "chart": "category_sunburst",
-        "filter_applied": {"month": month, "macro_group": macro_group},
+        "filter_applied": {"month": month, "macro_group": macro_group, "account_scope": scope},
         "mode": fx_ctx["mode"],
         "currency": fx_ctx["currency"],
         "fx_applied": fx_ctx["fx_applied"],
@@ -646,6 +746,561 @@ def get_installments(
 
 
 # =====================================================================
+# Cash Flow & 20/70/10 Budgeting (INT-003, INV-01..04)
+# =====================================================================
+
+def get_cash_flow_summary(
+    conn,
+    month: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Aggregate unified monthly cash flow across all accounts (bank accounts, wallets,
+    credit cards, and manual entries), strictly excluding internal transfers (INV-03)
+    and netting refunds against expenses (INV-02).
+    """
+    clean_month = _validate_month_filter(month)
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    query = f"""
+        SELECT {BUDGET_MONTH_EXPR} AS month_key,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               ROUND(
+                   SUM(
+                       CASE
+                           WHEN COALESCE(flow_type, 'expense') = 'income' AND amount > 0
+                           THEN amount
+                           ELSE 0.0
+                       END
+                   ),
+                   2
+               ) AS income,
+               MAX(
+                   0.0,
+                   ROUND(
+                       -SUM(
+                           CASE
+                               WHEN COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+                                    AND COALESCE(category, '') != 'Payment'
+                               THEN amount
+                               ELSE 0.0
+                           END
+                       ),
+                       2
+                   )
+               ) AS expenses
+        FROM transactions
+        WHERE excluded_from_budget = 0
+          AND COALESCE(flow_type, 'expense') != 'transfer'
+    """
+    params: list[Any] = []
+    if clean_month:
+        query += f" AND {BUDGET_MONTH_EXPR} = ?"
+        params.append(clean_month)
+
+    query += " GROUP BY month_key, currency ORDER BY month_key ASC, currency ASC"
+
+    rows = conn.execute(query, params).fetchall()
+    native_rows = [
+        (
+            r["month_key"],
+            r["currency"],
+            float(r["income"] or 0.0),
+            float(r["expenses"] or 0.0),
+        )
+        for r in rows
+        if r["month_key"] and (float(r["income"] or 0.0) > 0.0 or float(r["expenses"] or 0.0) > 0.0)
+    ]
+
+    if fx_ctx["mode"] == "converted":
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        month_income: dict[str, float] = {}
+        month_expenses: dict[str, float] = {}
+        for month_key, curr, inc, exp in native_rows:
+            month_income[month_key] = month_income.get(month_key, 0.0) + convert_amount(
+                inc, curr, target, rate
+            )
+            month_expenses[month_key] = month_expenses.get(month_key, 0.0) + convert_amount(
+                exp, curr, target, rate
+            )
+
+        monthly: list[dict[str, Any]] = []
+        for month_key in sorted(set(month_income.keys()) | set(month_expenses.keys())):
+            inc = round(month_income.get(month_key, 0.0), 2)
+            exp = round(month_expenses.get(month_key, 0.0), 2)
+            net = round(inc - exp, 2)
+            monthly.append({
+                "month": month_key,
+                "currency": target,
+                "income": inc,
+                "expenses": exp,
+                "net_savings": net,
+                "savings_rate": _compute_savings_rate(inc, net),
+            })
+
+        by_currency: dict[str, list[dict[str, Any]]] = {target: list(monthly)} if monthly else {}
+        tot_inc = round(sum(month_income.values()), 2)
+        tot_exp = round(sum(month_expenses.values()), 2)
+        tot_net = round(tot_inc - tot_exp, 2)
+        tot_rate = _compute_savings_rate(tot_inc, tot_net)
+        totals: dict[str, Any] = {
+            "currency": target,
+            "income": tot_inc,
+            "expenses": tot_exp,
+            "net_savings": tot_net,
+            "savings_rate": tot_rate,
+            "by_currency": (
+                {
+                    target: {
+                        "income": tot_inc,
+                        "expenses": tot_exp,
+                        "net_savings": tot_net,
+                        "savings_rate": tot_rate,
+                    }
+                }
+                if monthly
+                else {}
+            ),
+        }
+    else:
+        monthly = []
+        by_currency = {}
+        curr_inc: dict[str, float] = {}
+        curr_exp: dict[str, float] = {}
+        for month_key, curr, inc, exp in native_rows:
+            net = round(inc - exp, 2)
+            entry = {
+                "month": month_key,
+                "currency": curr,
+                "income": inc,
+                "expenses": exp,
+                "net_savings": net,
+                "savings_rate": _compute_savings_rate(inc, net),
+            }
+            monthly.append(entry)
+            by_currency.setdefault(curr, []).append(entry)
+            curr_inc[curr] = curr_inc.get(curr, 0.0) + inc
+            curr_exp[curr] = curr_exp.get(curr, 0.0) + exp
+
+        totals_by_curr: dict[str, dict[str, Any]] = {}
+        for curr in sorted(set(curr_inc.keys()) | set(curr_exp.keys())):
+            inc = round(curr_inc.get(curr, 0.0), 2)
+            exp = round(curr_exp.get(curr, 0.0), 2)
+            net = round(inc - exp, 2)
+            totals_by_curr[curr] = {
+                "income": inc,
+                "expenses": exp,
+                "net_savings": net,
+                "savings_rate": _compute_savings_rate(inc, net),
+            }
+        totals = {"by_currency": totals_by_curr}
+
+    return {
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "filter_applied": {"month": clean_month, "convert_to": convert_to},
+        "monthly": monthly,
+        "by_currency": by_currency,
+        "totals": totals,
+    }
+
+
+def _resolve_budget_target_month(conn, month: str | None) -> str:
+    clean_month = _validate_month_filter(month)
+    if clean_month is not None:
+        return clean_month
+
+    row = conn.execute(
+        f"""
+        SELECT MAX({BUDGET_MONTH_EXPR}) AS latest_month
+        FROM transactions
+        WHERE excluded_from_budget = 0
+          AND COALESCE(flow_type, 'expense') != 'transfer'
+        """
+    ).fetchone()
+    if row and row["latest_month"]:
+        return str(row["latest_month"])
+
+    fallback_row = conn.execute(
+        f"SELECT MAX({BUDGET_MONTH_EXPR}) AS latest_month FROM transactions"
+    ).fetchone()
+    if fallback_row and fallback_row["latest_month"]:
+        return str(fallback_row["latest_month"])
+
+    return datetime.now().strftime("%Y-%m")
+
+
+def _compute_elapsed_pct(target_month: str) -> float:
+    today = datetime.now()
+    current_month = today.strftime("%Y-%m")
+    if target_month < current_month:
+        return 100.0
+    if target_month > current_month:
+        return 0.0
+    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    return round((today.day / days_in_month) * 100.0, 1)
+
+
+def get_budget_status(
+    conn,
+    month: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Evaluate 20/70/10 monthly budget vs. actual unified net spend across all accounts
+    for target_month, merging explicit budget_targets (explicit month overrides 'default')
+    with income-derived 20/70/10 targets when no explicit macro target exists (INT-003).
+    """
+    target_month = _resolve_budget_target_month(conn, month)
+    elapsed_pct = _compute_elapsed_pct(target_month)
+    cash_flow = get_cash_flow_summary(conn, month=target_month, convert_to=convert_to)
+    mode = cash_flow["mode"]
+    target_currency = cash_flow["currency"]
+    fx_applied = cash_flow["fx_applied"]
+    fx_missing = cash_flow["fx_missing"]
+
+    # Load effective budget targets: explicit target_month overrides 'default'
+    try:
+        raw_targets = list_budget_targets(conn, month=target_month)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            raw_targets = []
+        else:
+            raise
+
+    effective_targets: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in raw_targets:
+        curr = (row.get("currency") or "ARS").strip().upper()
+        key = (row["scope_type"], row["scope_name"], curr)
+        existing = effective_targets.get(key)
+        if existing is None or (row["month"] == target_month and existing["month"] != target_month):
+            effective_targets[key] = row
+
+    # Actual unified net spend by (macro_group, currency)
+    macro_rows = conn.execute(
+        f"""
+        SELECT COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               MAX(0.0, ROUND(-SUM(amount), 2)) AS actual
+        FROM transactions
+        WHERE excluded_from_budget = 0
+          AND COALESCE(category, '') != 'Payment'
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+          AND {BUDGET_MONTH_EXPR} = ?
+        GROUP BY macro_group, currency
+        """,
+        (target_month,),
+    ).fetchall()
+    macro_actuals: dict[tuple[str, str], float] = {}
+    for r in macro_rows:
+        val = float(r["actual"] or 0.0)
+        if val > 0.0:
+            key = (r["macro_group"], r["currency"])
+            macro_actuals[key] = round(macro_actuals.get(key, 0.0) + val, 2)
+
+    # Actual unified net spend by (category, macro_group, currency)
+    cat_rows = conn.execute(
+        f"""
+        SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
+               COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               MAX(0.0, ROUND(-SUM(amount), 2)) AS actual
+        FROM transactions
+        WHERE excluded_from_budget = 0
+          AND COALESCE(category, '') != 'Payment'
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+          AND {BUDGET_MONTH_EXPR} = ?
+        GROUP BY category, macro_group, currency
+        """,
+        (target_month,),
+    ).fetchall()
+    cat_actuals: dict[tuple[str, str], float] = {}
+    cat_macro_best: dict[tuple[str, str], tuple[float, str]] = {}
+    cat_macro_any: dict[str, tuple[float, str]] = {}
+    for r in cat_rows:
+        val = float(r["actual"] or 0.0)
+        if val <= 0.0:
+            continue
+        cat = r["category"]
+        macro = r["macro_group"]
+        curr = r["currency"]
+        cat_actuals[(cat, curr)] = round(cat_actuals.get((cat, curr), 0.0) + val, 2)
+        prev = cat_macro_best.get((cat, curr))
+        if prev is None or val > prev[0]:
+            cat_macro_best[(cat, curr)] = (val, macro)
+        prev_any = cat_macro_any.get(cat)
+        if prev_any is None or val > prev_any[0]:
+            cat_macro_any[cat] = (val, macro)
+
+    macro_results: list[dict[str, Any]] = []
+    category_results: list[dict[str, Any]] = []
+
+    if mode == "converted" and target_currency is not None and fx_applied is not None:
+        rate = fx_applied["rate"]
+        total_income = float(cash_flow["totals"].get("income", 0.0))
+
+        for macro_name, share_pct in CANONICAL_MACRO_GROUPS:
+            actual_converted = 0.0
+            for (m_name, curr), val in macro_actuals.items():
+                if m_name == macro_name:
+                    actual_converted += convert_amount(val, curr, target_currency, rate)
+            actual_val = round(actual_converted, 2)
+
+            matching_targets = [
+                row
+                for (s_type, s_name, _curr), row in effective_targets.items()
+                if s_type == "macro_group" and s_name == macro_name
+            ]
+            if matching_targets:
+                target_converted = sum(
+                    convert_amount(
+                        float(t["target_amount"]),
+                        (t.get("currency") or "ARS").strip().upper(),
+                        target_currency,
+                        rate,
+                    )
+                    for t in matching_targets
+                )
+                target_val: float | None = round(target_converted, 2)
+                target_source = "explicit"
+                same_curr_target = next(
+                    (
+                        t
+                        for t in matching_targets
+                        if (t.get("currency") or "ARS").strip().upper() == target_currency
+                    ),
+                    None,
+                )
+                if same_curr_target is not None:
+                    target_id: int | None = int(same_curr_target["id"])
+                elif len(matching_targets) == 1:
+                    target_id = int(matching_targets[0]["id"])
+                else:
+                    target_id = None
+            elif total_income > 0.0:
+                target_val = round(total_income * share_pct / 100.0, 2)
+                target_source = "income_20_70_10"
+                target_id = None
+            else:
+                target_val = None
+                target_source = "none"
+                target_id = None
+
+            remaining = round(target_val - actual_val, 2) if target_val is not None else None
+            pct_used = (
+                round((actual_val / target_val) * 100.0, 2)
+                if (target_val is not None and target_val > 0.0)
+                else None
+            )
+            pct_of_income = (
+                round((actual_val / total_income) * 100.0, 2) if total_income > 0.0 else None
+            )
+            macro_results.append({
+                "macro_group": macro_name,
+                "share_pct": share_pct,
+                "currency": target_currency,
+                "target": target_val,
+                "target_source": target_source,
+                "target_id": target_id,
+                "actual": actual_val,
+                "remaining": remaining,
+                "pct_used": pct_used,
+                "pct_of_income": pct_of_income,
+                "burn_status": _evaluate_burn_status(macro_name, target_val, pct_used),
+            })
+
+        all_categories = sorted(
+            {cat for (cat, _curr) in cat_actuals.keys()}
+            | {
+                s_name
+                for (s_type, s_name, _curr) in effective_targets.keys()
+                if s_type == "category"
+            }
+        )
+        for cat in all_categories:
+            actual_converted = sum(
+                convert_amount(val, curr, target_currency, rate)
+                for (c_name, curr), val in cat_actuals.items()
+                if c_name == cat
+            )
+            actual_val = round(actual_converted, 2)
+            matching_targets = [
+                row
+                for (s_type, s_name, _curr), row in effective_targets.items()
+                if s_type == "category" and s_name == cat
+            ]
+            if matching_targets:
+                target_converted = sum(
+                    convert_amount(
+                        float(t["target_amount"]),
+                        (t.get("currency") or "ARS").strip().upper(),
+                        target_currency,
+                        rate,
+                    )
+                    for t in matching_targets
+                )
+                target_val = round(target_converted, 2)
+                same_curr_target = next(
+                    (
+                        t
+                        for t in matching_targets
+                        if (t.get("currency") or "ARS").strip().upper() == target_currency
+                    ),
+                    None,
+                )
+                if same_curr_target is not None:
+                    target_id = int(same_curr_target["id"])
+                elif len(matching_targets) == 1:
+                    target_id = int(matching_targets[0]["id"])
+                else:
+                    target_id = None
+            else:
+                target_val = None
+                target_id = None
+
+            if actual_val <= 0.0 and target_val is None:
+                continue
+
+            cat_macro = (
+                cat_macro_any[cat][1]
+                if cat in cat_macro_any
+                else DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+            )
+            remaining = round(target_val - actual_val, 2) if target_val is not None else None
+            pct_used = (
+                round((actual_val / target_val) * 100.0, 2)
+                if (target_val is not None and target_val > 0.0)
+                else None
+            )
+            category_results.append({
+                "category": cat,
+                "macro_group": cat_macro,
+                "currency": target_currency,
+                "target": target_val,
+                "target_id": target_id,
+                "actual": actual_val,
+                "remaining": remaining,
+                "pct_used": pct_used,
+                "burn_status": _evaluate_burn_status(cat_macro, target_val, pct_used),
+            })
+
+        category_results.sort(
+            key=lambda item: (-item["actual"], -(item["target"] or 0.0), item["category"])
+        )
+    else:
+        cf_by_curr = cash_flow["totals"].get("by_currency", {})
+        active_currencies = sorted(
+            set(cf_by_curr.keys())
+            | {curr for (_m, curr) in macro_actuals.keys()}
+            | {curr for (_c, curr) in cat_actuals.keys()}
+            | {curr for (_st, _sn, curr) in effective_targets.keys()}
+        )
+
+        for curr in active_currencies:
+            curr_income = float(cf_by_curr.get(curr, {}).get("income", 0.0))
+            for macro_name, share_pct in CANONICAL_MACRO_GROUPS:
+                actual_val = round(macro_actuals.get((macro_name, curr), 0.0), 2)
+                explicit = effective_targets.get(("macro_group", macro_name, curr))
+                if explicit is not None:
+                    target_val = round(float(explicit["target_amount"]), 2)
+                    target_source = "explicit"
+                    target_id = int(explicit["id"])
+                elif curr_income > 0.0:
+                    target_val = round(curr_income * share_pct / 100.0, 2)
+                    target_source = "income_20_70_10"
+                    target_id = None
+                else:
+                    target_val = None
+                    target_source = "none"
+                    target_id = None
+
+                remaining = round(target_val - actual_val, 2) if target_val is not None else None
+                pct_used = (
+                    round((actual_val / target_val) * 100.0, 2)
+                    if (target_val is not None and target_val > 0.0)
+                    else None
+                )
+                pct_of_income = (
+                    round((actual_val / curr_income) * 100.0, 2) if curr_income > 0.0 else None
+                )
+                macro_results.append({
+                    "macro_group": macro_name,
+                    "share_pct": share_pct,
+                    "currency": curr,
+                    "target": target_val,
+                    "target_source": target_source,
+                    "target_id": target_id,
+                    "actual": actual_val,
+                    "remaining": remaining,
+                    "pct_used": pct_used,
+                    "pct_of_income": pct_of_income,
+                    "burn_status": _evaluate_burn_status(macro_name, target_val, pct_used),
+                })
+
+        cat_curr_pairs = set(cat_actuals.keys()) | {
+            (s_name, curr)
+            for (s_type, s_name, curr) in effective_targets.keys()
+            if s_type == "category"
+        }
+        for cat, curr in cat_curr_pairs:
+            actual_val = round(cat_actuals.get((cat, curr), 0.0), 2)
+            explicit = effective_targets.get(("category", cat, curr))
+            if explicit is not None:
+                target_val = round(float(explicit["target_amount"]), 2)
+                target_id = int(explicit["id"])
+            else:
+                target_val = None
+                target_id = None
+
+            if actual_val <= 0.0 and target_val is None:
+                continue
+
+            if (cat, curr) in cat_macro_best:
+                cat_macro = cat_macro_best[(cat, curr)][1]
+            elif cat in cat_macro_any:
+                cat_macro = cat_macro_any[cat][1]
+            else:
+                cat_macro = DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+
+            remaining = round(target_val - actual_val, 2) if target_val is not None else None
+            pct_used = (
+                round((actual_val / target_val) * 100.0, 2)
+                if (target_val is not None and target_val > 0.0)
+                else None
+            )
+            category_results.append({
+                "category": cat,
+                "macro_group": cat_macro,
+                "currency": curr,
+                "target": target_val,
+                "target_id": target_id,
+                "actual": actual_val,
+                "remaining": remaining,
+                "pct_used": pct_used,
+                "burn_status": _evaluate_burn_status(cat_macro, target_val, pct_used),
+            })
+
+        category_results.sort(
+            key=lambda item: (item["currency"], -item["actual"], -(item["target"] or 0.0), item["category"])
+        )
+
+    return {
+        "month": target_month,
+        "elapsed_pct": elapsed_pct,
+        "mode": mode,
+        "currency": target_currency,
+        "fx_applied": fx_applied,
+        "fx_missing": fx_missing,
+        "cash_flow": cash_flow,
+        "macro_groups": macro_results,
+        "categories": category_results,
+    }
+
+
+# =====================================================================
 # TIER 2: Natural-Language Insight Queries (hybrid SQL + vector + LLM)
 # =====================================================================
 
@@ -710,7 +1365,7 @@ def answer_chat_query(conn, query: str, history: list | None = None) -> dict:
         "account_type = 'tdc'",
         "excluded_from_budget = 0",
         "COALESCE(category, '') != 'Payment'",
-        "amount < 0",
+        "COALESCE(flow_type, 'expense') IN ('expense', 'refund')",
     ]
     params: list[str] = []
     if category_names:
@@ -726,8 +1381,14 @@ def answer_chat_query(conn, query: str, history: list | None = None) -> dict:
     where_sql = " AND ".join(where)
 
     totals = conn.execute(
-        f"""SELECT currency, ROUND(SUM(ABS(amount)), 2) AS total, COUNT(*) AS count
-            FROM transactions WHERE {where_sql} GROUP BY currency ORDER BY currency""",
+        f"""SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   MAX(0.0, ROUND(-SUM(amount), 2)) AS total,
+                   COUNT(*) AS count
+            FROM transactions
+            WHERE {where_sql}
+            GROUP BY UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
+            HAVING MAX(0.0, ROUND(-SUM(amount), 2)) > 0
+            ORDER BY currency""",
         params,
     ).fetchall()
     if not totals:
@@ -745,10 +1406,15 @@ def answer_chat_query(conn, query: str, history: list | None = None) -> dict:
 
     items = conn.execute(
         f"""SELECT COALESCE(category, 'Other/Uncategorized') AS category,
-                   description, currency, ROUND(SUM(ABS(amount)), 2) AS total,
-                   COUNT(*) AS count, GROUP_CONCAT(DISTINCT file_name) AS source_files
-            FROM transactions WHERE {where_sql}
-            GROUP BY category, description, currency
+                   description,
+                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   MAX(0.0, ROUND(-SUM(amount), 2)) AS total,
+                   COUNT(*) AS count,
+                   GROUP_CONCAT(DISTINCT file_name) AS source_files
+            FROM transactions
+            WHERE {where_sql}
+            GROUP BY category, description, UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
+            HAVING MAX(0.0, ROUND(-SUM(amount), 2)) > 0
             ORDER BY total DESC LIMIT 8""",
         params,
     ).fetchall()
@@ -1094,7 +1760,7 @@ def _answer_spend_review(conn, original_query: str, normalized_query: str) -> di
         "account_type = 'tdc'",
         "excluded_from_budget = 0",
         "COALESCE(category, '') != 'Payment'",
-        "amount < 0",
+        "COALESCE(flow_type, 'expense') IN ('expense', 'refund')",
     ]
     params: list[str] = []
     if month:
@@ -1105,13 +1771,14 @@ def _answer_spend_review(conn, original_query: str, normalized_query: str) -> di
     rows = conn.execute(
         f"""SELECT COALESCE(macro_group, 'Unknown') AS macro_group,
                    COALESCE(category, 'Other/Uncategorized') AS category,
-                   description, currency,
-                   ROUND(SUM(ABS(amount)), 2) AS total,
+                   description,
+                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   ROUND(-SUM(amount), 2) AS total,
                    COUNT(*) AS count,
                    GROUP_CONCAT(DISTINCT file_name) AS source_files
             FROM transactions
             WHERE {where_sql}
-            GROUP BY macro_group, category, description, currency
+            GROUP BY macro_group, category, description, UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
             ORDER BY CASE macro_group
                          WHEN '10% Leisure & Others' THEN 0
                          WHEN '70% Needs/Fixed Pays' THEN 1
@@ -1120,19 +1787,6 @@ def _answer_spend_review(conn, original_query: str, normalized_query: str) -> di
                      total DESC""",
         params,
     ).fetchall()
-
-    if not rows:
-        period_label = f" in {month}" if month else ""
-        answer = f"I couldn't find eligible TDC charges to review{period_label}."
-        return {
-            "reply": answer,
-            "answer": answer,
-            "query": original_query,
-            "route": "spend_review",
-            "filters_applied": {"account_type": "tdc", "month": month},
-            "sources": [],
-            "supporting_data": {"hierarchy": [], "totals_by_macro_group": []},
-        }
 
     hierarchy: dict[str, dict[str, list[dict]]] = {}
     source_names: set[str] = set()
@@ -1144,25 +1798,40 @@ def _answer_spend_review(conn, original_query: str, normalized_query: str) -> di
         category = row["category"]
         description = row["description"] or "Unknown"
         currency = row["currency"]
-        total = float(row["total"] or 0)
+        raw_total = float(row["total"] or 0)
         count = int(row["count"] or 0)
-        hierarchy.setdefault(macro, {}).setdefault(category, []).append({
-            "description": description,
-            "currency": currency,
-            "total": total,
-            "count": count,
-            "source_files": (row["source_files"] or "").split(",") if row["source_files"] else [],
-        })
         key = (macro, currency)
-        totals[key] = totals.get(key, 0.0) + total
+        totals[key] = totals.get(key, 0.0) + raw_total
         counts[key] = counts.get(key, 0) + count
-        if row["source_files"]:
-            source_names.update(row["source_files"].split(","))
+        if raw_total > 0.0:
+            hierarchy.setdefault(macro, {}).setdefault(category, []).append({
+                "description": description,
+                "currency": currency,
+                "total": raw_total,
+                "count": count,
+                "source_files": (row["source_files"] or "").split(",") if row["source_files"] else [],
+            })
+            if row["source_files"]:
+                source_names.update(row["source_files"].split(","))
 
     macro_totals = [
         {"macro_group": macro, "currency": currency, "total": round(total, 2), "count": counts[(macro, currency)]}
         for (macro, currency), total in sorted(totals.items(), key=lambda item: item[1], reverse=True)
+        if round(total, 2) > 0.0
     ]
+
+    if not macro_totals:
+        period_label = f" in {month}" if month else ""
+        answer = f"I couldn't find eligible TDC charges to review{period_label}."
+        return {
+            "reply": answer,
+            "answer": answer,
+            "query": original_query,
+            "route": "spend_review",
+            "filters_applied": {"account_type": "tdc", "month": month},
+            "sources": [],
+            "supporting_data": {"hierarchy": [], "totals_by_macro_group": []},
+        }
 
     first_items = []
     for macro, categories in hierarchy.items():
