@@ -13,6 +13,7 @@ from .analysis import (
     get_cost_of_debt,
     get_uva_loan_monitor,
     get_debt_summary,
+    get_net_worth,
     query_insights,
     analyze_prompt,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "get_cost_of_debt",
     "get_uva_loan_monitor",
     "get_debt_summary",
+    "get_net_worth",
     "query_insights",
     "analyze_prompt",
 ]
