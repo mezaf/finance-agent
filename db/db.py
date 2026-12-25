@@ -22,11 +22,24 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
 VALID_ASSET_CLASSES = ("liquid", "investment", "liability")
+VALID_ACCOUNT_TYPES = {
+    "account",
+    "checking",
+    "savings",
+    "wallet",
+    "tdc",
+    "broker",
+    "cash",
+    "crypto",
+    "loan",
+}
+VALID_ACCOUNT_CURRENCIES = {"ARS", "USD", "MULTI"}
+VALID_BALANCE_SOURCES = {"statement", "manual"}
 VALID_BUDGET_SCOPE_TYPES = {"macro_group", "category"}
 VALID_CURRENCIES = {"ARS", "USD"}
 VALID_DEBT_TYPES = {"uva_loan", "personal_loan", "other"}
@@ -685,6 +698,41 @@ def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 5")
 
 
+def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
+    """Add balance_snapshots table and index for INT-005 Net Worth tracking."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS balance_snapshots (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            as_of_date TEXT NOT NULL,
+            balance    REAL NOT NULL,
+            currency   TEXT NOT NULL DEFAULT 'ARS' CHECK (currency IN ('ARS', 'USD')),
+            source     TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('statement', 'manual')),
+            note       TEXT,
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(account_id, as_of_date, currency)
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_balance_snapshots_account_date
+        ON balance_snapshots(account_id, as_of_date DESC, id DESC)
+    """)
+
+    conn.execute("""
+        UPDATE accounts
+        SET asset_class = CASE
+            WHEN LOWER(account_type) IN ('tdc', 'loan') THEN 'liability'
+            WHEN LOWER(account_type) IN ('broker', 'crypto') THEN 'investment'
+            ELSE 'liquid'
+        END
+        WHERE asset_class IS NULL
+           OR asset_class NOT IN ('liquid', 'investment', 'liability')
+    """)
+
+    conn.execute("PRAGMA user_version = 6")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -706,6 +754,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v3_to_v4(conn)
     if current_version < 5:
         _migrate_v4_to_v5(conn)
+    if current_version < 6:
+        _migrate_v5_to_v6(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -802,6 +852,413 @@ def list_accounts(conn: sqlite3.Connection, active_only: bool = False) -> list[d
         query += " WHERE is_active = 1"
     query += " ORDER BY bank ASC, account_type ASC, name ASC, id ASC"
     return [dict(row) for row in conn.execute(query).fetchall()]
+
+
+_ACCOUNT_UPDATABLE_FIELDS = frozenset({
+    "name",
+    "bank",
+    "account_type",
+    "asset_class",
+    "card_network",
+    "currency",
+    "is_active",
+})
+
+
+def get_account_by_id(conn: sqlite3.Connection, account_id: int) -> dict | None:
+    """Fetch a single account by primary key as a dict, or None if not found."""
+    row = conn.execute(
+        "SELECT * FROM accounts WHERE id = ?", (account_id,)
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def create_account(
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    bank: str,
+    account_type: str,
+    asset_class: str | None = None,
+    card_network: str | None = None,
+    currency: str = "ARS",
+    is_active: bool = True,
+) -> dict:
+    """Create a user-owned financial account strictly within liquid/investment/liability classes."""
+    clean_name = name.strip() if isinstance(name, str) else ""
+    if not clean_name:
+        raise ValueError("name must be non-empty")
+    clean_bank = bank.strip().lower() if isinstance(bank, str) else ""
+    if not clean_bank:
+        raise ValueError("bank must be non-empty")
+
+    clean_type = account_type.strip().lower() if isinstance(account_type, str) else ""
+    if clean_type not in VALID_ACCOUNT_TYPES:
+        raise ValueError(
+            f"Invalid account_type '{account_type}'; expected one of {sorted(VALID_ACCOUNT_TYPES)}"
+        )
+
+    clean_currency = currency.strip().upper() if isinstance(currency, str) else ""
+    if clean_currency not in VALID_ACCOUNT_CURRENCIES:
+        raise ValueError(
+            f"Invalid currency '{currency}'; expected one of {sorted(VALID_ACCOUNT_CURRENCIES)}"
+        )
+
+    if card_network is None:
+        clean_network = None
+    elif isinstance(card_network, str):
+        clean_network = card_network.strip().lower() or None
+    else:
+        raise ValueError("card_network must be a string or None")
+
+    if asset_class is None:
+        clean_asset_class = _infer_asset_class(clean_type)
+    else:
+        clean_asset_class = (
+            asset_class.strip().lower() if isinstance(asset_class, str) else ""
+        )
+    if clean_asset_class not in VALID_ASSET_CLASSES:
+        raise ValueError(
+            f"Invalid asset_class '{asset_class}'; expected one of {list(VALID_ASSET_CLASSES)}"
+        )
+
+    active_int = 1 if bool(is_active) else 0
+    already_in_tx = conn.in_transaction
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO accounts (name, bank, account_type, asset_class, card_network, currency, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                clean_name,
+                clean_bank,
+                clean_type,
+                clean_asset_class,
+                clean_network,
+                clean_currency,
+                active_int,
+            ),
+        )
+    except sqlite3.IntegrityError as exc:
+        if not already_in_tx:
+            conn.rollback()
+        raise ValueError("Account already exists") from exc
+
+    if not already_in_tx:
+        conn.commit()
+    return get_account_by_id(conn, int(cur.lastrowid))
+
+
+def update_account(conn: sqlite3.Connection, account_id: int, **fields) -> dict | None:
+    """Update fields on an existing account with strict validation."""
+    unknown = set(fields) - _ACCOUNT_UPDATABLE_FIELDS
+    if unknown:
+        raise ValueError(f"Unsupported account field(s): {sorted(unknown)}")
+
+    existing = get_account_by_id(conn, account_id)
+    if existing is None:
+        return None
+
+    validated: dict[str, object] = {}
+
+    if "name" in fields:
+        val = fields["name"]
+        clean = val.strip() if isinstance(val, str) else ""
+        if not clean:
+            raise ValueError("name must be non-empty")
+        validated["name"] = clean
+
+    if "bank" in fields:
+        val = fields["bank"]
+        clean = val.strip().lower() if isinstance(val, str) else ""
+        if not clean:
+            raise ValueError("bank must be non-empty")
+        validated["bank"] = clean
+
+    if "account_type" in fields:
+        val = fields["account_type"]
+        clean = val.strip().lower() if isinstance(val, str) else ""
+        if clean not in VALID_ACCOUNT_TYPES:
+            raise ValueError(
+                f"Invalid account_type '{val}'; expected one of {sorted(VALID_ACCOUNT_TYPES)}"
+            )
+        validated["account_type"] = clean
+
+    if "asset_class" in fields:
+        val = fields["asset_class"]
+        clean = val.strip().lower() if isinstance(val, str) else ""
+        if clean not in VALID_ASSET_CLASSES:
+            raise ValueError(
+                f"Invalid asset_class '{val}'; expected one of {list(VALID_ASSET_CLASSES)}"
+            )
+        validated["asset_class"] = clean
+
+    if "card_network" in fields:
+        val = fields["card_network"]
+        if val is None:
+            validated["card_network"] = None
+        elif isinstance(val, str):
+            validated["card_network"] = val.strip().lower() or None
+        else:
+            raise ValueError("card_network must be a string or None")
+
+    if "currency" in fields:
+        val = fields["currency"]
+        clean = val.strip().upper() if isinstance(val, str) else ""
+        if clean not in VALID_ACCOUNT_CURRENCIES:
+            raise ValueError(
+                f"Invalid currency '{val}'; expected one of {sorted(VALID_ACCOUNT_CURRENCIES)}"
+            )
+        validated["currency"] = clean
+
+    if "is_active" in fields:
+        val = fields["is_active"]
+        if val is None:
+            raise ValueError("is_active must be a boolean")
+        validated["is_active"] = 1 if bool(val) else 0
+
+    if not validated:
+        return existing
+
+    assignments = [f"{col} = ?" for col in validated]
+    params = list(validated.values()) + [account_id]
+
+    already_in_tx = conn.in_transaction
+    try:
+        conn.execute(
+            f"UPDATE accounts SET {', '.join(assignments)} WHERE id = ?",
+            params,
+        )
+    except sqlite3.IntegrityError as exc:
+        if not already_in_tx:
+            conn.rollback()
+        raise ValueError("Account already exists") from exc
+
+    if not already_in_tx:
+        conn.commit()
+    return get_account_by_id(conn, account_id)
+
+
+def delete_account(conn: sqlite3.Connection, account_id: int) -> bool:
+    """
+    Delete an account if it has no linked statement transactions or installments.
+
+    Protects auditability (INV-05): raises ValueError if referenced by
+    transactions or upcoming_installments. Cascades to balance_snapshots.
+    Returns False if account does not exist, True if deleted.
+    """
+    if get_account_by_id(conn, account_id) is None:
+        return False
+
+    has_txns = conn.execute(
+        "SELECT 1 FROM transactions WHERE account_id = ? LIMIT 1", (account_id,)
+    ).fetchone()
+    has_upcoming = conn.execute(
+        "SELECT 1 FROM upcoming_installments WHERE account_id = ? LIMIT 1",
+        (account_id,),
+    ).fetchone()
+    if has_txns is not None or has_upcoming is not None:
+        raise ValueError(
+            "Account has linked statement transactions; deactivate it instead."
+        )
+
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Balance Snapshots CRUD (INT-005, INV-01, INV-07)
+# ---------------------------------------------------------------------------
+
+def _validate_finite_number(value: float, field_name: str = "balance") -> float:
+    """Validate that a number is finite (allows 0 and negative values; rejects bool/None/NaN/inf)."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{field_name} must be a finite number")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a finite number") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{field_name} must be a finite number")
+    return numeric
+
+
+def _validate_balance_source(source: str) -> str:
+    clean = source.strip().lower() if isinstance(source, str) else ""
+    if clean not in VALID_BALANCE_SOURCES:
+        raise ValueError(
+            f"Invalid source '{source}'; expected one of {sorted(VALID_BALANCE_SOURCES)}"
+        )
+    return clean
+
+
+def upsert_balance_snapshot(
+    conn: sqlite3.Connection,
+    *,
+    account_id: int,
+    as_of_date: str,
+    balance: float,
+    currency: str = "ARS",
+    source: str = "manual",
+    note: str | None = None,
+) -> dict:
+    """
+    Insert or update a point-in-time balance snapshot keyed by (account_id, as_of_date, currency).
+
+    Raises LookupError if account_id does not exist, ValueError on invalid inputs.
+    Returns the saved snapshot dict enriched with account_name, bank, account_type, asset_class.
+    """
+    if isinstance(account_id, bool) or not isinstance(account_id, int):
+        raise ValueError("account_id must be an integer")
+    if get_account_by_id(conn, account_id) is None:
+        raise LookupError(f"Account {account_id} not found")
+
+    clean_date = _validate_iso_date(as_of_date, "as_of_date")
+    clean_balance = _validate_finite_number(balance, "balance")
+    clean_currency = _validate_currency(currency)
+    clean_source = _validate_balance_source(source)
+    clean_note = note.strip() if isinstance(note, str) else note
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        """
+        INSERT INTO balance_snapshots (account_id, as_of_date, balance, currency, source, note, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(account_id, as_of_date, currency) DO UPDATE SET
+            balance = excluded.balance,
+            source = excluded.source,
+            note = excluded.note,
+            created_at = datetime('now')
+        """,
+        (account_id, clean_date, clean_balance, clean_currency, clean_source, clean_note),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        """
+        SELECT
+            s.*,
+            a.name AS account_name,
+            a.bank AS bank,
+            a.account_type AS account_type,
+            a.asset_class AS asset_class
+        FROM balance_snapshots s
+        JOIN accounts a ON a.id = s.account_id
+        WHERE s.account_id = ? AND s.as_of_date = ? AND s.currency = ?
+        """,
+        (account_id, clean_date, clean_currency),
+    ).fetchone()
+    return dict(row)
+
+
+def upsert_balance_snapshots_batch(
+    conn: sqlite3.Connection,
+    *,
+    as_of_date: str,
+    snapshots: list[dict],
+    source: str = "manual",
+) -> list[dict]:
+    """
+    Atomically upsert multiple balance snapshots for a single check-in date.
+
+    Rolls back the entire batch if any item fails validation or references a missing account.
+    """
+    clean_date = _validate_iso_date(as_of_date, "as_of_date")
+    clean_source = _validate_balance_source(source)
+    if not isinstance(snapshots, list) or len(snapshots) == 0:
+        raise ValueError("snapshots must be a non-empty list")
+
+    already_in_tx = conn.in_transaction
+    savepoint_name = f"sp_balance_batch_{uuid.uuid4().hex}"
+    if already_in_tx:
+        conn.execute(f"SAVEPOINT {savepoint_name}")
+    else:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        saved: list[dict] = []
+        for idx, item in enumerate(snapshots):
+            if not isinstance(item, dict):
+                raise ValueError(f"snapshots[{idx}] must be a dict")
+            if "account_id" not in item or "balance" not in item:
+                raise ValueError(
+                    f"snapshots[{idx}] must include 'account_id' and 'balance'"
+                )
+            saved_row = upsert_balance_snapshot(
+                conn,
+                account_id=item["account_id"],
+                as_of_date=clean_date,
+                balance=item["balance"],
+                currency=item.get("currency", "ARS"),
+                source=item.get("source", clean_source),
+                note=item.get("note"),
+            )
+            saved.append(saved_row)
+        if already_in_tx:
+            conn.execute(f"RELEASE SAVEPOINT {savepoint_name}")
+        else:
+            conn.commit()
+        return saved
+    except Exception:
+        if already_in_tx:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint_name}")
+            conn.execute(f"RELEASE SAVEPOINT {savepoint_name}")
+        else:
+            conn.rollback()
+        raise
+
+
+def list_balance_snapshots(
+    conn: sqlite3.Connection,
+    *,
+    account_id: int | None = None,
+    month: str | None = None,
+    limit: int = 200,
+) -> list[dict]:
+    """List balance snapshots joined with account metadata ordered by as_of_date DESC, id DESC."""
+    if limit < 0:
+        raise ValueError("limit must be >= 0")
+
+    query = """
+        SELECT
+            s.*,
+            a.name AS account_name,
+            a.bank AS bank,
+            a.account_type AS account_type,
+            a.asset_class AS asset_class
+        FROM balance_snapshots s
+        JOIN accounts a ON a.id = s.account_id
+        WHERE 1=1
+    """
+    params: list[object] = []
+
+    if account_id is not None:
+        if isinstance(account_id, bool) or not isinstance(account_id, int):
+            raise ValueError("account_id must be an integer")
+        query += " AND s.account_id = ?"
+        params.append(account_id)
+
+    if month is not None:
+        clean_month = _validate_budget_month(month, allow_default=False)
+        query += " AND strftime('%Y-%m', s.as_of_date) = ?"
+        params.append(clean_month)
+
+    query += " ORDER BY s.as_of_date DESC, s.id DESC LIMIT ?"
+    params.append(int(limit))
+    return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def delete_balance_snapshot(conn: sqlite3.Connection, snapshot_id: int) -> bool:
+    """Delete a balance snapshot by ID. Returns True if a row was deleted."""
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM balance_snapshots WHERE id = ?", (snapshot_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
 
 
 # ---------------------------------------------------------------------------
