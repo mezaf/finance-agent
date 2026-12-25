@@ -1,6 +1,8 @@
 """Data Analysis Middleware package."""
 
 from .analysis import (
+    resolve_fx_context,
+    convert_amount,
     get_monthly_expenses,
     get_macro_groups,
     get_category_sunburst,
@@ -10,6 +12,8 @@ from .analysis import (
 )
 
 __all__ = [
+    "resolve_fx_context",
+    "convert_amount",
     "get_monthly_expenses",
     "get_macro_groups",
     "get_category_sunburst",

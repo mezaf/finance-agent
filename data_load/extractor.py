@@ -147,10 +147,21 @@ def extract_statement_data(pdf_path: str, bank: str) -> dict:
 
     normalized_installments = []
     for inst in upcoming_installments:
-        if isinstance(inst, dict) and "month" in inst and "amount" in inst:
+        if (
+            isinstance(inst, dict)
+            and inst.get("month") is not None
+            and inst.get("amount") is not None
+        ):
+            raw_network = inst.get("card_network")
+            card_network = str(raw_network).strip().lower() if raw_network else None
+            inst_currency = str(inst.get("currency") or "ARS").strip().upper() or "ARS"
+            inst_close_date = inst.get("statement_close_date") or close_date
             normalized_installments.append({
                 "month": str(inst["month"]),
                 "amount": float(inst["amount"]),
+                "currency": inst_currency,
+                "statement_close_date": inst_close_date,
+                "card_network": card_network,
             })
 
     return {

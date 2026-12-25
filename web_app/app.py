@@ -35,14 +35,20 @@ if __package__:
         get_analysis_data,
         get_category_rules,
         get_dashboard_summary,
+        get_fx_rates,
         get_recent_transactions,
         get_transactions,
         get_uploaded_pdf_info,
+        get_uva_rates,
         init_db,
         override_transaction,
         process_uploaded_pdf,
         remove_category_rule,
+        remove_fx_rate,
+        remove_uva_rate,
+        save_fx_rate,
         save_uploaded_pdf,
+        save_uva_rate,
     )
     from .chat import simple_intent_matches
 else:
@@ -55,14 +61,20 @@ else:
         get_analysis_data,
         get_category_rules,
         get_dashboard_summary,
+        get_fx_rates,
         get_recent_transactions,
         get_transactions,
         get_uploaded_pdf_info,
+        get_uva_rates,
         init_db,
         override_transaction,
         process_uploaded_pdf,
         remove_category_rule,
+        remove_fx_rate,
+        remove_uva_rate,
+        save_fx_rate,
         save_uploaded_pdf,
+        save_uva_rate,
     )
     from chat import simple_intent_matches
 
@@ -133,8 +145,18 @@ def process_upload(file_id):
 def charts():
     month = request.args.get("month")
     macro_group = request.args.get("macro_group")
-    logger.info(f"Fetching /api/charts with month={month}, macro_group={macro_group}")
-    return jsonify(get_all_chart_data(month=month, macro_group=macro_group))
+    convert_to = request.args.get("convert_to")
+    logger.info(
+        f"Fetching /api/charts with month={month}, macro_group={macro_group}, convert_to={convert_to}"
+    )
+    try:
+        return jsonify(
+            get_all_chart_data(
+                month=month, macro_group=macro_group, convert_to=convert_to
+            )
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/chat", methods=["POST"])
@@ -173,7 +195,11 @@ def chat():
 
 @app.route("/api/summary", methods=["GET"])
 def summary():
-    return jsonify(get_dashboard_summary())
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(get_dashboard_summary(convert_to=convert_to))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/transactions", methods=["GET"])
@@ -288,11 +314,95 @@ def apply_category_rules_route():
     }), 200
 
 
+@app.route("/api/fx_rates", methods=["GET"])
+def list_fx_rates_route():
+    raw_limit = request.args.get("limit", "100")
+    try:
+        limit = max(1, min(int(raw_limit), 500))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+    return jsonify(get_fx_rates(limit=limit)), 200
+
+
+@app.route("/api/fx_rates", methods=["POST"])
+def upsert_fx_rate_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = save_fx_rate(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/fx_rates: {exc}")
+        return jsonify({"error": f"Failed to save FX rate: {str(exc)}"}), 500
+    return jsonify(result), 201
+
+
+@app.route("/api/fx_rates/<as_of_date>", methods=["DELETE"])
+def delete_fx_rate_route(as_of_date):
+    try:
+        result = remove_fx_rate(as_of_date)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/fx_rates/{as_of_date}: {exc}")
+        return jsonify({"error": f"Failed to delete FX rate: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"FX rate for {as_of_date} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/uva_rates", methods=["GET"])
+def list_uva_rates_route():
+    raw_limit = request.args.get("limit", "100")
+    try:
+        limit = max(1, min(int(raw_limit), 500))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+    return jsonify(get_uva_rates(limit=limit)), 200
+
+
+@app.route("/api/uva_rates", methods=["POST"])
+def upsert_uva_rate_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = save_uva_rate(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/uva_rates: {exc}")
+        return jsonify({"error": f"Failed to save UVA rate: {str(exc)}"}), 500
+    return jsonify(result), 201
+
+
+@app.route("/api/uva_rates/<as_of_date>", methods=["DELETE"])
+def delete_uva_rate_route(as_of_date):
+    try:
+        result = remove_uva_rate(as_of_date)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/uva_rates/{as_of_date}: {exc}")
+        return jsonify({"error": f"Failed to delete UVA rate: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"UVA rate for {as_of_date} not found."}), 404
+    return jsonify(result), 200
+
+
 @app.route("/api/analysis", methods=["GET"])
 def analysis():
     month = request.args.get("month")
     macro_group = request.args.get("macro_group")
-    return jsonify(get_analysis_data(month, macro_group))
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(get_analysis_data(month, macro_group, convert_to=convert_to))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/analysis_query", methods=["POST"])

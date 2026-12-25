@@ -1237,6 +1237,253 @@
       vertical-align: middle;
     }
 
+    /* ==========================================================================
+       CURRENCY TOGGLE, FX INDICATOR & MANUAL RATES MODAL (INT-002)
+       ========================================================================== */
+    .currency-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .currency-toggle {
+      display: inline-flex;
+      align-items: center;
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .currency-btn {
+      border: none;
+      background: transparent;
+      color: var(--color-text-secondary);
+      font-family: var(--font-family);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      white-space: nowrap;
+      letter-spacing: 0.2px;
+    }
+
+    .currency-btn:hover {
+      color: var(--color-primary);
+      background-color: rgba(27, 58, 92, 0.06);
+    }
+
+    .currency-btn.active {
+      background-color: var(--color-primary);
+      color: #FFFFFF;
+      box-shadow: 0 1px 2px rgba(27, 58, 92, 0.18);
+    }
+
+    .rates-trigger-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-family);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 20px;
+      border: 1px solid var(--color-border);
+      background-color: var(--color-surface);
+      color: var(--color-primary);
+      cursor: pointer;
+      transition: all 0.18s ease;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .rates-trigger-btn:hover {
+      border-color: var(--color-secondary);
+      background-color: var(--color-secondary-tint);
+    }
+
+    .rates-trigger-btn.converted {
+      background-color: var(--color-secondary-tint);
+      border-color: rgba(62, 124, 116, 0.35);
+      color: var(--color-secondary);
+    }
+
+    .rates-trigger-btn.warning {
+      background-color: #FFF4E0;
+      border-color: rgba(197, 139, 46, 0.45);
+      color: #8A5A12;
+    }
+
+    .rates-trigger-btn.warning:hover {
+      background-color: #FDEAC4;
+      border-color: var(--color-warning);
+    }
+
+    .rates-trigger-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: currentColor;
+      flex-shrink: 0;
+    }
+
+    /* Modal Overlay */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background-color: rgba(26, 37, 48, 0.45);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 500;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-dialog {
+      width: 100%;
+      max-width: 720px;
+      max-height: 88vh;
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-lg);
+      box-shadow: 0 20px 50px rgba(27, 58, 92, 0.22);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--color-border);
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      background-color: var(--color-bg);
+    }
+
+    .modal-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--color-primary);
+      margin-bottom: 2px;
+    }
+
+    .modal-subtitle {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+
+    .modal-close-btn {
+      border: 1px solid var(--color-border);
+      background-color: var(--color-surface);
+      color: var(--color-text-secondary);
+      width: 28px;
+      height: 28px;
+      border-radius: var(--border-radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      line-height: 1;
+      transition: all 0.15s ease;
+      flex-shrink: 0;
+    }
+
+    .modal-close-btn:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+      background-color: var(--color-bg);
+    }
+
+    .modal-tabs {
+      display: flex;
+      gap: 6px;
+      padding: 12px 20px 0;
+      border-bottom: 1px solid var(--color-border);
+      background-color: var(--color-surface);
+    }
+
+    .modal-tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--color-text-secondary);
+      font-family: var(--font-family);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 14px 10px;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .modal-tab-btn:hover {
+      color: var(--color-primary);
+    }
+
+    .modal-tab-btn.active {
+      color: var(--color-primary);
+      border-bottom-color: var(--color-secondary);
+    }
+
+    .modal-body {
+      padding: 16px 20px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .rates-form {
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .rates-form-grid-fx {
+      display: grid;
+      grid-template-columns: minmax(125px, 0.9fr) minmax(130px, 1fr) minmax(130px, 1fr) minmax(140px, 1.2fr);
+      gap: 10px;
+      align-items: end;
+    }
+
+    .rates-form-grid-uva {
+      display: grid;
+      grid-template-columns: minmax(135px, 0.9fr) minmax(145px, 1fr) minmax(180px, 1.5fr);
+      gap: 10px;
+      align-items: end;
+    }
+
+    .rates-form-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .rates-table-wrapper {
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      max-height: 260px;
+      overflow: auto;
+      background-color: var(--color-surface);
+    }
+
     /* Mobile Overlay Breakpoint (<900px) */
     @media (max-width: 900px) {
       .header-bar {
@@ -1273,7 +1520,9 @@
         justify-content: flex-start;
       }
 
-      .add-rule-grid {
+      .add-rule-grid,
+      .rates-form-grid-fx,
+      .rates-form-grid-uva {
         grid-template-columns: 1fr;
       }
     }
@@ -1303,6 +1552,17 @@
     </div>
 
     <div class="filter-controls">
+      <div class="currency-controls" aria-label="Currency Display Controls">
+        <div class="currency-toggle" role="group" aria-label="Currency Mode">
+          <button id="currToggleNative" type="button" class="currency-btn active" aria-pressed="true" onclick="setCurrencyMode(null)">ARS + USD</button>
+          <button id="currToggleUSD" type="button" class="currency-btn" aria-pressed="false" onclick="setCurrencyMode('USD')">USD</button>
+          <button id="currToggleARS" type="button" class="currency-btn" aria-pressed="false" onclick="setCurrencyMode('ARS')">ARS</button>
+        </div>
+        <button id="ratesModalTriggerBtn" type="button" class="rates-trigger-btn" onclick="openRatesModal('fx')" title="Manage manual FX & UVA rates">
+          <span class="rates-trigger-dot"></span>
+          <span id="ratesIndicatorText">FX / UVA Rates</span>
+        </button>
+      </div>
       <div id="globalStatus" class="global-status idle">
         <span class="status-dot"></span>
         <span id="globalStatusText">Ready</span>
@@ -1504,13 +1764,130 @@
 
   </div>
 
+  <!-- Manual FX & UVA Rates Modal (INT-002) -->
+  <div id="ratesModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ratesModalTitle" onclick="handleRatesModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="ratesModalTitle" class="modal-title">Manual FX &amp; UVA Rates</h2>
+          <p class="modal-subtitle">Used strictly for on-the-fly display conversion and UVA tracking. Native statement amounts are never altered.</p>
+        </div>
+        <button id="ratesModalCloseBtn" type="button" class="modal-close-btn" onclick="closeRatesModal()" aria-label="Close rates modal">&times;</button>
+      </div>
+
+      <div class="modal-tabs" role="tablist" aria-label="Rate Types">
+        <button id="ratesTabFxBtn" type="button" class="modal-tab-btn active" role="tab" aria-selected="true" onclick="switchRatesModalTab('fx')">
+          FX Rates (USD/ARS)
+        </button>
+        <button id="ratesTabUvaBtn" type="button" class="modal-tab-btn" role="tab" aria-selected="false" onclick="switchRatesModalTab('uva')">
+          UVA Index (ARS/UVA)
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- FX Rates Panel -->
+        <div id="fxRatesPanel">
+          <form id="fxRateForm" class="rates-form" onsubmit="handleSaveFxRate(event)">
+            <div class="rates-form-grid-fx">
+              <div class="field-group">
+                <label class="field-label" for="fxDateInput">Date</label>
+                <input id="fxDateInput" class="form-input" type="date" required />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="fxMepInput">MEP (ARS/USD)</label>
+                <input id="fxMepInput" class="form-input" type="number" step="0.01" min="0.01" placeholder="e.g. 1250.00" required />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="fxOfficialInput">Official (Optional)</label>
+                <input id="fxOfficialInput" class="form-input" type="number" step="0.01" min="0.01" placeholder="Optional" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="fxNoteInput">Note (Optional)</label>
+                <input id="fxNoteInput" class="form-input" type="text" placeholder="e.g. MEP closing rate" />
+              </div>
+            </div>
+            <div class="rates-form-actions">
+              <span id="fxRateFeedback" class="triage-status-pill" aria-live="polite"></span>
+              <button id="saveFxRateBtn" type="submit" class="btn-primary">Save FX Rate</button>
+            </div>
+          </form>
+
+          <div class="rates-table-wrapper" style="margin-top: 12px;">
+            <table class="rules-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>MEP (ARS/USD)</th>
+                  <th>Official</th>
+                  <th>Note</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="fxRatesTableBody">
+                <tr>
+                  <td colspan="5" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">Loading FX rates...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- UVA Rates Panel -->
+        <div id="uvaRatesPanel" style="display: none;">
+          <form id="uvaRateForm" class="rates-form" onsubmit="handleSaveUvaRate(event)">
+            <div class="rates-form-grid-uva">
+              <div class="field-group">
+                <label class="field-label" for="uvaDateInput">Date</label>
+                <input id="uvaDateInput" class="form-input" type="date" required />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="uvaValueInput">ARS per UVA</label>
+                <input id="uvaValueInput" class="form-input" type="number" step="0.01" min="0.01" placeholder="e.g. 1345.20" required />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="uvaNoteInput">Note (Optional)</label>
+                <input id="uvaNoteInput" class="form-input" type="text" placeholder="e.g. BCRA official index" />
+              </div>
+            </div>
+            <div class="rates-form-actions">
+              <span id="uvaRateFeedback" class="triage-status-pill" aria-live="polite"></span>
+              <button id="saveUvaRateBtn" type="submit" class="btn-teal">Save UVA Rate</button>
+            </div>
+          </form>
+
+          <div class="rates-table-wrapper" style="margin-top: 12px;">
+            <table class="rules-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>ARS / UVA</th>
+                  <th>Note</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="uvaRatesTableBody">
+                <tr>
+                  <td colspan="4" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">Loading UVA rates...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Embedded Initial Data Fallback -->
   <script id="initial-data" type="application/json">
   {
-    "monthly_expenses": { "chart": "monthly_expenses", "data": [] },
-    "macro_groups": { "chart": "macro_groups", "data": [] },
-    "category_sunburst": { "chart": "category_sunburst", "data": { "ids": [], "labels": [], "parents": [], "values": [] } },
-    "installments": { "chart": "installments_over_time", "data": [] }
+    "mode": "native",
+    "currency": null,
+    "fx_applied": null,
+    "fx_missing": false,
+    "monthly_expenses": { "chart": "monthly_expenses", "mode": "native", "currency": null, "fx_applied": null, "fx_missing": false, "data": [], "by_currency": {} },
+    "macro_groups": { "chart": "macro_groups", "mode": "native", "currency": null, "fx_applied": null, "fx_missing": false, "data": [], "by_currency": {} },
+    "category_sunburst": { "chart": "category_sunburst", "mode": "native", "currency": null, "fx_applied": null, "fx_missing": false, "data": { "ids": [], "labels": [], "parents": [], "values": [] }, "by_currency": {} },
+    "installments": { "chart": "installments_over_time", "mode": "native", "currency": null, "fx_applied": null, "fx_missing": false, "data": [], "by_currency": {} }
   }
   </script>
 
@@ -1546,10 +1923,18 @@
     let rawDataset = {};
     let activeMonthFilter = null;
     let activeMacroFilter = null;
+    let activeConvertTo = null; // null (native ARS+USD) | 'USD' | 'ARS'
     let activeView = 'dashboard';
     let isPanelOpen = false;
     let lastUploadedFileId = null;
     let statusResetTimer = null;
+
+    // Manual FX & UVA Rates State (INT-002)
+    let fxRatesList = [];
+    let latestFxRate = null;
+    let uvaRatesList = [];
+    let latestUvaRate = null;
+    let activeRatesModalTab = 'fx';
 
     // Triage & Rules State (INT-001)
     let uncategorizedTransactions = [];
@@ -1637,35 +2022,58 @@
         console.error("Failed to parse initial JSON dataset:", e);
       }
 
-      // Fetch live data from backend SQL queries and triage queue badge count
+      resetRateDateInputsToToday();
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          const modal = document.getElementById("ratesModal");
+          if (modal && modal.classList.contains("open")) {
+            closeRatesModal();
+          }
+        }
+      });
+
+      // Fetch live data from backend SQL queries, triage badge count, and manual rates
       setAppStatus('loading', 'Loading charts...');
+      updateCurrencyToggleUI();
       fetchAndRenderLiveCharts();
       loadTriageAndRules({ silent: true });
+      loadRatesData({ silent: true });
       setupDragAndDrop();
     });
 
     // Fetch live SQL chart data from /api/charts
-    async function fetchAndRenderLiveCharts(month = activeMonthFilter, macroGroup = activeMacroFilter) {
+    async function fetchAndRenderLiveCharts(
+      month = activeMonthFilter,
+      macroGroup = activeMacroFilter,
+      convertTo = activeConvertTo
+    ) {
       activeMonthFilter = month;
       activeMacroFilter = macroGroup;
+      activeConvertTo = convertTo || null;
       updateFilterUI();
+      updateCurrencyToggleUI();
       setAppStatus('loading', 'Loading charts...');
 
       let url = "/api/charts";
       const params = new URLSearchParams();
       if (month) params.append("month", month);
       if (macroGroup) params.append("macro_group", macroGroup);
+      if (activeConvertTo) params.append("convert_to", activeConvertTo);
       if (params.toString()) url += "?" + params.toString();
 
       try {
         const res = await fetch(url);
         if (res.ok) {
           const liveData = await res.json();
+          rawDataset.mode = liveData.mode || "native";
+          rawDataset.currency = liveData.currency || null;
+          rawDataset.fx_applied = liveData.fx_applied || null;
+          rawDataset.fx_missing = Boolean(liveData.fx_missing);
           if (liveData.monthly_expenses) rawDataset.monthly_expenses = liveData.monthly_expenses;
           if (liveData.macro_groups) rawDataset.macro_groups = liveData.macro_groups;
           if (liveData.category_sunburst) rawDataset.category_sunburst = liveData.category_sunburst;
           if (liveData.installments) rawDataset.installments = liveData.installments;
-          setAppStatus('success', 'Charts updated');
+          setAppStatus('success', rawDataset.fx_missing ? 'Add FX rate to convert' : 'Charts updated');
         } else {
           setAppStatus('error', 'Failed to load charts');
         }
@@ -1674,6 +2082,7 @@
         setAppStatus('idle', 'Offline mode');
       }
 
+      updateRatesHeaderIndicator();
       renderAllCharts();
     }
 
@@ -1702,158 +2111,498 @@
       updateFilterUI();
     }
 
-    // 1. Monthly Expenses Column Chart
+    function getOrderedCurrenciesFromMap(byCurrency) {
+      if (!byCurrency || typeof byCurrency !== 'object') return [];
+      const nonEmpty = Object.keys(byCurrency).filter(curr => {
+        const bucket = byCurrency[curr];
+        if (Array.isArray(bucket)) return bucket.length > 0;
+        if (bucket && Array.isArray(bucket.ids)) return bucket.ids.length > 0;
+        return false;
+      });
+      const preferred = ['ARS', 'USD'];
+      return nonEmpty.sort((a, b) => {
+        const idxA = preferred.indexOf(a);
+        const idxB = preferred.indexOf(b);
+        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+        if (idxA !== -1) return -1;
+        if (idxB !== -1) return 1;
+        return a.localeCompare(b);
+      });
+    }
+
+    function buildSunburstColors(ids, parents) {
+      return ids.map((id, index) => {
+        const parent = parents[index];
+        const catName = (parent === "") ? id : parent;
+        return CATEGORY_COLORS[catName] || CATEGORY_COLORS[id] || "#8C8378";
+      });
+    }
+
+    // 1. Monthly Expenses Column Chart (Dual-Currency Native vs. Unified Converted)
     function renderMonthlyExpensesChart() {
-      const expensesData = rawDataset.monthly_expenses?.data || [];
-      const xMonths = expensesData.map(d => d.month);
-      const yTotals = expensesData.map(d => d.total);
+      const chartObj = rawDataset.monthly_expenses || {};
+      const mode = chartObj.mode || rawDataset.mode || 'native';
+      const byCurrency = chartObj.by_currency || {};
+      const activeCurrencies = getOrderedCurrenciesFromMap(byCurrency);
 
-      const colors = xMonths.map(m => (m === activeMonthFilter ? "#26527E" : "#1B3A5C"));
+      let traces = [];
+      let layout = {};
 
-      const trace = {
-        x: xMonths,
-        y: yTotals,
-        type: 'bar',
-        marker: { color: colors, cornerradius: 4 },
-        hoverinfo: 'x+y',
-        hovertemplate: '<b>%{x}</b><br>Total: $%{y:,.2f}<extra></extra>'
-      };
+      if (mode === 'native' && activeCurrencies.length > 1) {
+        const arsRows = byCurrency.ARS || [];
+        const usdRows = byCurrency.USD || [];
+        const monthSet = new Set([
+          ...arsRows.map(d => d.month),
+          ...usdRows.map(d => d.month)
+        ]);
+        const allMonths = Array.from(monthSet).sort();
 
-      const layout = {
-        margin: { l: 45, r: 15, t: 10, b: 35 },
-        paper_bgcolor: 'rgba(0,0,0,0)',
-        plot_bgcolor: 'rgba(0,0,0,0)',
-        font: { family: 'Inter', size: 11, color: '#1A2530' },
-        xaxis: { type: 'category', gridcolor: '#E2E5E9' },
-        yaxis: { gridcolor: '#E2E5E9', tickprefix: '$' }
-      };
+        const arsMap = Object.fromEntries(arsRows.map(d => [d.month, d.total]));
+        const usdMap = Object.fromEntries(usdRows.map(d => [d.month, d.total]));
 
-      Plotly.newPlot('monthlyExpensesChart', [trace], layout, { displayModeBar: false, responsive: true });
+        const arsColors = allMonths.map(m => (m === activeMonthFilter ? '#26527E' : '#1B3A5C'));
+        const usdColors = allMonths.map(m => (m === activeMonthFilter ? '#2B5B55' : '#3E7C74'));
+
+        traces = [
+          {
+            x: allMonths,
+            y: allMonths.map(m => (arsMap[m] != null ? arsMap[m] : null)),
+            name: 'ARS',
+            type: 'bar',
+            yaxis: 'y',
+            offsetgroup: 'ARS',
+            marker: { color: arsColors, cornerradius: 4 },
+            hovertemplate: '<b>%{x} (ARS)</b><br>ARS %{y:,.2f}<extra></extra>'
+          },
+          {
+            x: allMonths,
+            y: allMonths.map(m => (usdMap[m] != null ? usdMap[m] : null)),
+            name: 'USD',
+            type: 'bar',
+            yaxis: 'y2',
+            offsetgroup: 'USD',
+            marker: { color: usdColors, cornerradius: 4 },
+            hovertemplate: '<b>%{x} (USD)</b><br>USD %{y:,.2f}<extra></extra>'
+          }
+        ];
+
+        layout = {
+          barmode: 'group',
+          margin: { l: 72, r: 72, t: 24, b: 35 },
+          paper_bgcolor: 'rgba(0,0,0,0)',
+          plot_bgcolor: 'rgba(0,0,0,0)',
+          font: { family: 'Inter', size: 11, color: '#1A2530' },
+          xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+          yaxis: {
+            title: { text: 'ARS', font: { color: '#1B3A5C', size: 11 } },
+            gridcolor: '#E2E5E9',
+            tickprefix: 'ARS '
+          },
+          yaxis2: {
+            title: { text: 'USD', font: { color: '#3E7C74', size: 11 } },
+            overlaying: 'y',
+            side: 'right',
+            showgrid: false,
+            tickprefix: 'USD '
+          },
+          legend: { orientation: 'h', x: 0, y: 1.15 }
+        };
+      } else {
+        const expensesData = chartObj.data || [];
+        const xMonths = expensesData.map(d => d.month);
+        const yTotals = expensesData.map(d => d.total);
+        const curr = chartObj.currency || activeCurrencies[0] || (expensesData[0] && expensesData[0].currency) || 'ARS';
+        const barBaseColor = (curr === 'USD' && mode === 'native') ? '#3E7C74' : '#1B3A5C';
+        const barActiveColor = (curr === 'USD' && mode === 'native') ? '#2B5B55' : '#26527E';
+        const colors = xMonths.map(m => (m === activeMonthFilter ? barActiveColor : barBaseColor));
+
+        traces = [
+          {
+            x: xMonths,
+            y: yTotals,
+            name: curr,
+            type: 'bar',
+            marker: { color: colors, cornerradius: 4 },
+            hovertemplate: `<b>%{x}</b><br>${curr} %{y:,.2f}<extra></extra>`
+          }
+        ];
+
+        layout = {
+          margin: { l: 72, r: 15, t: 12, b: 35 },
+          paper_bgcolor: 'rgba(0,0,0,0)',
+          plot_bgcolor: 'rgba(0,0,0,0)',
+          font: { family: 'Inter', size: 11, color: '#1A2530' },
+          xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+          yaxis: { gridcolor: '#E2E5E9', tickprefix: `${curr} ` }
+        };
+      }
+
+      Plotly.newPlot('monthlyExpensesChart', traces, layout, { displayModeBar: false, responsive: true });
 
       document.getElementById('monthlyExpensesChart').on('plotly_click', data => {
         if (data.points && data.points[0]) {
           const clickedMonth = data.points[0].x;
           const newMonth = (activeMonthFilter === clickedMonth) ? null : clickedMonth;
-          fetchAndRenderLiveCharts(newMonth, activeMacroFilter);
+          fetchAndRenderLiveCharts(newMonth, activeMacroFilter, activeConvertTo);
         }
       });
     }
 
-    // 2. Macro Groups Pie Chart
+    // 2. Macro Groups Pie Chart (Side-by-Side ARS/USD Donuts in Native Mode)
     function renderMacroGroupsChart() {
-      let macroData = rawDataset.macro_groups?.data || [];
+      const chartObj = rawDataset.macro_groups || {};
+      const mode = chartObj.mode || rawDataset.mode || 'native';
+      const byCurrency = chartObj.by_currency || {};
+      const hasBothNative = mode === 'native' && Array.isArray(byCurrency.ARS) && byCurrency.ARS.length > 0 && Array.isArray(byCurrency.USD) && byCurrency.USD.length > 0;
 
-      const labels = macroData.map(d => d.macro_group);
-      const values = macroData.map(d => d.total);
-      const colors = labels.map(l => MACRO_GROUP_COLORS[l] || "#8C8378");
+      let traces = [];
+      let annotations = [];
 
-      const trace = {
-        labels: labels,
-        values: values,
-        type: 'pie',
-        hole: 0.45,
-        marker: { colors: colors },
-        textinfo: 'percent',
-        hoverinfo: 'label+value',
-        hovertemplate: '<b>%{label}</b><br>$%{value:,.2f}<extra></extra>'
-      };
+      if (hasBothNative) {
+        const arsRows = byCurrency.ARS;
+        const usdRows = byCurrency.USD;
+
+        traces = [
+          {
+            name: 'ARS',
+            labels: arsRows.map(d => d.macro_group),
+            values: arsRows.map(d => d.total),
+            type: 'pie',
+            hole: 0.48,
+            domain: { x: [0, 0.46] },
+            marker: { colors: arsRows.map(d => MACRO_GROUP_COLORS[d.macro_group] || '#8C8378') },
+            textinfo: 'percent',
+            hovertemplate: '<b>%{label} (ARS)</b><br>ARS %{value:,.2f} (%{percent})<extra></extra>'
+          },
+          {
+            name: 'USD',
+            labels: usdRows.map(d => d.macro_group),
+            values: usdRows.map(d => d.total),
+            type: 'pie',
+            hole: 0.48,
+            domain: { x: [0.54, 1.0] },
+            marker: { colors: usdRows.map(d => MACRO_GROUP_COLORS[d.macro_group] || '#8C8378') },
+            textinfo: 'percent',
+            hovertemplate: '<b>%{label} (USD)</b><br>USD %{value:,.2f} (%{percent})<extra></extra>'
+          }
+        ];
+
+        annotations = [
+          {
+            text: '<b>ARS</b>',
+            x: 0.23,
+            y: 0.5,
+            xanchor: 'center',
+            yanchor: 'middle',
+            showarrow: false,
+            font: { size: 12, color: '#1B3A5C', family: 'Inter' }
+          },
+          {
+            text: '<b>USD</b>',
+            x: 0.77,
+            y: 0.5,
+            xanchor: 'center',
+            yanchor: 'middle',
+            showarrow: false,
+            font: { size: 12, color: '#3E7C74', family: 'Inter' }
+          }
+        ];
+      } else {
+        const activeCurrencies = getOrderedCurrenciesFromMap(byCurrency);
+        const macroData = chartObj.data || [];
+        const curr = chartObj.currency || activeCurrencies[0] || (macroData[0] && macroData[0].currency) || 'ARS';
+        const labels = macroData.map(d => d.macro_group);
+        const values = macroData.map(d => d.total);
+        const colors = labels.map(l => MACRO_GROUP_COLORS[l] || '#8C8378');
+
+        traces = [
+          {
+            name: curr,
+            labels: labels,
+            values: values,
+            type: 'pie',
+            hole: 0.48,
+            marker: { colors: colors },
+            textinfo: 'percent',
+            hovertemplate: `<b>%{label}</b><br>${curr} %{value:,.2f} (%{percent})<extra></extra>`
+          }
+        ];
+
+        if (labels.length > 0) {
+          annotations = [
+            {
+              text: `<b>${curr}</b>`,
+              x: 0.5,
+              y: 0.5,
+              xanchor: 'center',
+              yanchor: 'middle',
+              showarrow: false,
+              font: { size: 12, color: '#1B3A5C', family: 'Inter' }
+            }
+          ];
+        }
+      }
 
       const layout = {
-        margin: { l: 15, r: 15, t: 10, b: 10 },
+        margin: { l: 15, r: 15, t: 10, b: 14 },
         paper_bgcolor: 'rgba(0,0,0,0)',
         plot_bgcolor: 'rgba(0,0,0,0)',
         font: { family: 'Inter', size: 11, color: '#1A2530' },
         showlegend: true,
-        legend: { orientation: 'h', y: -0.1 }
+        legend: { orientation: 'h', y: -0.1 },
+        annotations: annotations
       };
 
-      Plotly.newPlot('macroGroupsChart', [trace], layout, { displayModeBar: false, responsive: true });
+      Plotly.newPlot('macroGroupsChart', traces, layout, { displayModeBar: false, responsive: true });
 
       document.getElementById('macroGroupsChart').on('plotly_click', data => {
         if (data.points && data.points[0]) {
           const clickedMacro = data.points[0].label;
           const newMacro = (activeMacroFilter === clickedMacro) ? null : clickedMacro;
-          fetchAndRenderLiveCharts(activeMonthFilter, newMacro);
+          fetchAndRenderLiveCharts(activeMonthFilter, newMacro, activeConvertTo);
         }
       });
     }
 
-    // 3. Category Sunburst Chart
+    // 3. Category Sunburst Chart (Side-by-Side ARS & USD Subplots in Native Mode)
     function renderCategorySunburstChart() {
-      const sunburstObj = rawDataset.category_sunburst?.data || { ids: [], labels: [], parents: [], values: [] };
-      
-      const ids = [...sunburstObj.ids];
-      const labels = [...sunburstObj.labels];
-      const parents = [...sunburstObj.parents];
-      const values = [...sunburstObj.values];
+      const chartObj = rawDataset.category_sunburst || {};
+      const mode = chartObj.mode || rawDataset.mode || 'native';
+      const byCurrency = chartObj.by_currency || {};
+      const hasBothNative = mode === 'native'
+        && byCurrency.ARS && Array.isArray(byCurrency.ARS.ids) && byCurrency.ARS.ids.length > 0
+        && byCurrency.USD && Array.isArray(byCurrency.USD.ids) && byCurrency.USD.ids.length > 0;
 
-      const colors = ids.map((id, index) => {
-        const parent = parents[index];
-        const catName = (parent === "") ? id : parent;
-        return CATEGORY_COLORS[catName] || CATEGORY_COLORS[id] || "#8C8378";
-      });
+      let traces = [];
+      let annotations = [];
 
-      const trace = {
-        type: 'sunburst',
-        ids: ids,
-        labels: labels,
-        parents: parents,
-        values: values,
-        branchvalues: 'total',
-        marker: { colors: colors },
-        hovertemplate: '<b>%{label}</b><br>$%{value:,.2f}<extra></extra>'
-      };
+      if (hasBothNative) {
+        const arsSun = byCurrency.ARS;
+        const usdSun = byCurrency.USD;
+
+        traces = [
+          {
+            type: 'sunburst',
+            name: 'ARS',
+            domain: { x: [0, 0.48], y: [0, 0.9] },
+            ids: [...arsSun.ids],
+            labels: [...arsSun.labels],
+            parents: [...arsSun.parents],
+            values: [...arsSun.values],
+            branchvalues: 'total',
+            marker: { colors: buildSunburstColors(arsSun.ids, arsSun.parents) },
+            hovertemplate: '<b>%{label} (ARS)</b><br>ARS %{value:,.2f}<extra></extra>'
+          },
+          {
+            type: 'sunburst',
+            name: 'USD',
+            domain: { x: [0.52, 1.0], y: [0, 0.9] },
+            ids: [...usdSun.ids],
+            labels: [...usdSun.labels],
+            parents: [...usdSun.parents],
+            values: [...usdSun.values],
+            branchvalues: 'total',
+            marker: { colors: buildSunburstColors(usdSun.ids, usdSun.parents) },
+            hovertemplate: '<b>%{label} (USD)</b><br>USD %{value:,.2f}<extra></extra>'
+          }
+        ];
+
+        annotations = [
+          {
+            text: '<b>ARS</b>',
+            x: 0.24,
+            y: 1.0,
+            xanchor: 'center',
+            yanchor: 'top',
+            showarrow: false,
+            font: { size: 11, color: '#1B3A5C', family: 'Inter' }
+          },
+          {
+            text: '<b>USD</b>',
+            x: 0.76,
+            y: 1.0,
+            xanchor: 'center',
+            yanchor: 'top',
+            showarrow: false,
+            font: { size: 11, color: '#3E7C74', family: 'Inter' }
+          }
+        ];
+      } else {
+        const activeCurrencies = getOrderedCurrenciesFromMap(byCurrency);
+        const curr = chartObj.currency || activeCurrencies[0] || 'ARS';
+        const sunburstObj = (mode === 'native' && activeCurrencies.length === 1 && byCurrency[activeCurrencies[0]])
+          ? byCurrency[activeCurrencies[0]]
+          : (chartObj.data || { ids: [], labels: [], parents: [], values: [] });
+
+        const ids = [...(sunburstObj.ids || [])];
+        const labels = [...(sunburstObj.labels || [])];
+        const parents = [...(sunburstObj.parents || [])];
+        const values = [...(sunburstObj.values || [])];
+
+        traces = [
+          {
+            type: 'sunburst',
+            ids: ids,
+            labels: labels,
+            parents: parents,
+            values: values,
+            branchvalues: 'total',
+            marker: { colors: buildSunburstColors(ids, parents) },
+            hovertemplate: `<b>%{label}</b><br>${curr} %{value:,.2f}<extra></extra>`
+          }
+        ];
+      }
 
       const layout = {
-        margin: { l: 10, r: 10, t: 10, b: 10 },
-        paper_bgcolor: 'rgba(0,0,0,0)',
-        plot_bgcolor: 'rgba(0,0,0,0)',
-        font: { family: 'Inter', size: 11, color: '#1A2530' }
-      };
-
-      Plotly.newPlot('categorySunburstChart', [trace], layout, { displayModeBar: false, responsive: true });
-    }
-
-    // 4. Installments Over Time Stacked Column Chart
-    function renderInstallmentsChart() {
-      const instData = rawDataset.installments?.data || [];
-
-      const billedMonths = instData.filter(d => d.type === "billed").map(d => d.month);
-      const billedAmounts = instData.filter(d => d.type === "billed").map(d => d.amount);
-
-      const upcomingMonths = instData.filter(d => d.type === "upcoming").map(d => d.month);
-      const upcomingAmounts = instData.filter(d => d.type === "upcoming").map(d => d.amount);
-
-      const traceBilled = {
-        x: billedMonths,
-        y: billedAmounts,
-        name: 'Historical Billed',
-        type: 'bar',
-        marker: { color: '#1B3A5C', cornerradius: 4 },
-        hovertemplate: '<b>%{x} (Billed)</b><br>$%{y:,.2f}<extra></extra>'
-      };
-
-      const traceUpcoming = {
-        x: upcomingMonths,
-        y: upcomingAmounts,
-        name: 'Projected Upcoming',
-        type: 'bar',
-        marker: { color: '#C58B2E', cornerradius: 4 },
-        hovertemplate: '<b>%{x} (Upcoming)</b><br>$%{y:,.2f}<extra></extra>'
-      };
-
-      const layout = {
-        barmode: 'stack',
-        margin: { l: 45, r: 15, t: 10, b: 35 },
+        margin: { l: 10, r: 10, t: hasBothNative ? 22 : 10, b: 10 },
         paper_bgcolor: 'rgba(0,0,0,0)',
         plot_bgcolor: 'rgba(0,0,0,0)',
         font: { family: 'Inter', size: 11, color: '#1A2530' },
-        xaxis: { type: 'category', gridcolor: '#E2E5E9' },
-        yaxis: { gridcolor: '#E2E5E9', tickprefix: '$' },
-        legend: { orientation: 'h', x: 0, y: 1.15 }
+        annotations: annotations
       };
 
-      Plotly.newPlot('installmentsChart', [traceBilled, traceUpcoming], layout, { displayModeBar: false, responsive: true });
+      Plotly.newPlot('categorySunburstChart', traces, layout, { displayModeBar: false, responsive: true });
+    }
+
+    // 4. Installments Over Time Stacked Column Chart (Dual-Currency Native vs. Unified Converted)
+    function renderInstallmentsChart() {
+      const chartObj = rawDataset.installments || {};
+      const mode = chartObj.mode || rawDataset.mode || 'native';
+      const byCurrency = chartObj.by_currency || {};
+      const hasBothNative = mode === 'native'
+        && Array.isArray(byCurrency.ARS) && byCurrency.ARS.length > 0
+        && Array.isArray(byCurrency.USD) && byCurrency.USD.length > 0;
+
+      let traces = [];
+      let layout = {};
+
+      if (hasBothNative) {
+        const arsRows = byCurrency.ARS;
+        const usdRows = byCurrency.USD;
+        const allMonths = Array.from(new Set([
+          ...arsRows.map(d => d.month),
+          ...usdRows.map(d => d.month)
+        ])).sort();
+
+        const mapSeries = (rows, type) => {
+          const lookup = Object.fromEntries(rows.filter(d => d.type === type).map(d => [d.month, d.amount]));
+          return allMonths.map(m => (lookup[m] != null ? lookup[m] : 0));
+        };
+
+        const arsBilled = mapSeries(arsRows, 'billed');
+        const arsUpcoming = mapSeries(arsRows, 'upcoming');
+        const usdBilled = mapSeries(usdRows, 'billed');
+        const usdUpcoming = mapSeries(usdRows, 'upcoming');
+
+        traces = [
+          {
+            x: allMonths,
+            y: arsBilled,
+            name: 'ARS Billed',
+            type: 'bar',
+            yaxis: 'y',
+            offsetgroup: 'ARS',
+            marker: { color: '#1B3A5C', cornerradius: 3 },
+            hovertemplate: '<b>%{x} (ARS Billed)</b><br>ARS %{y:,.2f}<extra></extra>'
+          },
+          {
+            x: allMonths,
+            y: arsUpcoming,
+            base: arsBilled,
+            name: 'ARS Upcoming',
+            type: 'bar',
+            yaxis: 'y',
+            offsetgroup: 'ARS',
+            marker: { color: '#C58B2E', cornerradius: 3 },
+            hovertemplate: '<b>%{x} (ARS Upcoming)</b><br>ARS %{y:,.2f}<extra></extra>'
+          },
+          {
+            x: allMonths,
+            y: usdBilled,
+            name: 'USD Billed',
+            type: 'bar',
+            yaxis: 'y2',
+            offsetgroup: 'USD',
+            marker: { color: '#3E7C74', cornerradius: 3 },
+            hovertemplate: '<b>%{x} (USD Billed)</b><br>USD %{y:,.2f}<extra></extra>'
+          },
+          {
+            x: allMonths,
+            y: usdUpcoming,
+            base: usdBilled,
+            name: 'USD Upcoming',
+            type: 'bar',
+            yaxis: 'y2',
+            offsetgroup: 'USD',
+            marker: { color: '#D9A857', cornerradius: 3 },
+            hovertemplate: '<b>%{x} (USD Upcoming)</b><br>USD %{y:,.2f}<extra></extra>'
+          }
+        ];
+
+        layout = {
+          barmode: 'group',
+          margin: { l: 72, r: 72, t: 24, b: 35 },
+          paper_bgcolor: 'rgba(0,0,0,0)',
+          plot_bgcolor: 'rgba(0,0,0,0)',
+          font: { family: 'Inter', size: 11, color: '#1A2530' },
+          xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+          yaxis: {
+            title: { text: 'ARS', font: { color: '#1B3A5C', size: 11 } },
+            gridcolor: '#E2E5E9',
+            tickprefix: 'ARS '
+          },
+          yaxis2: {
+            title: { text: 'USD', font: { color: '#3E7C74', size: 11 } },
+            overlaying: 'y',
+            side: 'right',
+            showgrid: false,
+            tickprefix: 'USD '
+          },
+          legend: { orientation: 'h', x: 0, y: 1.18 }
+        };
+      } else {
+        const activeCurrencies = getOrderedCurrenciesFromMap(byCurrency);
+        const instData = chartObj.data || [];
+        const curr = chartObj.currency || activeCurrencies[0] || (instData[0] && instData[0].currency) || 'ARS';
+
+        const billedMonths = instData.filter(d => d.type === 'billed').map(d => d.month);
+        const billedAmounts = instData.filter(d => d.type === 'billed').map(d => d.amount);
+
+        const upcomingMonths = instData.filter(d => d.type === 'upcoming').map(d => d.month);
+        const upcomingAmounts = instData.filter(d => d.type === 'upcoming').map(d => d.amount);
+
+        traces = [
+          {
+            x: billedMonths,
+            y: billedAmounts,
+            name: `Historical Billed (${curr})`,
+            type: 'bar',
+            marker: { color: '#1B3A5C', cornerradius: 4 },
+            hovertemplate: `<b>%{x} (Billed)</b><br>${curr} %{y:,.2f}<extra></extra>`
+          },
+          {
+            x: upcomingMonths,
+            y: upcomingAmounts,
+            name: `Projected Upcoming (${curr})`,
+            type: 'bar',
+            marker: { color: '#C58B2E', cornerradius: 4 },
+            hovertemplate: `<b>%{x} (Upcoming)</b><br>${curr} %{y:,.2f}<extra></extra>`
+          }
+        ];
+
+        layout = {
+          barmode: 'stack',
+          margin: { l: 72, r: 15, t: 16, b: 35 },
+          paper_bgcolor: 'rgba(0,0,0,0)',
+          plot_bgcolor: 'rgba(0,0,0,0)',
+          font: { family: 'Inter', size: 11, color: '#1A2530' },
+          xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+          yaxis: { gridcolor: '#E2E5E9', tickprefix: `${curr} ` },
+          legend: { orientation: 'h', x: 0, y: 1.15 }
+        };
+      }
+
+      Plotly.newPlot('installmentsChart', traces, layout, { displayModeBar: false, responsive: true });
     }
 
     // ==========================================================================
@@ -1898,14 +2647,19 @@
 
     function applyChartsPayload(charts) {
       if (!charts || typeof charts !== 'object') return;
-      if (activeMonthFilter || activeMacroFilter) {
-        fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter);
+      if (activeMonthFilter || activeMacroFilter || activeConvertTo) {
+        fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
         return;
       }
+      rawDataset.mode = charts.mode || 'native';
+      rawDataset.currency = charts.currency || null;
+      rawDataset.fx_applied = charts.fx_applied || null;
+      rawDataset.fx_missing = Boolean(charts.fx_missing);
       if (charts.monthly_expenses) rawDataset.monthly_expenses = charts.monthly_expenses;
       if (charts.macro_groups) rawDataset.macro_groups = charts.macro_groups;
       if (charts.category_sunburst) rawDataset.category_sunburst = charts.category_sunburst;
       if (charts.installments) rawDataset.installments = charts.installments;
+      updateRatesHeaderIndicator();
       renderAllCharts();
     }
 
@@ -1935,7 +2689,7 @@
     }
 
     function resetFilters() {
-      fetchAndRenderLiveCharts(null, null);
+      fetchAndRenderLiveCharts(null, null, activeConvertTo);
     }
 
     // ==========================================================================
@@ -2722,6 +3476,406 @@
         await loadTriageAndRules({ silent: true });
       } catch (err) {
         showInlineFeedback('rulesFormFeedback', err.message || 'Delete failed.', true);
+        setAppStatus('error', 'Delete failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    // ==========================================================================
+    // CURRENCY TOGGLE & MANUAL FX / UVA RATES MODAL (INT-002)
+    // ==========================================================================
+    function formatRateNumber(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return '—';
+      const hasDecimals = Math.abs(num - Math.round(num)) > 0.001;
+      return num.toLocaleString(undefined, {
+        minimumFractionDigits: hasDecimals ? 2 : 0,
+        maximumFractionDigits: 2
+      });
+    }
+
+    function getTodayIsoDate() {
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function resetRateDateInputsToToday() {
+      const today = getTodayIsoDate();
+      const fxDate = document.getElementById('fxDateInput');
+      const uvaDate = document.getElementById('uvaDateInput');
+      if (fxDate && !fxDate.value) fxDate.value = today;
+      if (uvaDate && !uvaDate.value) uvaDate.value = today;
+    }
+
+    function updateCurrencyToggleUI() {
+      const nativeBtn = document.getElementById('currToggleNative');
+      const usdBtn = document.getElementById('currToggleUSD');
+      const arsBtn = document.getElementById('currToggleARS');
+      const mapping = [
+        [nativeBtn, activeConvertTo === null],
+        [usdBtn, activeConvertTo === 'USD'],
+        [arsBtn, activeConvertTo === 'ARS']
+      ];
+      mapping.forEach(([btn, isActive]) => {
+        if (!btn) return;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+    }
+
+    function setCurrencyMode(convertTo) {
+      const normalized = (convertTo === 'USD' || convertTo === 'ARS') ? convertTo : null;
+      if (activeConvertTo === normalized) return;
+      activeConvertTo = normalized;
+      updateCurrencyToggleUI();
+      fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+    }
+
+    function updateRatesHeaderIndicator() {
+      const triggerBtn = document.getElementById('ratesModalTriggerBtn');
+      const textEl = document.getElementById('ratesIndicatorText');
+      if (!triggerBtn || !textEl) return;
+
+      triggerBtn.classList.remove('converted', 'warning');
+
+      if (rawDataset.fx_missing) {
+        triggerBtn.classList.add('warning');
+        textEl.textContent = 'Add FX Rate';
+        triggerBtn.title = 'No manual FX rate saved yet — click to add one';
+        return;
+      }
+
+      if (rawDataset.mode === 'converted' && rawDataset.fx_applied && rawDataset.fx_applied.rate) {
+        const rateStr = formatRateNumber(rawDataset.fx_applied.rate);
+        const dateStr = rawDataset.fx_applied.as_of_date || '';
+        triggerBtn.classList.add('converted');
+        textEl.textContent = dateStr ? `MEP $${rateStr} · ${dateStr}` : `MEP $${rateStr}`;
+        triggerBtn.title = `Converting to ${rawDataset.currency || ''} at MEP $${rateStr} (${dateStr}) — click to manage rates`;
+        return;
+      }
+
+      if (latestFxRate && latestFxRate.ars_per_usd_mep != null) {
+        const rateStr = formatRateNumber(latestFxRate.ars_per_usd_mep);
+        textEl.textContent = `Rates (MEP $${rateStr})`;
+        triggerBtn.title = `Latest manual FX rate: MEP $${rateStr} (${latestFxRate.as_of_date || ''}) — click to manage FX & UVA rates`;
+        return;
+      }
+
+      textEl.textContent = 'FX / UVA Rates';
+      triggerBtn.title = 'Manage manual FX & UVA rates';
+    }
+
+    function openRatesModal(tab = 'fx') {
+      const modal = document.getElementById('ratesModal');
+      if (!modal) return;
+      resetRateDateInputsToToday();
+      switchRatesModalTab(tab === 'uva' ? 'uva' : 'fx');
+      modal.classList.add('open');
+      loadRatesData();
+    }
+
+    function closeRatesModal() {
+      const modal = document.getElementById('ratesModal');
+      if (!modal) return;
+      modal.classList.remove('open');
+    }
+
+    function handleRatesModalBackdropClick(event) {
+      if (event.target && event.target.id === 'ratesModal') {
+        closeRatesModal();
+      }
+    }
+
+    function switchRatesModalTab(tab) {
+      activeRatesModalTab = (tab === 'uva') ? 'uva' : 'fx';
+      const fxBtn = document.getElementById('ratesTabFxBtn');
+      const uvaBtn = document.getElementById('ratesTabUvaBtn');
+      const fxPanel = document.getElementById('fxRatesPanel');
+      const uvaPanel = document.getElementById('uvaRatesPanel');
+
+      if (activeRatesModalTab === 'uva') {
+        if (fxBtn) { fxBtn.classList.remove('active'); fxBtn.setAttribute('aria-selected', 'false'); }
+        if (uvaBtn) { uvaBtn.classList.add('active'); uvaBtn.setAttribute('aria-selected', 'true'); }
+        if (fxPanel) fxPanel.style.display = 'none';
+        if (uvaPanel) uvaPanel.style.display = 'block';
+      } else {
+        if (uvaBtn) { uvaBtn.classList.remove('active'); uvaBtn.setAttribute('aria-selected', 'false'); }
+        if (fxBtn) { fxBtn.classList.add('active'); fxBtn.setAttribute('aria-selected', 'true'); }
+        if (uvaPanel) uvaPanel.style.display = 'none';
+        if (fxPanel) fxPanel.style.display = 'block';
+      }
+    }
+
+    async function loadRatesData(options = {}) {
+      const silent = Boolean(options.silent);
+      try {
+        const [fxRes, uvaRes] = await Promise.all([
+          fetch('/api/fx_rates'),
+          fetch('/api/uva_rates')
+        ]);
+
+        if (fxRes.ok) {
+          const fxData = await fxRes.json();
+          fxRatesList = Array.isArray(fxData.rates) ? fxData.rates : [];
+          latestFxRate = fxData.latest || null;
+        }
+
+        if (uvaRes.ok) {
+          const uvaData = await uvaRes.json();
+          uvaRatesList = Array.isArray(uvaData.rates) ? uvaData.rates : [];
+          latestUvaRate = uvaData.latest || null;
+        }
+
+        updateRatesHeaderIndicator();
+        renderFxRatesTable();
+        renderUvaRatesTable();
+      } catch (err) {
+        console.warn('Could not fetch FX/UVA rates:', err);
+        renderFxRatesTable();
+        renderUvaRatesTable();
+        if (!silent) {
+          showInlineFeedback('fxRateFeedback', 'Could not load rates.', true);
+        }
+      }
+    }
+
+    function renderFxRatesTable() {
+      const tbody = document.getElementById('fxRatesTableBody');
+      if (!tbody) return;
+
+      if (!fxRatesList.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">
+              No manual FX rates saved yet. Enter a MEP rate above to enable unified USD / ARS views.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = fxRatesList.map(rate => {
+        const asOf = rate.as_of_date || '';
+        const mepDisplay = `ARS ${formatRateNumber(rate.ars_per_usd_mep)}`;
+        const officialDisplay = rate.ars_per_usd_official != null
+          ? `ARS ${formatRateNumber(rate.ars_per_usd_official)}`
+          : '—';
+        const noteDisplay = rate.note || '—';
+
+        return `
+          <tr>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600;">${escapeHtml(asOf)}</td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: var(--color-primary);">${escapeHtml(mepDisplay)}</td>
+            <td style="font-variant-numeric: tabular-nums; color: var(--color-text-secondary);">${escapeHtml(officialDisplay)}</td>
+            <td style="color: var(--color-text-secondary);">${escapeHtml(noteDisplay)}</td>
+            <td>
+              <button type="button" class="btn-danger-ghost" data-rate-date="${escapeHtml(asOf)}" onclick="deleteFxRate(this.dataset.rateDate, this)">Delete</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderUvaRatesTable() {
+      const tbody = document.getElementById('uvaRatesTableBody');
+      if (!tbody) return;
+
+      if (!uvaRatesList.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="4" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">
+              No manual UVA values saved yet. Add BCRA UVA index snapshots above.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = uvaRatesList.map(rate => {
+        const asOf = rate.as_of_date || '';
+        const uvaDisplay = `ARS ${formatRateNumber(rate.ars_per_uva)}`;
+        const noteDisplay = rate.note || '—';
+
+        return `
+          <tr>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600;">${escapeHtml(asOf)}</td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: var(--color-secondary);">${escapeHtml(uvaDisplay)}</td>
+            <td style="color: var(--color-text-secondary);">${escapeHtml(noteDisplay)}</td>
+            <td>
+              <button type="button" class="btn-danger-ghost" data-rate-date="${escapeHtml(asOf)}" onclick="deleteUvaRate(this.dataset.rateDate, this)">Delete</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function handleSaveFxRate(event) {
+      event.preventDefault();
+      const dateInput = document.getElementById('fxDateInput');
+      const mepInput = document.getElementById('fxMepInput');
+      const officialInput = document.getElementById('fxOfficialInput');
+      const noteInput = document.getElementById('fxNoteInput');
+      const submitBtn = document.getElementById('saveFxRateBtn');
+
+      const asOfDate = (dateInput.value || '').trim();
+      const mepVal = parseFloat(mepInput.value);
+      const officialRaw = (officialInput.value || '').trim();
+      const note = (noteInput.value || '').trim();
+
+      if (!asOfDate || !Number.isFinite(mepVal) || mepVal <= 0) {
+        showInlineFeedback('fxRateFeedback', 'Valid date and positive MEP rate are required.', true);
+        return;
+      }
+
+      const payload = {
+        as_of_date: asOfDate,
+        ars_per_usd_mep: mepVal
+      };
+      if (officialRaw !== '') {
+        const officialVal = parseFloat(officialRaw);
+        if (!Number.isFinite(officialVal) || officialVal <= 0) {
+          showInlineFeedback('fxRateFeedback', 'Official rate must be a positive number.', true);
+          return;
+        }
+        payload.ars_per_usd_official = officialVal;
+      }
+      if (note) {
+        payload.note = note;
+      }
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', 'Saving FX rate...');
+
+      try {
+        const res = await fetch('/api/fx_rates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to save FX rate.');
+        }
+
+        latestFxRate = data.latest || null;
+        mepInput.value = '';
+        officialInput.value = '';
+        noteInput.value = '';
+
+        showInlineFeedback('fxRateFeedback', `Saved MEP rate for ${asOfDate}`, false);
+        setAppStatus('success', 'FX rate saved');
+        await loadRatesData({ silent: true });
+        if (activeConvertTo) {
+          await fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+        }
+      } catch (err) {
+        showInlineFeedback('fxRateFeedback', err.message || 'Could not save FX rate.', true);
+        setAppStatus('error', 'FX save failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function deleteFxRate(asOfDate, btnEl) {
+      if (!asOfDate) return;
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Deleting FX rate...');
+
+      try {
+        const res = await fetch(`/api/fx_rates/${encodeURIComponent(asOfDate)}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to delete FX rate.');
+        }
+
+        latestFxRate = data.latest || null;
+        showInlineFeedback('fxRateFeedback', `Deleted FX rate for ${asOfDate}`, false);
+        setAppStatus('success', 'FX rate deleted');
+        await loadRatesData({ silent: true });
+        if (activeConvertTo) {
+          await fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+        }
+      } catch (err) {
+        showInlineFeedback('fxRateFeedback', err.message || 'Delete failed.', true);
+        setAppStatus('error', 'Delete failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    async function handleSaveUvaRate(event) {
+      event.preventDefault();
+      const dateInput = document.getElementById('uvaDateInput');
+      const uvaInput = document.getElementById('uvaValueInput');
+      const noteInput = document.getElementById('uvaNoteInput');
+      const submitBtn = document.getElementById('saveUvaRateBtn');
+
+      const asOfDate = (dateInput.value || '').trim();
+      const uvaVal = parseFloat(uvaInput.value);
+      const note = (noteInput.value || '').trim();
+
+      if (!asOfDate || !Number.isFinite(uvaVal) || uvaVal <= 0) {
+        showInlineFeedback('uvaRateFeedback', 'Valid date and positive UVA value are required.', true);
+        return;
+      }
+
+      const payload = {
+        as_of_date: asOfDate,
+        ars_per_uva: uvaVal
+      };
+      if (note) {
+        payload.note = note;
+      }
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', 'Saving UVA rate...');
+
+      try {
+        const res = await fetch('/api/uva_rates', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to save UVA rate.');
+        }
+
+        latestUvaRate = data.latest || null;
+        uvaInput.value = '';
+        noteInput.value = '';
+
+        showInlineFeedback('uvaRateFeedback', `Saved UVA rate for ${asOfDate}`, false);
+        setAppStatus('success', 'UVA rate saved');
+        await loadRatesData({ silent: true });
+      } catch (err) {
+        showInlineFeedback('uvaRateFeedback', err.message || 'Could not save UVA rate.', true);
+        setAppStatus('error', 'UVA save failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function deleteUvaRate(asOfDate, btnEl) {
+      if (!asOfDate) return;
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Deleting UVA rate...');
+
+      try {
+        const res = await fetch(`/api/uva_rates/${encodeURIComponent(asOfDate)}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to delete UVA rate.');
+        }
+
+        latestUvaRate = data.latest || null;
+        showInlineFeedback('uvaRateFeedback', `Deleted UVA rate for ${asOfDate}`, false);
+        setAppStatus('success', 'UVA rate deleted');
+        await loadRatesData({ silent: true });
+      } catch (err) {
+        showInlineFeedback('uvaRateFeedback', err.message || 'Delete failed.', true);
         setAppStatus('error', 'Delete failed');
         if (btnEl) btnEl.disabled = false;
       }
