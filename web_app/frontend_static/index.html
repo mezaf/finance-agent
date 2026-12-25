@@ -223,7 +223,7 @@
       padding: 16px;
       display: grid;
       grid-template-columns: 1fr 1fr;
-      grid-template-rows: minmax(260px, auto) minmax(320px, auto) minmax(260px, auto);
+      grid-template-rows: auto auto minmax(260px, auto) minmax(320px, auto) minmax(260px, auto);
       gap: 16px;
       transition: margin-right var(--transition-speed) ease;
       margin-right: var(--tab-width);
@@ -1484,6 +1484,371 @@
       background-color: var(--color-surface);
     }
 
+    /* ==========================================================================
+       CASH-FLOW KPI STRIP, 20/70/10 BUDGET PROGRESS & SCOPE TOGGLE (INT-003)
+       ========================================================================== */
+    .kpi-strip {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .kpi-card.clickable {
+      cursor: pointer;
+    }
+
+    .kpi-card.clickable:hover {
+      border-color: var(--color-secondary);
+      box-shadow: 0 4px 12px rgba(27, 58, 92, 0.06);
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.45px;
+      color: var(--color-text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .kpi-value-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kpi-value {
+      font-size: 19px;
+      font-weight: 700;
+      color: var(--color-primary);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+      word-break: break-word;
+    }
+
+    .kpi-value.secondary-line {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-secondary);
+    }
+
+    .kpi-value.positive {
+      color: var(--color-secondary);
+    }
+
+    .kpi-value.negative {
+      color: var(--color-danger);
+    }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      line-height: 1.35;
+    }
+
+    /* Budget Progress Section */
+    .budget-section {
+      grid-column: 1 / -1;
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .budget-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--color-bg);
+    }
+
+    .budget-header-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .budget-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--color-primary);
+    }
+
+    .budget-month-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background-color: #E8EEF5;
+      color: var(--color-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .budget-elapsed-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .budget-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .scope-toggle-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .scope-toggle-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+    }
+
+    .budget-currency-heading {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.45px;
+      color: var(--color-text-secondary);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .macro-budget-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .budget-currency-block + .budget-currency-block {
+      margin-top: 14px;
+    }
+
+    .budget-item-card {
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .budget-item-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .budget-item-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--color-text-primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .budget-item-sub {
+      font-size: 10px;
+      color: var(--color-text-secondary);
+      margin-top: 2px;
+    }
+
+    .burn-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.25px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .burn-badge.on_track {
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+    }
+
+    .burn-badge.watch {
+      background-color: #FFF4E0;
+      color: #8A5A12;
+    }
+
+    .burn-badge.over_budget,
+    .burn-badge.behind {
+      background-color: #FCEEEE;
+      color: var(--color-danger);
+    }
+
+    .burn-badge.no_target {
+      background-color: #EEF1F5;
+      color: var(--color-text-secondary);
+    }
+
+    .budget-bar-track {
+      position: relative;
+      height: 8px;
+      background-color: #E4E8EE;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .budget-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    .budget-bar-fill.on_track { background-color: var(--color-secondary); }
+    .budget-bar-fill.watch { background-color: var(--color-warning); }
+    .budget-bar-fill.over_budget,
+    .budget-bar-fill.behind { background-color: var(--color-danger); }
+    .budget-bar-fill.no_target { background-color: #8E9BAA; }
+
+    .budget-pace-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background-color: rgba(27, 58, 92, 0.45);
+      pointer-events: none;
+    }
+
+    .budget-figures {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .budget-actual-val {
+      font-weight: 700;
+      color: var(--color-primary);
+    }
+
+    .budget-target-val {
+      color: var(--color-text-secondary);
+      font-size: 11px;
+    }
+
+    .budget-meta-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .budget-remaining.over {
+      color: var(--color-danger);
+      font-weight: 600;
+    }
+
+    .budget-remaining.ok {
+      color: var(--color-secondary);
+      font-weight: 600;
+    }
+
+    .category-budget-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 4px;
+      border-top: 1px solid var(--color-bg);
+    }
+
+    .category-budget-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+      gap: 10px;
+    }
+
+    .budget-empty-note {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      background-color: var(--color-bg);
+      border: 1px dashed var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 14px;
+      text-align: center;
+    }
+
+    .budget-form-grid {
+      display: grid;
+      grid-template-columns: minmax(120px, 0.85fr) minmax(165px, 1.3fr) minmax(115px, 0.85fr) minmax(85px, 0.6fr) minmax(130px, 0.95fr);
+      gap: 10px;
+      align-items: end;
+    }
+
+    .manual-form-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      align-items: end;
+    }
+
+    .manual-form-grid .span-2 {
+      grid-column: span 2;
+    }
+
+    .manual-form-grid .span-3 {
+      grid-column: 1 / -1;
+    }
+
+    /* Tablet / Medium Breakpoint (<1180px) */
+    @media (max-width: 1180px) {
+      .kpi-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .macro-budget-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
     /* Mobile Overlay Breakpoint (<900px) */
     @media (max-width: 900px) {
       .header-bar {
@@ -1512,6 +1877,10 @@
         grid-template-columns: 1fr;
       }
 
+      .kpi-strip {
+        grid-template-columns: 1fr;
+      }
+
       .triage-row-controls {
         grid-template-columns: 1fr;
       }
@@ -1522,8 +1891,15 @@
 
       .add-rule-grid,
       .rates-form-grid-fx,
-      .rates-form-grid-uva {
+      .rates-form-grid-uva,
+      .budget-form-grid,
+      .manual-form-grid {
         grid-template-columns: 1fr;
+      }
+
+      .manual-form-grid .span-2,
+      .manual-form-grid .span-3 {
+        grid-column: auto;
       }
     }
   </style>
@@ -1542,7 +1918,7 @@
 
       <nav class="nav-tabs" role="tablist" aria-label="Primary Views">
         <button id="navDashboardBtn" class="nav-tab active" role="tab" aria-selected="true" onclick="switchView('dashboard')">
-          Dashboard
+          Overview &amp; Budget
         </button>
         <button id="navTriageBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('triage')">
           Triage &amp; Rules
@@ -1577,8 +1953,82 @@
   <!-- Main Application Container -->
   <div id="appContainer" class="app-container">
 
-    <!-- Chart Grid Area (Dashboard View) -->
+    <!-- Chart Grid Area (Overview & Budget View) -->
     <main id="dashboardView" class="chart-area">
+
+      <!-- Cash-Flow KPI Strip (INT-003) -->
+      <section id="kpiStripSection" class="kpi-strip" aria-label="Monthly Cash Flow Summary">
+        <article class="kpi-card">
+          <div class="kpi-label">Net Monthly Income</div>
+          <div id="kpiIncomeValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="kpiIncomeSub" class="kpi-sub">All accounts &amp; manual income</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Net Monthly Expenses</div>
+          <div id="kpiExpensesValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="kpiExpensesSub" class="kpi-sub">Refunds netted · Transfers excluded</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Net Savings &amp; Rate</div>
+          <div id="kpiSavingsValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="kpiSavingsSub" class="kpi-sub">Income minus net expenses</div>
+        </article>
+
+        <article id="kpiTriageCard" class="kpi-card clickable" role="button" tabindex="0" onclick="switchView('triage')" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); switchView('triage'); }">
+          <div class="kpi-label">
+            <span>Uncategorized Triage</span>
+            <span style="color: var(--color-secondary); font-size: 11px;">Open &rarr;</span>
+          </div>
+          <div class="kpi-value-stack">
+            <div id="kpiTriageValue" class="kpi-value">0</div>
+          </div>
+          <div id="kpiTriageSub" class="kpi-sub">Click to triage &amp; save rules</div>
+        </article>
+      </section>
+
+      <!-- 20/70/10 Actual vs. Budget Section (INT-003) -->
+      <section id="budgetProgressSection" class="budget-section">
+        <div class="budget-header">
+          <div class="budget-header-left">
+            <span class="budget-title">20/70/10 Actual vs. Budget</span>
+            <span id="budgetMonthPill" class="budget-month-pill">—</span>
+            <span id="budgetElapsedBadge" class="budget-elapsed-pill">0% of month elapsed</span>
+          </div>
+          <div class="budget-header-actions">
+            <div class="scope-toggle-wrap" aria-label="Chart Account Scope">
+              <span class="scope-toggle-label">Charts:</span>
+              <div class="currency-toggle" role="group" aria-label="Account Scope">
+                <button id="scopeAllBtn" type="button" class="currency-btn active" aria-pressed="true" onclick="setAccountScope('all')">All Accounts</button>
+                <button id="scopeTdcBtn" type="button" class="currency-btn" aria-pressed="false" onclick="setAccountScope('tdc')">Cards Only</button>
+              </div>
+            </div>
+            <button id="openBudgetTargetBtn" type="button" class="btn-secondary" onclick="openBudgetTargetModal()">+ Budget Target</button>
+            <button id="openManualEntryBtn" type="button" class="btn-teal" onclick="openManualEntryModal()">+ Manual Entry</button>
+          </div>
+        </div>
+
+        <div id="macroBudgetBars">
+          <div class="budget-empty-note">Loading 20/70/10 budget progress...</div>
+        </div>
+
+        <div class="category-budget-wrapper">
+          <div class="section-title" style="font-size: 13px;">
+            Category Targets &amp; Spending
+            <span id="categoryBudgetCount" class="section-count-pill">0</span>
+          </div>
+          <div id="categoryBudgetGrid" class="category-budget-grid">
+            <div class="budget-empty-note" style="grid-column: 1 / -1;">Loading category progress...</div>
+          </div>
+        </div>
+      </section>
 
       <!-- Top: Monthly Expenses Column Chart -->
       <section class="chart-card full-width">
@@ -1877,6 +2327,168 @@
     </div>
   </div>
 
+  <!-- Budget Targets Modal (INT-003) -->
+  <div id="budgetTargetModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="budgetTargetModalTitle" onclick="handleBudgetTargetModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="budgetTargetModalTitle" class="modal-title">Monthly Budget Targets</h2>
+          <p class="modal-subtitle">Set custom monthly caps for macro groups or categories. Specific month targets override defaults.</p>
+        </div>
+        <button id="budgetTargetModalCloseBtn" type="button" class="modal-close-btn" onclick="closeBudgetTargetModal()" aria-label="Close budget targets modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="budgetTargetForm" class="rates-form" onsubmit="handleSaveBudgetTarget(event)">
+          <div class="budget-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="budgetScopeTypeSelect">Scope Type</label>
+              <select id="budgetScopeTypeSelect" class="form-select" onchange="populateBudgetScopeNames()">
+                <option value="category">Category</option>
+                <option value="macro_group">Macro Group</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="budgetScopeNameSelect">Target Name</label>
+              <select id="budgetScopeNameSelect" class="form-select" required></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="budgetTargetAmountInput">Target Amount</label>
+              <input id="budgetTargetAmountInput" class="form-input" type="number" step="0.01" min="0.01" placeholder="e.g. 250000" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="budgetTargetCurrencySelect">Currency</label>
+              <select id="budgetTargetCurrencySelect" class="form-select">
+                <option value="ARS">ARS</option>
+                <option value="USD">USD</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="budgetTargetMonthSelect">Applies To</label>
+              <select id="budgetTargetMonthSelect" class="form-select">
+                <option value="default">Default (Recurring)</option>
+              </select>
+            </div>
+          </div>
+          <div class="rates-form-actions">
+            <span id="budgetTargetFeedback" class="triage-status-pill" aria-live="polite"></span>
+            <button id="saveBudgetTargetBtn" type="submit" class="btn-primary">Save Target</button>
+          </div>
+        </form>
+
+        <div class="rates-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Month</th>
+                <th>Scope</th>
+                <th>Name</th>
+                <th>Target</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="budgetTargetsTableBody">
+              <tr>
+                <td colspan="5" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">Loading budget targets...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Income / Expense Modal (INT-003) -->
+  <div id="manualEntryModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="manualEntryModalTitle" onclick="handleManualEntryModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="manualEntryModalTitle" class="modal-title">Manual Income &amp; Expense Entries</h2>
+          <p class="modal-subtitle">Record salary, freelance income, rent, or cash expenses not included in bank PDFs.</p>
+        </div>
+        <button id="manualEntryModalCloseBtn" type="button" class="modal-close-btn" onclick="closeManualEntryModal()" aria-label="Close manual entry modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="manualEntryForm" class="rates-form" onsubmit="handleSaveManualEntry(event)">
+          <div class="manual-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="manualFlowTypeSelect">Flow Type</label>
+              <select id="manualFlowTypeSelect" class="form-select" onchange="populateManualCategoryOptions()">
+                <option value="income">Income</option>
+                <option value="expense">Expense</option>
+                <option value="refund">Refund</option>
+                <option value="investment_move">Investment Move</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="manualDateInput">Date</label>
+              <input id="manualDateInput" class="form-input" type="date" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="manualCurrencySelect">Currency</label>
+              <select id="manualCurrencySelect" class="form-select">
+                <option value="ARS">ARS</option>
+                <option value="USD">USD</option>
+              </select>
+            </div>
+
+            <div class="field-group span-2">
+              <label class="field-label" for="manualDescInput">Description</label>
+              <input id="manualDescInput" class="form-input" type="text" placeholder="e.g. Monthly Salary, Apartment Rent, Cash Groceries" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="manualAmountInput">Amount</label>
+              <input id="manualAmountInput" class="form-input" type="number" step="0.01" min="0.01" placeholder="e.g. 1500000" required />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="manualCategorySelect">Category</label>
+              <select id="manualCategorySelect" class="form-select"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="manualAccountTypeSelect">Account Type</label>
+              <select id="manualAccountTypeSelect" class="form-select">
+                <option value="checking">Checking</option>
+                <option value="savings">Savings</option>
+                <option value="wallet">Wallet</option>
+                <option value="cash">Cash</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="manualNotesInput">Notes (Optional)</label>
+              <input id="manualNotesInput" class="form-input" type="text" placeholder="Optional context..." />
+            </div>
+          </div>
+          <div class="rates-form-actions">
+            <span id="manualEntryFeedback" class="triage-status-pill" aria-live="polite"></span>
+            <button id="saveManualEntryBtn" type="submit" class="btn-teal">Save Entry</button>
+          </div>
+        </form>
+
+        <div class="rates-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description</th>
+                <th>Flow / Account</th>
+                <th>Category</th>
+                <th>Amount</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="manualEntriesTableBody">
+              <tr>
+                <td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">Loading manual entries...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Embedded Initial Data Fallback -->
   <script id="initial-data" type="application/json">
   {
@@ -1924,6 +2536,7 @@
     let activeMonthFilter = null;
     let activeMacroFilter = null;
     let activeConvertTo = null; // null (native ARS+USD) | 'USD' | 'ARS'
+    let activeAccountScope = 'all'; // 'all' | 'tdc'
     let activeView = 'dashboard';
     let isPanelOpen = false;
     let lastUploadedFileId = null;
@@ -1935,6 +2548,16 @@
     let uvaRatesList = [];
     let latestUvaRate = null;
     let activeRatesModalTab = 'fx';
+
+    // Cash Flow, Budget Targets & Manual Entries State (INT-003)
+    let budgetOverview = null;
+    let budgetTargetsList = [];
+    let budgetMacroGroupList = [
+      "70% Needs/Fixed Pays",
+      "20% Savings & Invest",
+      "10% Leisure & Others"
+    ];
+    let manualTransactionsList = [];
 
     // Triage & Rules State (INT-001)
     let uncategorizedTransactions = [];
@@ -2025,17 +2648,27 @@
       resetRateDateInputsToToday();
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
-          const modal = document.getElementById("ratesModal");
-          if (modal && modal.classList.contains("open")) {
+          const ratesModal = document.getElementById("ratesModal");
+          if (ratesModal && ratesModal.classList.contains("open")) {
             closeRatesModal();
+          }
+          const budgetModal = document.getElementById("budgetTargetModal");
+          if (budgetModal && budgetModal.classList.contains("open")) {
+            closeBudgetTargetModal();
+          }
+          const manualModal = document.getElementById("manualEntryModal");
+          if (manualModal && manualModal.classList.contains("open")) {
+            closeManualEntryModal();
           }
         }
       });
 
-      // Fetch live data from backend SQL queries, triage badge count, and manual rates
+      // Fetch live data from backend SQL queries, budget overview, triage badge count, and manual rates
       setAppStatus('loading', 'Loading charts...');
       updateCurrencyToggleUI();
+      updateAccountScopeUI();
       fetchAndRenderLiveCharts();
+      fetchAndRenderBudget({ silent: true });
       loadTriageAndRules({ silent: true });
       loadRatesData({ silent: true });
       setupDragAndDrop();
@@ -2045,13 +2678,16 @@
     async function fetchAndRenderLiveCharts(
       month = activeMonthFilter,
       macroGroup = activeMacroFilter,
-      convertTo = activeConvertTo
+      convertTo = activeConvertTo,
+      accountScope = activeAccountScope
     ) {
       activeMonthFilter = month;
       activeMacroFilter = macroGroup;
       activeConvertTo = convertTo || null;
+      activeAccountScope = (accountScope === 'tdc') ? 'tdc' : 'all';
       updateFilterUI();
       updateCurrencyToggleUI();
+      updateAccountScopeUI();
       setAppStatus('loading', 'Loading charts...');
 
       let url = "/api/charts";
@@ -2059,6 +2695,7 @@
       if (month) params.append("month", month);
       if (macroGroup) params.append("macro_group", macroGroup);
       if (activeConvertTo) params.append("convert_to", activeConvertTo);
+      if (activeAccountScope) params.append("account_scope", activeAccountScope);
       if (params.toString()) url += "?" + params.toString();
 
       try {
@@ -2243,7 +2880,8 @@
         if (data.points && data.points[0]) {
           const clickedMonth = data.points[0].x;
           const newMonth = (activeMonthFilter === clickedMonth) ? null : clickedMonth;
-          fetchAndRenderLiveCharts(newMonth, activeMacroFilter, activeConvertTo);
+          fetchAndRenderLiveCharts(newMonth, activeMacroFilter, activeConvertTo, activeAccountScope);
+          fetchAndRenderBudget({ silent: true });
         }
       });
     }
@@ -2359,7 +2997,7 @@
         if (data.points && data.points[0]) {
           const clickedMacro = data.points[0].label;
           const newMacro = (activeMacroFilter === clickedMacro) ? null : clickedMacro;
-          fetchAndRenderLiveCharts(activeMonthFilter, newMacro, activeConvertTo);
+          fetchAndRenderLiveCharts(activeMonthFilter, newMacro, activeConvertTo, activeAccountScope);
         }
       });
     }
@@ -2647,8 +3285,8 @@
 
     function applyChartsPayload(charts) {
       if (!charts || typeof charts !== 'object') return;
-      if (activeMonthFilter || activeMacroFilter || activeConvertTo) {
-        fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+      if (activeMonthFilter || activeMacroFilter || activeConvertTo || activeAccountScope !== 'all') {
+        fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope);
         return;
       }
       rawDataset.mode = charts.mode || 'native';
@@ -2689,7 +3327,8 @@
     }
 
     function resetFilters() {
-      fetchAndRenderLiveCharts(null, null, activeConvertTo);
+      fetchAndRenderLiveCharts(null, null, activeConvertTo, activeAccountScope);
+      fetchAndRenderBudget({ silent: true });
     }
 
     // ==========================================================================
@@ -2817,6 +3456,7 @@
             applyChartsPayload(data.charts);
           }
           fetchAndRenderLiveCharts();
+          fetchAndRenderBudget({ silent: true });
           loadTriageAndRules({ silent: true });
         } else {
           statusEl.textContent = `Failed: ${fileName}`;
@@ -2875,6 +3515,7 @@
             applyChartsPayload(res.charts);
           }
           if (res.action === 'processed') {
+            fetchAndRenderBudget({ silent: true });
             loadTriageAndRules({ silent: true });
           }
           if (res.supporting_data) {
@@ -3058,12 +3699,23 @@
       const safeCount = Number.isFinite(count) ? Math.max(0, count) : 0;
       const badge = document.getElementById('triageCountBadge');
       const queueCount = document.getElementById('triageQueueCount');
+      const kpiTriageValue = document.getElementById('kpiTriageValue');
+      const kpiTriageSub = document.getElementById('kpiTriageSub');
       if (badge) {
         badge.textContent = String(safeCount);
         badge.classList.toggle('zero', safeCount === 0);
       }
       if (queueCount) {
         queueCount.textContent = `${safeCount} ${safeCount === 1 ? 'item' : 'items'}`;
+      }
+      if (kpiTriageValue) {
+        kpiTriageValue.textContent = String(safeCount);
+        kpiTriageValue.classList.toggle('positive', safeCount === 0);
+      }
+      if (kpiTriageSub) {
+        kpiTriageSub.textContent = safeCount === 0
+          ? 'All caught up — zero uncategorized items'
+          : 'Click to triage & save rules';
       }
     }
 
@@ -3297,7 +3949,10 @@
         if (latestCharts) {
           applyChartsPayload(latestCharts);
         }
-        await loadTriageAndRules({ silent: true });
+        await Promise.all([
+          loadTriageAndRules({ silent: true }),
+          fetchAndRenderBudget({ silent: true })
+        ]);
       } catch (err) {
         if (errorEl) {
           errorEl.textContent = err.message || 'Could not save transaction.';
@@ -3413,7 +4068,10 @@
           setAppStatus('success', 'Rule added');
         }
 
-        await loadTriageAndRules({ silent: true });
+        await Promise.all([
+          loadTriageAndRules({ silent: true }),
+          fetchAndRenderBudget({ silent: true })
+        ]);
       } catch (err) {
         showInlineFeedback('rulesFormFeedback', err.message || 'Could not add rule.', true);
         setAppStatus('error', 'Add rule failed');
@@ -3449,7 +4107,10 @@
         if (data.charts) {
           applyChartsPayload(data.charts);
         }
-        await loadTriageAndRules({ silent: true });
+        await Promise.all([
+          loadTriageAndRules({ silent: true }),
+          fetchAndRenderBudget({ silent: true })
+        ]);
       } catch (err) {
         showInlineFeedback('triageApplyFeedback', err.message || 'Apply rules failed.', true);
         setAppStatus('error', 'Apply rules failed');
@@ -3531,7 +4192,8 @@
       if (activeConvertTo === normalized) return;
       activeConvertTo = normalized;
       updateCurrencyToggleUI();
-      fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+      fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope);
+      fetchAndRenderBudget({ silent: true });
     }
 
     function updateRatesHeaderIndicator() {
@@ -3765,7 +4427,10 @@
         setAppStatus('success', 'FX rate saved');
         await loadRatesData({ silent: true });
         if (activeConvertTo) {
-          await fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+          await Promise.all([
+            fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope),
+            fetchAndRenderBudget({ silent: true })
+          ]);
         }
       } catch (err) {
         showInlineFeedback('fxRateFeedback', err.message || 'Could not save FX rate.', true);
@@ -3794,7 +4459,10 @@
         setAppStatus('success', 'FX rate deleted');
         await loadRatesData({ silent: true });
         if (activeConvertTo) {
-          await fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo);
+          await Promise.all([
+            fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope),
+            fetchAndRenderBudget({ silent: true })
+          ]);
         }
       } catch (err) {
         showInlineFeedback('fxRateFeedback', err.message || 'Delete failed.', true);
@@ -3876,6 +4544,692 @@
         await loadRatesData({ silent: true });
       } catch (err) {
         showInlineFeedback('uvaRateFeedback', err.message || 'Delete failed.', true);
+        setAppStatus('error', 'Delete failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    // ==========================================================================
+    // CASH FLOW KPI STRIP, 20/70/10 BUDGET, TARGETS & MANUAL ENTRIES (INT-003)
+    // ==========================================================================
+    const BURN_STATUS_LABELS = {
+      on_track: 'On Track',
+      watch: 'Watch',
+      over_budget: 'Over Budget',
+      behind: 'Behind',
+      no_target: 'No Target'
+    };
+
+    function formatBurnStatusLabel(status) {
+      return BURN_STATUS_LABELS[status] || 'No Target';
+    }
+
+    function formatTargetSourceLabel(source) {
+      if (source === 'explicit') return 'Custom target';
+      if (source === 'income_20_70_10') return '20/70/10 of income';
+      return 'No target set';
+    }
+
+    function formatCurrencyScalar(amount, currency) {
+      const num = Number(amount);
+      const safeNum = Number.isFinite(num) ? num : 0;
+      const cur = (currency || 'ARS').toUpperCase();
+      const formatted = safeNum.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+      return `${cur} ${formatted}`;
+    }
+
+    function updateAccountScopeUI() {
+      const allBtn = document.getElementById('scopeAllBtn');
+      const tdcBtn = document.getElementById('scopeTdcBtn');
+      if (allBtn) {
+        const isAll = activeAccountScope === 'all';
+        allBtn.classList.toggle('active', isAll);
+        allBtn.setAttribute('aria-pressed', isAll ? 'true' : 'false');
+      }
+      if (tdcBtn) {
+        const isTdc = activeAccountScope === 'tdc';
+        tdcBtn.classList.toggle('active', isTdc);
+        tdcBtn.setAttribute('aria-pressed', isTdc ? 'true' : 'false');
+      }
+    }
+
+    function setAccountScope(scope) {
+      const normalized = (scope === 'tdc') ? 'tdc' : 'all';
+      if (activeAccountScope === normalized) return;
+      activeAccountScope = normalized;
+      updateAccountScopeUI();
+      fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope);
+    }
+
+    async function fetchAndRenderBudget(options = {}) {
+      const silent = Boolean(options.silent);
+      let url = '/api/budget';
+      const params = new URLSearchParams();
+      if (activeMonthFilter) params.append('month', activeMonthFilter);
+      if (activeConvertTo) params.append('convert_to', activeConvertTo);
+      if (params.toString()) url += '?' + params.toString();
+
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          budgetOverview = await res.json();
+          renderCashFlowKpis();
+          renderBudgetProgressSection();
+        } else if (!silent) {
+          setAppStatus('error', 'Failed to load budget');
+        }
+      } catch (err) {
+        console.warn('Could not fetch /api/budget:', err);
+        renderCashFlowKpis();
+        renderBudgetProgressSection();
+      }
+    }
+
+    function renderCashFlowKpis() {
+      const incomeEl = document.getElementById('kpiIncomeValue');
+      const incomeSubEl = document.getElementById('kpiIncomeSub');
+      const expensesEl = document.getElementById('kpiExpensesValue');
+      const expensesSubEl = document.getElementById('kpiExpensesSub');
+      const savingsEl = document.getElementById('kpiSavingsValue');
+      const savingsSubEl = document.getElementById('kpiSavingsSub');
+      if (!incomeEl || !expensesEl || !savingsEl) return;
+
+      if (!budgetOverview || !budgetOverview.cash_flow) {
+        incomeEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        expensesEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        savingsEl.innerHTML = '<div class="kpi-value">—</div>';
+        return;
+      }
+
+      const monthLabel = budgetOverview.month || 'Current Month';
+      const cf = budgetOverview.cash_flow || {};
+      const totals = cf.totals || {};
+      const byCurrency = totals.by_currency || {};
+      const isConverted = budgetOverview.mode === 'converted' && budgetOverview.currency;
+
+      if (isConverted) {
+        const curr = budgetOverview.currency;
+        const inc = Number(totals.income || 0);
+        const exp = Number(totals.expenses || 0);
+        const net = Number(totals.net_savings || 0);
+        const rate = totals.savings_rate;
+        const rateStr = (rate != null && Number.isFinite(Number(rate))) ? `${Number(rate).toFixed(1)}%` : '—';
+        const sign = net > 0 ? '+' : '';
+        const netClass = net > 0 ? ' positive' : (net < 0 ? ' negative' : '');
+
+        incomeEl.innerHTML = `<div class="kpi-value">${escapeHtml(formatCurrencyScalar(inc, curr))}</div>`;
+        if (incomeSubEl) incomeSubEl.textContent = `${monthLabel} · Unified ${curr}`;
+
+        expensesEl.innerHTML = `<div class="kpi-value">${escapeHtml(formatCurrencyScalar(exp, curr))}</div>`;
+        if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers excluded`;
+
+        savingsEl.innerHTML = `
+          <div class="kpi-value${netClass}">${escapeHtml(rateStr)}</div>
+          <div class="kpi-value secondary-line${netClass}">${escapeHtml(sign + formatCurrencyScalar(net, curr))}</div>`;
+        if (savingsSubEl) savingsSubEl.textContent = `${monthLabel} · Net savings rate (${curr})`;
+        return;
+      }
+
+      const currencies = Object.keys(byCurrency).sort((a, b) => {
+        const pref = ['ARS', 'USD'];
+        const iA = pref.indexOf(a);
+        const iB = pref.indexOf(b);
+        if (iA !== -1 && iB !== -1) return iA - iB;
+        if (iA !== -1) return -1;
+        if (iB !== -1) return 1;
+        return a.localeCompare(b);
+      });
+
+      if (!currencies.length) {
+        incomeEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        if (incomeSubEl) incomeSubEl.textContent = `${monthLabel} · No recorded income yet`;
+        expensesEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers excluded`;
+        savingsEl.innerHTML = '<div class="kpi-value">—</div>';
+        if (savingsSubEl) savingsSubEl.textContent = `${monthLabel} · Add income or statements to track rate`;
+        return;
+      }
+
+      incomeEl.innerHTML = currencies.map((curr, idx) => {
+        const cls = idx === 0 ? 'kpi-value' : 'kpi-value secondary-line';
+        return `<div class="${cls}">${escapeHtml(formatCurrencyScalar(byCurrency[curr].income || 0, curr))}</div>`;
+      }).join('');
+      if (incomeSubEl) incomeSubEl.textContent = `${monthLabel} · Native ${currencies.join(' + ')}`;
+
+      expensesEl.innerHTML = currencies.map((curr, idx) => {
+        const cls = idx === 0 ? 'kpi-value' : 'kpi-value secondary-line';
+        return `<div class="${cls}">${escapeHtml(formatCurrencyScalar(byCurrency[curr].expenses || 0, curr))}</div>`;
+      }).join('');
+      if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers excluded`;
+
+      savingsEl.innerHTML = currencies.map((curr, idx) => {
+        const entry = byCurrency[curr] || {};
+        const net = Number(entry.net_savings || 0);
+        const rate = entry.savings_rate;
+        const rateStr = (rate != null && Number.isFinite(Number(rate))) ? `${Number(rate).toFixed(1)}%` : '—';
+        const sign = net > 0 ? '+' : '';
+        const netClass = net > 0 ? ' positive' : (net < 0 ? ' negative' : '');
+        const lineCls = idx === 0 ? `kpi-value${netClass}` : `kpi-value secondary-line${netClass}`;
+        return `<div class="${lineCls}">${escapeHtml(`${curr}: ${rateStr} (${sign}${formatCurrencyScalar(net, curr)})`)}</div>`;
+      }).join('');
+      if (savingsSubEl) savingsSubEl.textContent = `${monthLabel} · Per-currency net savings & rate`;
+    }
+
+    function renderBudgetProgressSection() {
+      const monthPill = document.getElementById('budgetMonthPill');
+      const elapsedBadge = document.getElementById('budgetElapsedBadge');
+      const macroContainer = document.getElementById('macroBudgetBars');
+      const categoryContainer = document.getElementById('categoryBudgetGrid');
+      const categoryCountEl = document.getElementById('categoryBudgetCount');
+      if (!macroContainer || !categoryContainer) return;
+
+      if (!budgetOverview) {
+        if (monthPill) monthPill.textContent = '—';
+        if (elapsedBadge) elapsedBadge.textContent = '0% of month elapsed';
+        macroContainer.innerHTML = '<div class="budget-empty-note">No budget data available yet. Upload a statement or add a manual entry to begin.</div>';
+        categoryContainer.innerHTML = '<div class="budget-empty-note" style="grid-column: 1 / -1;">No category activity yet.</div>';
+        if (categoryCountEl) categoryCountEl.textContent = '0';
+        return;
+      }
+
+      const monthLabel = budgetOverview.month || '—';
+      const elapsedPct = Number.isFinite(Number(budgetOverview.elapsed_pct)) ? Number(budgetOverview.elapsed_pct) : 0;
+      const clampedElapsed = Math.max(0, Math.min(100, elapsedPct));
+
+      if (monthPill) monthPill.textContent = monthLabel;
+      if (elapsedBadge) elapsedBadge.textContent = `${elapsedPct}% of month elapsed`;
+
+      const macroItems = Array.isArray(budgetOverview.macro_groups) ? budgetOverview.macro_groups : [];
+      if (!macroItems.length) {
+        macroContainer.innerHTML = '<div class="budget-empty-note">No 20/70/10 budget activity recorded for this month yet. Add manual income or set a custom budget target above.</div>';
+      } else {
+        const groupedByCurr = {};
+        macroItems.forEach(item => {
+          const curr = (item.currency || 'ARS').toUpperCase();
+          if (!groupedByCurr[curr]) groupedByCurr[curr] = [];
+          groupedByCurr[curr].push(item);
+        });
+        const currKeys = Object.keys(groupedByCurr).sort((a, b) => {
+          const pref = ['ARS', 'USD'];
+          const iA = pref.indexOf(a);
+          const iB = pref.indexOf(b);
+          if (iA !== -1 && iB !== -1) return iA - iB;
+          if (iA !== -1) return -1;
+          if (iB !== -1) return 1;
+          return a.localeCompare(b);
+        });
+        const showCurrencyHeaders = currKeys.length > 1;
+
+        macroContainer.innerHTML = currKeys.map(curr => {
+          const cardsMarkup = groupedByCurr[curr].map(item => {
+            const status = item.burn_status || 'no_target';
+            const statusLabel = formatBurnStatusLabel(status);
+            const dotColor = MACRO_GROUP_COLORS[item.macro_group] || '#8C8378';
+            const pctUsed = (item.pct_used != null && Number.isFinite(Number(item.pct_used))) ? Number(item.pct_used) : null;
+            const fillWidth = pctUsed != null ? Math.max(0, Math.min(100, pctUsed)) : 0;
+            const hasTarget = item.target != null && Number.isFinite(Number(item.target));
+            const remaining = (item.remaining != null && Number.isFinite(Number(item.remaining))) ? Number(item.remaining) : null;
+            const remainingText = remaining == null
+              ? 'Set income or custom target'
+              : (remaining < 0
+                  ? `Over by ${formatCurrencyScalar(Math.abs(remaining), curr)}`
+                  : `${formatCurrencyScalar(remaining, curr)} remaining`);
+            const remainingCls = remaining == null ? '' : (remaining < 0 ? ' over' : ' ok');
+            const pctLabel = pctUsed != null ? `${pctUsed.toFixed(1)}% used` : '—';
+            const sourceLabel = formatTargetSourceLabel(item.target_source);
+
+            return `
+              <article class="budget-item-card">
+                <div class="budget-item-head">
+                  <div>
+                    <div class="budget-item-name">
+                      <span class="cat-dot" style="background-color: ${escapeHtml(dotColor)}; margin-right: 0;"></span>
+                      <span>${escapeHtml(item.macro_group)}</span>
+                    </div>
+                    <div class="budget-item-sub">${escapeHtml(sourceLabel)} · ${escapeHtml(curr)}</div>
+                  </div>
+                  <span class="burn-badge ${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+                </div>
+                <div class="budget-bar-track" title="${escapeHtml(pctLabel)}">
+                  <div class="budget-bar-fill ${escapeHtml(status)}" style="width: ${fillWidth}%;"></div>
+                  ${hasTarget ? `<div class="budget-pace-marker" style="left: ${clampedElapsed}%;" title="${escapeHtml(elapsedPct + '% of month elapsed')}"></div>` : ''}
+                </div>
+                <div class="budget-figures">
+                  <span class="budget-actual-val">${escapeHtml(formatCurrencyScalar(item.actual || 0, curr))}</span>
+                  <span class="budget-target-val">${hasTarget ? 'of ' + escapeHtml(formatCurrencyScalar(item.target, curr)) : 'No target'}</span>
+                </div>
+                <div class="budget-meta-footer">
+                  <span class="budget-remaining${remainingCls}">${escapeHtml(remainingText)}</span>
+                  <span>${escapeHtml(pctLabel)}</span>
+                </div>
+              </article>`;
+          }).join('');
+
+          return `
+            <div class="budget-currency-block">
+              ${showCurrencyHeaders ? `<div class="budget-currency-heading">${escapeHtml(curr)} Budget</div>` : ''}
+              <div class="macro-budget-grid">${cardsMarkup}</div>
+            </div>`;
+        }).join('');
+      }
+
+      const categoryItems = Array.isArray(budgetOverview.categories) ? budgetOverview.categories : [];
+      if (categoryCountEl) categoryCountEl.textContent = String(categoryItems.length);
+      if (!categoryItems.length) {
+        categoryContainer.innerHTML = '<div class="budget-empty-note" style="grid-column: 1 / -1;">No category spending or targets for this month yet.</div>';
+      } else {
+        categoryContainer.innerHTML = categoryItems.map(item => {
+          const curr = (item.currency || 'ARS').toUpperCase();
+          const status = item.burn_status || 'no_target';
+          const statusLabel = formatBurnStatusLabel(status);
+          const dotColor = CATEGORY_COLORS[item.category] || '#8C8378';
+          const hasTarget = item.target != null && Number.isFinite(Number(item.target));
+          const pctUsed = (item.pct_used != null && Number.isFinite(Number(item.pct_used))) ? Number(item.pct_used) : null;
+          const fillWidth = pctUsed != null ? Math.max(0, Math.min(100, pctUsed)) : (item.actual > 0 ? 100 : 0);
+          const remaining = (item.remaining != null && Number.isFinite(Number(item.remaining))) ? Number(item.remaining) : null;
+          const remainingText = !hasTarget
+            ? 'No explicit cap'
+            : (remaining < 0
+                ? `Over by ${formatCurrencyScalar(Math.abs(remaining), curr)}`
+                : `${formatCurrencyScalar(remaining, curr)} left`);
+          const remainingCls = !hasTarget ? '' : (remaining < 0 ? ' over' : ' ok');
+          const pctLabel = pctUsed != null ? `${pctUsed.toFixed(0)}%` : 'Actual';
+
+          return `
+            <article class="budget-item-card">
+              <div class="budget-item-head">
+                <div>
+                  <div class="budget-item-name">
+                    <span class="cat-dot" style="background-color: ${escapeHtml(dotColor)}; margin-right: 0;"></span>
+                    <span>${escapeHtml(item.category)}</span>
+                  </div>
+                  <div class="budget-item-sub">${escapeHtml(item.macro_group || '')} · ${escapeHtml(curr)}</div>
+                </div>
+                <span class="burn-badge ${escapeHtml(status)}">${escapeHtml(statusLabel)}</span>
+              </div>
+              <div class="budget-bar-track">
+                <div class="budget-bar-fill ${escapeHtml(status)}" style="width: ${fillWidth}%;"></div>
+                ${hasTarget ? `<div class="budget-pace-marker" style="left: ${clampedElapsed}%;"></div>` : ''}
+              </div>
+              <div class="budget-figures">
+                <span class="budget-actual-val">${escapeHtml(formatCurrencyScalar(item.actual || 0, curr))}</span>
+                <span class="budget-target-val">${hasTarget ? 'of ' + escapeHtml(formatCurrencyScalar(item.target, curr)) : 'Unbounded'}</span>
+              </div>
+              <div class="budget-meta-footer">
+                <span class="budget-remaining${remainingCls}">${escapeHtml(remainingText)}</span>
+                <span>${escapeHtml(pctLabel)}</span>
+              </div>
+            </article>`;
+        }).join('');
+      }
+    }
+
+    // ---- Budget Targets Modal ----
+    function openBudgetTargetModal() {
+      const modal = document.getElementById('budgetTargetModal');
+      if (!modal) return;
+      populateBudgetTargetMonthOptions();
+      populateBudgetScopeNames();
+      modal.classList.add('open');
+      loadBudgetTargetsList();
+    }
+
+    function closeBudgetTargetModal() {
+      const modal = document.getElementById('budgetTargetModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function handleBudgetTargetModalBackdropClick(event) {
+      if (event.target && event.target.id === 'budgetTargetModal') {
+        closeBudgetTargetModal();
+      }
+    }
+
+    function populateBudgetTargetMonthOptions() {
+      const monthSelect = document.getElementById('budgetTargetMonthSelect');
+      if (!monthSelect) return;
+      const prevVal = monthSelect.value;
+      const activeM = activeMonthFilter || (budgetOverview && budgetOverview.month) || getTodayIsoDate().slice(0, 7);
+      const todayM = getTodayIsoDate().slice(0, 7);
+      const options = [`<option value="default">Default (All Months)</option>`];
+      if (activeM) {
+        options.push(`<option value="${escapeHtml(activeM)}">${escapeHtml(activeM)} (Active Month)</option>`);
+      }
+      if (todayM && todayM !== activeM) {
+        options.push(`<option value="${escapeHtml(todayM)}">${escapeHtml(todayM)} (Current Month)</option>`);
+      }
+      monthSelect.innerHTML = options.join('');
+      if (prevVal && Array.from(monthSelect.options).some(o => o.value === prevVal)) {
+        monthSelect.value = prevVal;
+      }
+    }
+
+    function populateBudgetScopeNames() {
+      const typeSelect = document.getElementById('budgetScopeTypeSelect');
+      const nameSelect = document.getElementById('budgetScopeNameSelect');
+      if (!typeSelect || !nameSelect) return;
+
+      const scopeType = typeSelect.value || 'category';
+      if (scopeType === 'macro_group') {
+        nameSelect.innerHTML = budgetMacroGroupList.map(mg =>
+          `<option value="${escapeHtml(mg)}">${escapeHtml(mg)}</option>`
+        ).join('');
+      } else {
+        const defaultCat = Object.keys(categoryToMacroMap).find(c => c !== 'Other/Uncategorized') || 'Supermarket';
+        nameSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat);
+      }
+    }
+
+    async function loadBudgetTargetsList() {
+      try {
+        const res = await fetch('/api/budget_targets');
+        if (res.ok) {
+          const data = await res.json();
+          budgetTargetsList = Array.isArray(data.targets) ? data.targets : [];
+          if (data.categories && typeof data.categories === 'object') {
+            categoryToMacroMap = data.categories;
+          }
+          if (Array.isArray(data.macro_groups) && data.macro_groups.length > 0) {
+            budgetMacroGroupList = data.macro_groups;
+          }
+          populateBudgetScopeNames();
+          renderBudgetTargetsTable();
+        }
+      } catch (err) {
+        console.warn('Could not fetch /api/budget_targets:', err);
+        renderBudgetTargetsTable();
+      }
+    }
+
+    function renderBudgetTargetsTable() {
+      const tbody = document.getElementById('budgetTargetsTableBody');
+      if (!tbody) return;
+
+      if (!budgetTargetsList.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">
+              No custom budget targets yet. By default, 20/70/10 targets derive from your monthly Net Income.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = budgetTargetsList.map(t => {
+        const id = parseInt(t.id, 10);
+        const scopeLabel = t.scope_type === 'macro_group' ? 'Macro Group' : 'Category';
+        const monthText = t.month === 'default' ? 'Default' : (t.month || 'Default');
+        return `
+          <tr>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600;">${escapeHtml(monthText)}</td>
+            <td><span class="rule-pill">${escapeHtml(scopeLabel)}</span></td>
+            <td style="font-weight: 600;">${escapeHtml(t.scope_name)}</td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: var(--color-primary);">${escapeHtml(formatCurrencyScalar(t.target_amount, t.currency))}</td>
+            <td>
+              <button type="button" class="btn-danger-ghost" onclick="deleteBudgetTarget(${id}, this)">Delete</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function handleSaveBudgetTarget(event) {
+      event.preventDefault();
+      const scopeType = document.getElementById('budgetScopeTypeSelect').value;
+      const scopeName = document.getElementById('budgetScopeNameSelect').value;
+      const amountInput = document.getElementById('budgetTargetAmountInput');
+      const currency = document.getElementById('budgetTargetCurrencySelect').value || 'ARS';
+      const month = document.getElementById('budgetTargetMonthSelect').value || 'default';
+      const submitBtn = document.getElementById('saveBudgetTargetBtn');
+
+      const amount = parseFloat(amountInput.value);
+      if (!scopeName || !Number.isFinite(amount) || amount <= 0) {
+        showInlineFeedback('budgetTargetFeedback', 'Choose a target and enter a positive amount.', true);
+        return;
+      }
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', 'Saving budget target...');
+
+      try {
+        const res = await fetch('/api/budget_targets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            scope_type: scopeType,
+            scope_name: scopeName,
+            target_amount: amount,
+            currency: currency,
+            month: month
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to save budget target.');
+        }
+
+        amountInput.value = '';
+        if (Array.isArray(data.targets)) {
+          budgetTargetsList = data.targets;
+          renderBudgetTargetsTable();
+        } else {
+          await loadBudgetTargetsList();
+        }
+        showInlineFeedback('budgetTargetFeedback', `Saved ${scopeName} target (${currency})`, false);
+        setAppStatus('success', 'Budget target saved');
+        await fetchAndRenderBudget({ silent: true });
+      } catch (err) {
+        showInlineFeedback('budgetTargetFeedback', err.message || 'Could not save budget target.', true);
+        setAppStatus('error', 'Target save failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function deleteBudgetTarget(targetId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Deleting budget target...');
+
+      try {
+        const res = await fetch(`/api/budget_targets/${targetId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to delete budget target.');
+        }
+
+        showInlineFeedback('budgetTargetFeedback', 'Target deleted', false);
+        setAppStatus('success', 'Budget target deleted');
+        await Promise.all([
+          loadBudgetTargetsList(),
+          fetchAndRenderBudget({ silent: true })
+        ]);
+      } catch (err) {
+        showInlineFeedback('budgetTargetFeedback', err.message || 'Delete failed.', true);
+        setAppStatus('error', 'Delete failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    // ---- Manual Income / Expense Modal ----
+    function openManualEntryModal() {
+      const modal = document.getElementById('manualEntryModal');
+      if (!modal) return;
+      const dateInput = document.getElementById('manualDateInput');
+      if (dateInput && !dateInput.value) {
+        dateInput.value = getTodayIsoDate();
+      }
+      populateManualCategoryOptions();
+      modal.classList.add('open');
+      loadManualTransactionsList();
+    }
+
+    function closeManualEntryModal() {
+      const modal = document.getElementById('manualEntryModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function handleManualEntryModalBackdropClick(event) {
+      if (event.target && event.target.id === 'manualEntryModal') {
+        closeManualEntryModal();
+      }
+    }
+
+    function populateManualCategoryOptions() {
+      const flowSelect = document.getElementById('manualFlowTypeSelect');
+      const catSelect = document.getElementById('manualCategorySelect');
+      if (!flowSelect || !catSelect) return;
+
+      const flowType = flowSelect.value || 'income';
+      if (flowType === 'income') {
+        catSelect.innerHTML = `<option value="Income" selected>Income (20% Savings &amp; Invest)</option>` + buildCategoryOptionsMarkup('');
+      } else {
+        const prev = catSelect.value;
+        const defaultCat = (prev && prev !== 'Income' && categoryToMacroMap[prev])
+          ? prev
+          : (Object.keys(categoryToMacroMap).find(c => c !== 'Other/Uncategorized') || 'Supermarket');
+        catSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat);
+      }
+    }
+
+    async function loadManualTransactionsList() {
+      try {
+        const res = await fetch('/api/manual_transactions?limit=100');
+        if (res.ok) {
+          const data = await res.json();
+          manualTransactionsList = Array.isArray(data.transactions) ? data.transactions : [];
+        }
+      } catch (err) {
+        console.warn('Could not fetch /api/manual_transactions:', err);
+      }
+      renderManualEntriesTable();
+    }
+
+    function renderManualEntriesTable() {
+      const tbody = document.getElementById('manualEntriesTableBody');
+      if (!tbody) return;
+
+      if (!manualTransactionsList.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">
+              No manual income or expense entries yet. Add salary, rent, or cash spending above.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = manualTransactionsList.map(tx => {
+        const id = parseInt(tx.id, 10);
+        const amtInfo = formatNativeAmount(tx.amount, tx.currency);
+        const flowText = formatFlowTypeLabel(tx.flow_type);
+        const acctText = (tx.account_type || 'checking').toUpperCase();
+        const amtColor = amtInfo.isCredit ? 'var(--color-secondary)' : 'var(--color-primary)';
+        return `
+          <tr>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap;">${escapeHtml(tx.date || '—')}</td>
+            <td>
+              <div style="font-weight: 600;">${escapeHtml(tx.description || '')}</div>
+              ${tx.notes ? `<div style="font-size: 10px; color: var(--color-text-secondary);">${escapeHtml(tx.notes)}</div>` : ''}
+            </td>
+            <td><span class="rule-pill">${escapeHtml(flowText)} · ${escapeHtml(acctText)}</span></td>
+            <td>${escapeHtml(tx.category || '—')}</td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: ${amtColor}; white-space: nowrap;">${escapeHtml(`${amtInfo.currency} ${amtInfo.formatted}`)}</td>
+            <td>
+              <button type="button" class="btn-danger-ghost" onclick="deleteManualEntry(${id}, this)">Delete</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function handleSaveManualEntry(event) {
+      event.preventDefault();
+      const flowType = document.getElementById('manualFlowTypeSelect').value || 'income';
+      const dateVal = (document.getElementById('manualDateInput').value || '').trim();
+      const descInput = document.getElementById('manualDescInput');
+      const amountInput = document.getElementById('manualAmountInput');
+      const currency = document.getElementById('manualCurrencySelect').value || 'ARS';
+      const category = document.getElementById('manualCategorySelect').value || (flowType === 'income' ? 'Income' : 'Other/Uncategorized');
+      const accountType = document.getElementById('manualAccountTypeSelect').value || 'checking';
+      const notesInput = document.getElementById('manualNotesInput');
+      const submitBtn = document.getElementById('saveManualEntryBtn');
+
+      const description = (descInput.value || '').trim();
+      const amount = parseFloat(amountInput.value);
+      const notes = (notesInput.value || '').trim();
+
+      if (!dateVal || !description || !Number.isFinite(amount) || amount <= 0) {
+        showInlineFeedback('manualEntryFeedback', 'Date, description, and positive amount are required.', true);
+        return;
+      }
+
+      const payload = {
+        date: dateVal,
+        description: description,
+        amount: amount,
+        currency: currency,
+        flow_type: flowType,
+        category: category,
+        account_type: accountType
+      };
+      if (notes) payload.notes = notes;
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', 'Saving manual entry...');
+
+      try {
+        const res = await fetch('/api/manual_transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to save manual entry.');
+        }
+
+        descInput.value = '';
+        amountInput.value = '';
+        notesInput.value = '';
+
+        showInlineFeedback('manualEntryFeedback', `Saved ${formatFlowTypeLabel(flowType)} entry`, false);
+        setAppStatus('success', 'Manual entry saved');
+        await Promise.all([
+          loadManualTransactionsList(),
+          fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope),
+          fetchAndRenderBudget({ silent: true }),
+          loadTriageAndRules({ silent: true })
+        ]);
+      } catch (err) {
+        showInlineFeedback('manualEntryFeedback', err.message || 'Could not save manual entry.', true);
+        setAppStatus('error', 'Save failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function deleteManualEntry(txnId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Deleting manual entry...');
+
+      try {
+        const res = await fetch(`/api/manual_transactions/${txnId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to delete manual entry.');
+        }
+
+        showInlineFeedback('manualEntryFeedback', 'Manual entry deleted', false);
+        setAppStatus('success', 'Manual entry deleted');
+        await Promise.all([
+          loadManualTransactionsList(),
+          fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope),
+          fetchAndRenderBudget({ silent: true }),
+          loadTriageAndRules({ silent: true })
+        ]);
+      } catch (err) {
+        showInlineFeedback('manualEntryFeedback', err.message || 'Delete failed.', true);
         setAppStatus('error', 'Delete failed');
         if (btnEl) btnEl.disabled = false;
       }
