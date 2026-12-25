@@ -15,6 +15,7 @@ TIER 1: Layout & Budgeting Queries (100% deterministic SQL, no LLM reasoning)
   - get_cost_of_debt()
   - get_uva_loan_monitor()
   - get_debt_summary()
+  - get_net_worth()
 
 TIER 2: Natural-Language Insight Queries (Hybrid SQL + vector + LLM judgment)
   - query_insights()
@@ -32,6 +33,8 @@ from typing import Any
 
 from db.db import (
     get_latest_fx_rate,
+    get_latest_uva_rate,
+    list_accounts,
     list_budget_targets,
     list_debts,
     list_fx_rates,
@@ -2011,6 +2014,459 @@ def get_debt_summary(
         "uva_monitor": uva_monitor,
         "installment_ledger": installment_ledger,
         "cost_of_debt": cost_of_debt,
+    }
+
+
+# =====================================================================
+# Liquid + Investments - Debt Net Worth & Timeline (INT-005)
+# =====================================================================
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_iso_date_filter(as_of_date: str | None) -> str | None:
+    if as_of_date is None:
+        return None
+    if not isinstance(as_of_date, str):
+        raise ValueError(f"as_of_date must be a YYYY-MM-DD string, got {as_of_date!r}")
+    cleaned = as_of_date.strip()
+    if cleaned == "":
+        return None
+    if not _ISO_DATE_RE.match(cleaned):
+        raise ValueError(f"Invalid as_of_date '{as_of_date}'. Expected YYYY-MM-DD.")
+    try:
+        datetime.strptime(cleaned, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(f"Invalid calendar date '{as_of_date}'. Expected YYYY-MM-DD.") from exc
+    return cleaned
+
+
+def _month_end_date(ym: str, cutoff_date: str) -> str:
+    year_str, month_str = ym.split("-")
+    year_int = int(year_str)
+    month_int = int(month_str)
+    last_day = calendar.monthrange(year_int, month_int)[1]
+    end_str = f"{year_int:04d}-{month_int:02d}-{last_day:02d}"
+    return min(cutoff_date, end_str)
+
+
+def _safe_list_accounts(conn, active_only: bool = True) -> list[dict]:
+    try:
+        return list_accounts(conn, active_only=active_only)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
+
+
+def _safe_get_latest_uva_rate(conn, on_or_before: str | None = None) -> dict | None:
+    try:
+        return get_latest_uva_rate(conn, on_or_before=on_or_before)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return None
+        raise
+
+
+def _build_signed_currency_summary(
+    amounts_by_currency: dict[str, float],
+    fx_ctx: dict,
+    *,
+    currencies: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Format signed monetary summaries (preserving negative values and 0.0 cleanly).
+    - Native mode: {"by_currency": {curr: round(val, 2)}}
+    - Converted mode: {"currency": target, "total": round(val, 2), "by_currency": {target: round(val, 2)}}
+    """
+    ordered_currencies = (
+        sorted(set(currencies))
+        if currencies is not None
+        else sorted(amounts_by_currency.keys())
+    )
+    native_map = {
+        curr: round(float(amounts_by_currency.get(curr, 0.0)), 2)
+        for curr in ordered_currencies
+    }
+
+    if fx_ctx["mode"] == "converted" and fx_ctx["currency"] and fx_ctx["fx_applied"]:
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        total_converted = round(
+            sum(
+                convert_amount(float(amounts_by_currency.get(curr, 0.0)), curr, target, rate)
+                for curr in ordered_currencies
+            ),
+            2,
+        )
+        return {
+            "currency": target,
+            "total": total_converted,
+            "by_currency": {target: total_converted},
+        }
+    return {
+        "by_currency": native_map,
+    }
+
+
+def _latest_asset_balances_as_of(
+    conn,
+    cutoff_date: str,
+) -> tuple[dict[str, float], dict[str, float], dict[int, list[dict[str, Any]]]]:
+    """
+    Compute latest balance snapshot per active liquid/investment (account_id, currency)
+    on or before cutoff_date (INV-07). Strictly excludes illiquid & liability accounts.
+    """
+    liquid_by_curr: dict[str, float] = {}
+    inv_by_curr: dict[str, float] = {}
+    snapshots_by_account: dict[int, list[dict[str, Any]]] = {}
+
+    try:
+        rows = conn.execute(
+            """
+            WITH ranked AS (
+                SELECT s.id,
+                       s.account_id,
+                       s.as_of_date,
+                       s.balance,
+                       UPPER(COALESCE(NULLIF(TRIM(s.currency), ''), 'ARS')) AS currency,
+                       s.source,
+                       s.note,
+                       a.asset_class,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY s.account_id, UPPER(COALESCE(NULLIF(TRIM(s.currency), ''), 'ARS'))
+                           ORDER BY s.as_of_date DESC, s.id DESC
+                       ) AS rn
+                FROM balance_snapshots s
+                JOIN accounts a ON a.id = s.account_id
+                WHERE a.is_active = 1
+                  AND a.asset_class IN ('liquid', 'investment')
+                  AND s.as_of_date <= ?
+            )
+            SELECT id, account_id, as_of_date, balance, currency, source, note, asset_class
+            FROM ranked
+            WHERE rn = 1
+            ORDER BY account_id ASC, currency ASC
+            """,
+            (cutoff_date,),
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return liquid_by_curr, inv_by_curr, snapshots_by_account
+        raise
+
+    for r in rows:
+        acct_id = int(r["account_id"])
+        curr = r["currency"]
+        bal = round(float(r["balance"] or 0.0), 2)
+        if r["asset_class"] == "liquid":
+            liquid_by_curr[curr] = liquid_by_curr.get(curr, 0.0) + bal
+        elif r["asset_class"] == "investment":
+            inv_by_curr[curr] = inv_by_curr.get(curr, 0.0) + bal
+
+        snapshots_by_account.setdefault(acct_id, []).append({
+            "id": int(r["id"]),
+            "currency": curr,
+            "balance": bal,
+            "as_of_date": r["as_of_date"],
+            "source": r["source"],
+            "note": r["note"],
+        })
+
+    return liquid_by_curr, inv_by_curr, snapshots_by_account
+
+
+def _native_debt_by_currency_at_uva(
+    base_non_uva_debt_by_curr: dict[str, float],
+    active_uva_debts: list[dict[str, Any]],
+    uva_rate_val: float | None,
+) -> dict[str, float]:
+    debt_by_curr = dict(base_non_uva_debt_by_curr)
+    if uva_rate_val is not None:
+        for debt in active_uva_debts:
+            ars_val = round(float(debt["principal_remaining"]) * uva_rate_val, 2)
+            debt_by_curr["ARS"] = debt_by_curr.get("ARS", 0.0) + ars_val
+    return debt_by_curr
+
+
+def _extract_savings_rate(cf_payload: dict) -> tuple[float | None, dict[str, float]]:
+    if cf_payload["mode"] == "converted":
+        target = cf_payload.get("currency")
+        sr = cf_payload.get("totals", {}).get("savings_rate")
+        by_curr = {target: sr} if (target and sr is not None) else {}
+        return sr, by_curr
+
+    cf_by_curr = cf_payload.get("totals", {}).get("by_currency", {})
+    by_curr = {
+        curr: info["savings_rate"]
+        for curr, info in sorted(cf_by_curr.items())
+        if info.get("savings_rate") is not None
+    }
+    if not by_curr:
+        return None, {}
+    if len(by_curr) == 1:
+        return next(iter(by_curr.values())), by_curr
+    if "ARS" in by_curr:
+        return by_curr["ARS"], by_curr
+    return next(iter(by_curr.values())), by_curr
+
+
+def get_net_worth(
+    conn,
+    as_of_date: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Compute Net Worth = Liquid Assets + Investments - Total Debt using latest
+    balance_snapshots per account on or before cutoff_date (INV-01, INV-04, INV-07),
+    paired with a monthly Net Worth timeline, MoM delta, Savings Rate, and
+    accounts_latest check-in state (INT-005).
+    """
+    clean_as_of = _validate_iso_date_filter(as_of_date)
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    if clean_as_of is not None:
+        cutoff_date = clean_as_of
+    else:
+        latest_snap_date = None
+        try:
+            row = conn.execute(
+                """
+                SELECT MAX(s.as_of_date) AS latest_date
+                FROM balance_snapshots s
+                JOIN accounts a ON a.id = s.account_id
+                WHERE a.is_active = 1
+                  AND a.asset_class IN ('liquid', 'investment')
+                """
+            ).fetchone()
+            if row and row["latest_date"]:
+                latest_snap_date = str(row["latest_date"])
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+        cutoff_date = latest_snap_date or datetime.now().strftime("%Y-%m-%d")
+
+    liquid_by_curr, inv_by_curr, snapshots_by_account = _latest_asset_balances_as_of(
+        conn, cutoff_date
+    )
+
+    native_debt_summary = get_debt_summary(conn, convert_to=None)
+
+    # Pre-split non-UVA vs UVA debt for consistent cutoff_date & timeline UVA valuation
+    non_uva_debt_by_curr: dict[str, float] = {}
+    for comp_key in ("card_balances", "upcoming_installments"):
+        for curr, val in native_debt_summary[comp_key].get("by_currency", {}).items():
+            non_uva_debt_by_curr[curr] = non_uva_debt_by_curr.get(curr, 0.0) + float(val)
+
+    active_debts = _safe_list_debts(conn, active_only=True)
+    active_uva_debts: list[dict[str, Any]] = []
+    for debt in active_debts:
+        unit = (debt.get("principal_unit") or "ARS").strip().upper()
+        is_uva = bool(debt.get("is_uva_indexed")) or unit == "UVA"
+        if is_uva:
+            active_uva_debts.append(debt)
+        elif unit in ("ARS", "USD"):
+            non_uva_debt_by_curr[unit] = non_uva_debt_by_curr.get(unit, 0.0) + round(
+                float(debt["principal_remaining"]), 2
+            )
+
+    fallback_uva_row = _safe_get_latest_uva_rate(conn)
+    cutoff_uva_row = (
+        _safe_get_latest_uva_rate(conn, on_or_before=cutoff_date) or fallback_uva_row
+    )
+    cutoff_uva_val = (
+        float(cutoff_uva_row["ars_per_uva"]) if cutoff_uva_row is not None else None
+    )
+    debt_by_curr = _native_debt_by_currency_at_uva(
+        non_uva_debt_by_curr, active_uva_debts, cutoff_uva_val
+    )
+    uva_missing = bool(active_uva_debts and cutoff_uva_row is None)
+
+    active_currencies = sorted(
+        set(liquid_by_curr.keys()) | set(inv_by_curr.keys()) | set(debt_by_curr.keys())
+    )
+    total_assets_by_curr = {
+        curr: liquid_by_curr.get(curr, 0.0) + inv_by_curr.get(curr, 0.0)
+        for curr in active_currencies
+    }
+    net_worth_by_curr = {
+        curr: total_assets_by_curr.get(curr, 0.0) - debt_by_curr.get(curr, 0.0)
+        for curr in active_currencies
+    }
+
+    liquid_assets = _build_signed_currency_summary(
+        liquid_by_curr, fx_ctx, currencies=active_currencies
+    )
+    investment_assets = _build_signed_currency_summary(
+        inv_by_curr, fx_ctx, currencies=active_currencies
+    )
+    total_assets = _build_signed_currency_summary(
+        total_assets_by_curr, fx_ctx, currencies=active_currencies
+    )
+    total_debt = _build_signed_currency_summary(
+        debt_by_curr, fx_ctx, currencies=active_currencies
+    )
+    net_worth = _build_signed_currency_summary(
+        net_worth_by_curr, fx_ctx, currencies=active_currencies
+    )
+
+    # Monthly Net Worth timeline (most recent 12 snapshot months <= cutoff_date)
+    snapshot_months: list[str] = []
+    try:
+        month_rows = conn.execute(
+            """
+            SELECT DISTINCT strftime('%Y-%m', s.as_of_date) AS month_key
+            FROM balance_snapshots s
+            JOIN accounts a ON a.id = s.account_id
+            WHERE a.is_active = 1
+              AND a.asset_class IN ('liquid', 'investment')
+              AND s.as_of_date <= ?
+            ORDER BY month_key ASC
+            """,
+            (cutoff_date,),
+        ).fetchall()
+        snapshot_months = [str(r["month_key"]) for r in month_rows if r["month_key"]]
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+    if len(snapshot_months) > 12:
+        snapshot_months = snapshot_months[-12:]
+
+    timeline: list[dict[str, Any]] = []
+    prev_entry: dict[str, Any] | None = None
+
+    for m in snapshot_months:
+        month_end = _month_end_date(m, cutoff_date)
+        m_liq, m_inv, _ = _latest_asset_balances_as_of(conn, month_end)
+        m_uva_row = _safe_get_latest_uva_rate(conn, on_or_before=month_end) or fallback_uva_row
+        m_uva_val = float(m_uva_row["ars_per_uva"]) if m_uva_row is not None else None
+        m_debt_map = _native_debt_by_currency_at_uva(
+            non_uva_debt_by_curr, active_uva_debts, m_uva_val
+        )
+
+        m_currencies = sorted(
+            set(m_liq.keys()) | set(m_inv.keys()) | set(m_debt_map.keys())
+        )
+        m_total_assets_map = {
+            curr: m_liq.get(curr, 0.0) + m_inv.get(curr, 0.0) for curr in m_currencies
+        }
+        m_nw_map = {
+            curr: m_total_assets_map.get(curr, 0.0) - m_debt_map.get(curr, 0.0)
+            for curr in m_currencies
+        }
+
+        m_liquid_summary = _build_signed_currency_summary(m_liq, fx_ctx, currencies=m_currencies)
+        m_invest_summary = _build_signed_currency_summary(m_inv, fx_ctx, currencies=m_currencies)
+        m_assets_summary = _build_signed_currency_summary(
+            m_total_assets_map, fx_ctx, currencies=m_currencies
+        )
+        m_debt_summary = _build_signed_currency_summary(
+            m_debt_map, fx_ctx, currencies=m_currencies
+        )
+        m_nw_summary = _build_signed_currency_summary(m_nw_map, fx_ctx, currencies=m_currencies)
+
+        delta_vs_prev: dict[str, Any] | None = None
+        if prev_entry is not None:
+            if fx_ctx["mode"] == "converted" and fx_ctx["currency"]:
+                target = fx_ctx["currency"]
+                prev_total = float(prev_entry["net_worth"]["total"])
+                curr_total = float(m_nw_summary["total"])
+                diff = round(curr_total - prev_total, 2)
+                pct = round((diff / abs(prev_total)) * 100.0, 2) if prev_total != 0.0 else None
+                delta_vs_prev = {
+                    "currency": target,
+                    "amount": diff,
+                    "pct": pct,
+                    "by_currency": {target: diff},
+                }
+            else:
+                prev_by_curr = prev_entry["net_worth"].get("by_currency", {})
+                curr_by_curr = m_nw_summary.get("by_currency", {})
+                delta_currencies = sorted(set(prev_by_curr.keys()) | set(curr_by_curr.keys()))
+                delta_vs_prev = {
+                    "by_currency": {
+                        curr: round(
+                            float(curr_by_curr.get(curr, 0.0)) - float(prev_by_curr.get(curr, 0.0)),
+                            2,
+                        )
+                        for curr in delta_currencies
+                    }
+                }
+
+        m_cf = get_cash_flow_summary(conn, month=m, convert_to=convert_to)
+        m_sr, m_sr_by_curr = _extract_savings_rate(m_cf)
+
+        entry = {
+            "month": m,
+            "as_of_date": month_end,
+            "liquid_assets": m_liquid_summary,
+            "investment_assets": m_invest_summary,
+            "total_assets": m_assets_summary,
+            "total_debt": m_debt_summary,
+            "net_worth": m_nw_summary,
+            "delta_vs_prev": delta_vs_prev,
+            "savings_rate": m_sr,
+            "savings_rate_by_currency": m_sr_by_curr,
+        }
+        timeline.append(entry)
+        prev_entry = entry
+
+    mom_delta = timeline[-1]["delta_vs_prev"] if len(timeline) >= 2 else None
+
+    # Latest savings rate (cutoff month first, else latest available cash-flow month)
+    cutoff_cf = get_cash_flow_summary(conn, month=cutoff_date[:7], convert_to=convert_to)
+    latest_savings_rate, _ = _extract_savings_rate(cutoff_cf)
+    if latest_savings_rate is None:
+        all_cf = get_cash_flow_summary(conn, convert_to=convert_to)
+        for m_row in reversed(all_cf.get("monthly", [])):
+            if m_row.get("savings_rate") is not None:
+                latest_savings_rate = m_row["savings_rate"]
+                break
+
+    # Active liquid & investment accounts with their latest snapshots <= cutoff_date
+    all_active_accounts = _safe_list_accounts(conn, active_only=True)
+    asset_accounts = [
+        acct
+        for acct in all_active_accounts
+        if (acct.get("asset_class") or "").strip().lower() in ("liquid", "investment")
+    ]
+    asset_accounts.sort(
+        key=lambda a: (
+            (a.get("asset_class") or "").lower(),
+            (a.get("name") or "").lower(),
+            int(a["id"]),
+        )
+    )
+    accounts_latest = [
+        {
+            "account_id": int(a["id"]),
+            "name": a["name"],
+            "bank": a["bank"],
+            "account_type": a["account_type"],
+            "asset_class": a["asset_class"],
+            "currency": (a.get("currency") or "ARS").strip().upper(),
+            "latest_snapshots": snapshots_by_account.get(int(a["id"]), []),
+        }
+        for a in asset_accounts
+    ]
+
+    return {
+        "as_of_date": cutoff_date,
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "uva_missing": uva_missing,
+        "latest_uva": cutoff_uva_row,
+        "liquid_assets": liquid_assets,
+        "investment_assets": investment_assets,
+        "total_assets": total_assets,
+        "total_debt": total_debt,
+        "net_worth": net_worth,
+        "mom_delta": mom_delta,
+        "latest_savings_rate": latest_savings_rate,
+        "accounts_latest": accounts_latest,
+        "timeline": timeline,
     }
 
 

@@ -1,6 +1,6 @@
 # INT-005: Liquid + Investments − Debt Net Worth & Savings Rate
 
-- **Status**: `proposed`
+- **Status**: `verified`
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`, `INT-004`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`

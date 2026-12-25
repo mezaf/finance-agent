@@ -30,12 +30,15 @@ if __package__:
         PROCESSED_FOLDER,
         UPLOAD_FOLDER,
         apply_category_rules,
+        create_account_entry,
         create_category_rule_entry,
         create_debt_entry,
         create_debt_payment_entry,
         create_manual_transaction_entry,
+        get_accounts_list,
         get_all_chart_data,
         get_analysis_data,
+        get_balance_snapshots,
         get_budget_overview,
         get_budget_targets,
         get_category_rules,
@@ -47,6 +50,7 @@ if __package__:
         get_debts_list,
         get_fx_rates,
         get_manual_transactions,
+        get_net_worth_data,
         get_recent_transactions,
         get_transactions,
         get_uploaded_pdf_info,
@@ -54,16 +58,20 @@ if __package__:
         init_db,
         override_transaction,
         process_uploaded_pdf,
+        remove_account_entry,
+        remove_balance_snapshot,
         remove_budget_target,
         remove_category_rule,
         remove_debt_entry,
         remove_fx_rate,
         remove_manual_transaction,
         remove_uva_rate,
+        save_balance_snapshots,
         save_budget_target,
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
+        update_account_entry,
         update_debt_entry,
     )
     from .chat import simple_intent_matches
@@ -72,12 +80,15 @@ else:
         PROCESSED_FOLDER,
         UPLOAD_FOLDER,
         apply_category_rules,
+        create_account_entry,
         create_category_rule_entry,
         create_debt_entry,
         create_debt_payment_entry,
         create_manual_transaction_entry,
+        get_accounts_list,
         get_all_chart_data,
         get_analysis_data,
+        get_balance_snapshots,
         get_budget_overview,
         get_budget_targets,
         get_category_rules,
@@ -89,6 +100,7 @@ else:
         get_debts_list,
         get_fx_rates,
         get_manual_transactions,
+        get_net_worth_data,
         get_recent_transactions,
         get_transactions,
         get_uploaded_pdf_info,
@@ -96,16 +108,20 @@ else:
         init_db,
         override_transaction,
         process_uploaded_pdf,
+        remove_account_entry,
+        remove_balance_snapshot,
         remove_budget_target,
         remove_category_rule,
         remove_debt_entry,
         remove_fx_rate,
         remove_manual_transaction,
         remove_uva_rate,
+        save_balance_snapshots,
         save_budget_target,
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
+        update_account_entry,
         update_debt_entry,
     )
     from chat import simple_intent_matches
@@ -669,6 +685,144 @@ def create_debt_payment_route(debt_id):
     if result is None:
         return jsonify({"error": f"Debt {debt_id} not found."}), 404
     return jsonify(result), 201
+
+
+@app.route("/api/net_worth", methods=["GET"])
+def net_worth_route():
+    as_of_date = (request.args.get("as_of_date") or "").strip() or None
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(
+            get_net_worth_data(as_of_date=as_of_date, convert_to=convert_to)
+        ), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/net_worth: {exc}")
+        return jsonify({"error": f"Failed to load net worth: {str(exc)}"}), 500
+
+
+@app.route("/api/accounts", methods=["GET"])
+def list_accounts_route():
+    raw_active = request.args.get("active_only")
+    if raw_active is None:
+        active_only = True
+    else:
+        norm = raw_active.strip().lower()
+        if norm in ("1", "true", "yes"):
+            active_only = True
+        elif norm in ("0", "false", "no"):
+            active_only = False
+        else:
+            return jsonify({"error": "active_only must be 'true' or 'false'."}), 400
+    return jsonify(get_accounts_list(active_only=active_only)), 200
+
+
+@app.route("/api/accounts", methods=["POST"])
+def create_account_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = create_account_entry(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/accounts: {exc}")
+        return jsonify({"error": f"Failed to create account: {str(exc)}"}), 500
+    return jsonify(result), 201
+
+
+@app.route("/api/accounts/<int:account_id>", methods=["PUT", "PATCH"])
+def update_account_route(account_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = update_account_entry(account_id, data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during {request.method} /api/accounts/{account_id}: {exc}")
+        return jsonify({"error": f"Failed to update account: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Account {account_id} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/accounts/<int:account_id>", methods=["DELETE"])
+def delete_account_route(account_id):
+    try:
+        result = remove_account_entry(account_id)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 409
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/accounts/{account_id}: {exc}")
+        return jsonify({"error": f"Failed to delete account: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Account {account_id} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/balance_snapshots", methods=["GET"])
+def list_balance_snapshots_route():
+    raw_limit = request.args.get("limit", "200")
+    try:
+        limit = max(1, min(int(raw_limit), 500))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+
+    raw_account_id = (request.args.get("account_id") or "").strip()
+    if raw_account_id:
+        try:
+            account_id: int | None = int(raw_account_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "account_id must be a valid integer."}), 400
+    else:
+        account_id = None
+
+    month = (request.args.get("month") or "").strip() or None
+    try:
+        return jsonify(
+            get_balance_snapshots(account_id=account_id, month=month, limit=limit)
+        ), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/balance_snapshots: {exc}")
+        return jsonify({"error": f"Failed to list balance snapshots: {str(exc)}"}), 500
+
+
+@app.route("/api/balance_snapshots", methods=["POST"])
+def upsert_balance_snapshots_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = save_balance_snapshots(data)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/balance_snapshots: {exc}")
+        return jsonify({"error": f"Failed to save balance snapshot(s): {str(exc)}"}), 500
+    return jsonify(result), 201
+
+
+@app.route("/api/balance_snapshots/<int:snapshot_id>", methods=["DELETE"])
+def delete_balance_snapshot_route(snapshot_id):
+    try:
+        result = remove_balance_snapshot(snapshot_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/balance_snapshots/{snapshot_id}: {exc}")
+        return jsonify({"error": f"Failed to delete balance snapshot: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Balance snapshot {snapshot_id} not found."}), 404
+    return jsonify(result), 200
 
 
 @app.route("/api/analysis", methods=["GET"])
