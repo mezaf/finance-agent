@@ -42,6 +42,7 @@ class IntakeOrchestrator:
 
         # TASK 1: Extraction
         task1_output = extract_statement_data(pdf_path, bank=bank)
+        close_date = task1_output.get("close_date")
         transactions = task1_output.get("transactions", [])
         upcoming_installments = task1_output.get("upcoming_installments", [])
 
@@ -64,6 +65,8 @@ class IntakeOrchestrator:
             "upcoming_installments": upcoming_installments,
             "file_id": file_id or target_filename,
         }
+        if close_date is not None:
+            write_kwargs["close_date"] = close_date
         if db_path is not None:
             write_kwargs["db_path"] = db_path
         task4_output = write_intake_payload(**write_kwargs)
