@@ -15,11 +15,15 @@ TIER 2: Natural-Language Insight Queries (Hybrid SQL + vector + LLM judgment)
   - query_insights()
 """
 
+import math
 import os
 import re
+import sqlite3
 import unicodedata
 from datetime import datetime
 from typing import Any
+
+from db.db import get_latest_fx_rate
 
 try:
     from google import genai
@@ -27,6 +31,7 @@ except ImportError:
     genai = None
 
 MODEL_NAME = "gemini-3.5-flash"
+SUPPORTED_CURRENCIES = ("ARS", "USD")
 _client: Any = None
 
 
@@ -42,21 +47,133 @@ def get_client() -> Any:
 
 
 # =====================================================================
+# FX Conversion Helpers (INV-01, INV-04)
+# =====================================================================
+
+def resolve_fx_context(conn, convert_to: str | None = None) -> dict:
+    """
+    Resolve multi-currency display/conversion context (INV-01, INV-04).
+
+    - None / "" -> native mode (separate ARS & USD series, no conversion).
+    - "USD" / "ARS" -> converted mode using the latest manual MEP FX rate from fx_rates.
+      If fx_rates is empty, degrades gracefully to native mode with fx_missing=True.
+    - Unsupported currency string -> raises ValueError.
+    """
+    if convert_to is None:
+        return {
+            "mode": "native",
+            "currency": None,
+            "fx_applied": None,
+            "fx_missing": False,
+        }
+    if not isinstance(convert_to, str):
+        raise ValueError(f"Unsupported currency: {convert_to!r}")
+
+    target = convert_to.strip().upper()
+    if target == "":
+        return {
+            "mode": "native",
+            "currency": None,
+            "fx_applied": None,
+            "fx_missing": False,
+        }
+    if target not in SUPPORTED_CURRENCIES:
+        raise ValueError(
+            f"Unsupported currency '{convert_to}'. Supported currencies: {', '.join(SUPPORTED_CURRENCIES)}."
+        )
+
+    try:
+        latest = get_latest_fx_rate(conn)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            latest = None
+        else:
+            raise
+
+    if latest is None or latest.get("ars_per_usd_mep") is None:
+        return {
+            "mode": "native",
+            "currency": None,
+            "fx_applied": None,
+            "fx_missing": True,
+        }
+
+    rate = float(latest["ars_per_usd_mep"])
+    if not math.isfinite(rate) or rate <= 0:
+        return {
+            "mode": "native",
+            "currency": None,
+            "fx_applied": None,
+            "fx_missing": True,
+        }
+
+    return {
+        "mode": "converted",
+        "currency": target,
+        "fx_applied": {
+            "rate": rate,
+            "as_of_date": latest["as_of_date"],
+            "target_currency": target,
+            "rate_type": "mep",
+        },
+        "fx_missing": False,
+    }
+
+
+def convert_amount(
+    amount: float,
+    from_currency: str,
+    target_currency: str,
+    ars_per_usd: float,
+) -> float:
+    """Deterministically convert a monetary amount between ARS and USD (INV-01, INV-04)."""
+    src = (from_currency or "").strip().upper()
+    dst = (target_currency or "").strip().upper()
+    if src not in SUPPORTED_CURRENCIES:
+        raise ValueError(f"Unsupported source currency: '{from_currency}'")
+    if dst not in SUPPORTED_CURRENCIES:
+        raise ValueError(f"Unsupported target currency: '{target_currency}'")
+
+    rate = float(ars_per_usd)
+    if not math.isfinite(rate) or rate <= 0:
+        raise ValueError("ars_per_usd must be a finite positive number")
+
+    val = float(amount)
+    if src == dst:
+        return val
+    if src == "ARS" and dst == "USD":
+        return val / rate
+    return val * rate
+
+
+# =====================================================================
 # TIER 1: Layout Queries (deterministic, no LLM reasoning)
 # =====================================================================
 
-def get_monthly_expenses(conn, month: str | None = None, macro_group: str | None = None) -> dict:
+def get_monthly_expenses(
+    conn,
+    month: str | None = None,
+    macro_group: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
     """
     Tier 1 Function: get_monthly_expenses()
-    Groups TDC credit card transactions by close_date (month) and sums absolute amounts.
+    Groups TDC credit card net spend (expenses netted with refunds) by close_date month
+    and native currency, optionally converting via the latest manual FX rate.
     """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
     query = """
         SELECT strftime('%Y-%m', COALESCE(close_date, date)) AS month_key,
-               ROUND(SUM(ABS(amount)), 2) AS total
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               MAX(0.0, ROUND(-SUM(amount), 2)) AS total
         FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc' AND (category IS NULL OR category != 'Payment')
+        WHERE excluded_from_budget = 0
+          AND account_type = 'tdc'
+          AND COALESCE(category, '') != 'Payment'
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
     """
-    params = []
+    params: list[Any] = []
     if month:
         query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
         params.append(month)
@@ -64,181 +181,467 @@ def get_monthly_expenses(conn, month: str | None = None, macro_group: str | None
         query += " AND macro_group = ?"
         params.append(macro_group)
 
-    query += " GROUP BY month_key ORDER BY month_key ASC"
+    query += " GROUP BY month_key, currency ORDER BY month_key ASC, currency ASC"
 
     rows = conn.execute(query, params).fetchall()
-    data = [{"month": r["month_key"] or "unknown", "total": float(r["total"] or 0.0)} for r in rows if r["month_key"]]
+    native_rows = [
+        (r["month_key"], r["currency"], float(r["total"] or 0.0))
+        for r in rows
+        if r["month_key"] and float(r["total"] or 0.0) > 0.0
+    ]
+
+    if fx_ctx["mode"] == "converted":
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        converted_by_month: dict[str, float] = {}
+        for month_key, curr, total in native_rows:
+            converted_by_month[month_key] = converted_by_month.get(month_key, 0.0) + convert_amount(
+                total, curr, target, rate
+            )
+
+        data = [
+            {"month": m, "currency": target, "total": round(val, 2)}
+            for m, val in sorted(converted_by_month.items())
+            if round(val, 2) > 0.0
+        ]
+        by_currency = (
+            {target: [{"month": d["month"], "total": d["total"]} for d in data]}
+            if data
+            else {}
+        )
+    else:
+        data = [
+            {"month": month_key, "currency": curr, "total": total}
+            for month_key, curr, total in native_rows
+        ]
+        by_currency: dict[str, list[dict]] = {}
+        for month_key, curr, total in native_rows:
+            by_currency.setdefault(curr, []).append({"month": month_key, "total": total})
 
     return {
         "chart": "monthly_expenses",
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
         "data": data,
+        "by_currency": by_currency,
     }
 
 
-def get_macro_groups(conn, month: str | None = None) -> dict:
+def get_macro_groups(
+    conn,
+    month: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
     """
     Tier 1 Function: get_macro_groups()
-    Groups TDC credit card spend by macro_group (70% Needs/Fixed Pays, 20% Savings & Invest, 10% Leisure & Others).
+    Groups TDC credit card net spend (expenses netted with refunds) by macro_group
+    and native currency, optionally converting via the latest manual FX rate.
     """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
     query = """
-        SELECT macro_group, ROUND(SUM(ABS(amount)), 2) AS total
+        SELECT macro_group,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               MAX(0.0, ROUND(-SUM(amount), 2)) AS total
         FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc' AND (category IS NULL OR category != 'Payment')
+        WHERE excluded_from_budget = 0
+          AND account_type = 'tdc'
+          AND COALESCE(category, '') != 'Payment'
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
     """
-    params = []
+    params: list[Any] = []
     if month:
         query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
         params.append(month)
 
-    query += " GROUP BY macro_group ORDER BY total DESC"
+    query += " GROUP BY macro_group, currency ORDER BY currency ASC, total DESC, macro_group ASC"
 
     rows = conn.execute(query, params).fetchall()
-    data = [{"macro_group": r["macro_group"], "total": float(r["total"] or 0.0)} for r in rows if r["macro_group"]]
+    native_rows = [
+        (r["macro_group"], r["currency"], float(r["total"] or 0.0))
+        for r in rows
+        if r["macro_group"] and float(r["total"] or 0.0) > 0.0
+    ]
+
+    if fx_ctx["mode"] == "converted":
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        converted_by_macro: dict[str, float] = {}
+        for macro, curr, total in native_rows:
+            converted_by_macro[macro] = converted_by_macro.get(macro, 0.0) + convert_amount(
+                total, curr, target, rate
+            )
+
+        sorted_macros = sorted(
+            ((macro, round(val, 2)) for macro, val in converted_by_macro.items() if round(val, 2) > 0.0),
+            key=lambda item: (-item[1], item[0]),
+        )
+        data = [
+            {"macro_group": macro, "currency": target, "total": total}
+            for macro, total in sorted_macros
+        ]
+        by_currency = (
+            {target: [{"macro_group": d["macro_group"], "total": d["total"]} for d in data]}
+            if data
+            else {}
+        )
+    else:
+        data = [
+            {"macro_group": macro, "currency": curr, "total": total}
+            for macro, curr, total in native_rows
+        ]
+        by_currency = {}
+        for macro, curr, total in native_rows:
+            by_currency.setdefault(curr, []).append({"macro_group": macro, "total": total})
 
     return {
         "chart": "macro_groups",
         "filter_applied": {"month": month},
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
         "data": data,
+        "by_currency": by_currency,
     }
 
 
-def get_category_sunburst(conn, month: str | None = None, macro_group: str | None = None) -> dict:
+def _build_sunburst_hierarchy(
+    entries: list[tuple[str, str, float]],
+    root_prefix: str = "",
+    root_parent: str = "",
+) -> tuple[dict, float]:
     """
-    Tier 1 Function: get_category_sunburst()
-    Two-level hierarchy only for TDC credit card spend: category -> aggregated description.
+    Build a deterministic 2-level Plotly sunburst (category -> description) from
+    (category, description, signed_net_spend) entries, netting refunds cleanly
+    so parent totals always match the sum of their direct children (INV-02).
     """
-    query = """
-        SELECT category, description, ROUND(SUM(ABS(amount)), 2) AS total
-        FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc' AND (category IS NULL OR category != 'Payment')
-    """
-    params = []
-    if month:
-        query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
-        params.append(month)
-    if macro_group:
-        query += " AND macro_group = ?"
-        params.append(macro_group)
+    cat_desc_totals: dict[str, dict[str, float]] = {}
+    for cat, desc, raw_net in entries:
+        cat_bucket = cat_desc_totals.setdefault(cat, {})
+        cat_bucket[desc] = cat_bucket.get(desc, 0.0) + raw_net
 
-    query += " GROUP BY category, description ORDER BY category, total DESC"
+    valid_categories: list[tuple[str, float, list[tuple[str, float]]]] = []
+    for cat, desc_map in cat_desc_totals.items():
+        cat_net = round(sum(desc_map.values()), 2)
+        if cat_net <= 0.0:
+            continue
 
-    rows = conn.execute(query, params).fetchall()
+        pos_items = sorted(
+            ((desc, val) for desc, val in desc_map.items() if val > 0.0),
+            key=lambda item: (-item[1], item[0]),
+        )
+        if not pos_items:
+            continue
 
-    ids = []
-    labels = []
-    parents = []
-    values = []
+        pos_sum = sum(val for _, val in pos_items)
+        if pos_sum > cat_net + 1e-9:
+            scale = cat_net / pos_sum
+            leaves = [(desc, round(val * scale, 2)) for desc, val in pos_items]
+        else:
+            leaves = [(desc, round(val, 2)) for desc, val in pos_items]
 
-    category_totals = {}
-    category_children = {}
+        leaves = [(desc, val) for desc, val in leaves if val > 0.0]
+        if not leaves:
+            leaves = [(pos_items[0][0], cat_net)]
+        else:
+            residual = round(cat_net - sum(val for _, val in leaves), 2)
+            if residual != 0.0:
+                leaves[0] = (leaves[0][0], round(leaves[0][1] + residual, 2))
 
-    for r in rows:
-        cat = r["category"] or "Other/Uncategorized"
-        desc = r["description"] or "Unknown"
-        tot = float(r["total"] or 0.0)
+        valid_categories.append((cat, cat_net, leaves))
 
-        if cat not in category_totals:
-            category_totals[cat] = 0.0
-            category_children[cat] = []
-        category_totals[cat] += tot
-        category_children[cat].append((desc, tot))
+    valid_categories.sort(key=lambda item: (-item[1], item[0]))
 
-    # Build category root nodes first
-    for cat, cat_tot in category_totals.items():
-        cat_id = cat
+    ids: list[str] = []
+    labels: list[str] = []
+    parents: list[str] = []
+    values: list[float] = []
+    seen_ids: set[str] = set()
+
+    for cat, cat_net, leaves in valid_categories:
+        cat_id = f"{root_prefix}{cat}"
         ids.append(cat_id)
         labels.append(cat)
-        parents.append("")
-        values.append(round(cat_tot, 2))
+        parents.append(root_parent)
+        values.append(cat_net)
+        seen_ids.add(cat_id)
 
-        # Build description leaf nodes with unique IDs
-        for desc, desc_tot in category_children[cat]:
+        for desc, desc_val in leaves:
             clean_desc = re.sub(r"[^a-zA-Z0-9_-]", "_", desc)[:30]
             leaf_id = f"{cat_id}-{clean_desc}"
-            # Ensure unique id
             counter = 1
             original_leaf_id = leaf_id
-            while leaf_id in ids:
+            while leaf_id in seen_ids:
                 leaf_id = f"{original_leaf_id}_{counter}"
                 counter += 1
+            seen_ids.add(leaf_id)
 
             ids.append(leaf_id)
             labels.append(desc)
             parents.append(cat_id)
-            values.append(round(desc_tot, 2))
+            values.append(desc_val)
 
-    return {
-        "chart": "category_sunburst",
-        "filter_applied": {"month": month, "macro_group": macro_group},
-        "data": {
+    hierarchy_total = round(sum(cat_net for _, cat_net, _ in valid_categories), 2)
+    return (
+        {
             "ids": ids,
             "labels": labels,
             "parents": parents,
             "values": values,
         },
+        hierarchy_total,
+    )
+
+
+def get_category_sunburst(
+    conn,
+    month: str | None = None,
+    macro_group: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Tier 1 Function: get_category_sunburst()
+    Multi-currency category -> description sunburst for TDC net spend (refunds netted).
+    Never sums raw ARS and USD together in native mode.
+    """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    query = """
+        SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
+               COALESCE(NULLIF(TRIM(description), ''), 'Unknown') AS description,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               ROUND(-SUM(amount), 2) AS raw_net
+        FROM transactions
+        WHERE excluded_from_budget = 0
+          AND account_type = 'tdc'
+          AND COALESCE(category, '') != 'Payment'
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+    """
+    params: list[Any] = []
+    if month:
+        query += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
+        params.append(month)
+    if macro_group:
+        query += " AND macro_group = ?"
+        params.append(macro_group)
+
+    query += " GROUP BY category, description, currency ORDER BY currency ASC, category ASC, raw_net DESC"
+
+    rows = conn.execute(query, params).fetchall()
+
+    if fx_ctx["mode"] == "converted":
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        converted_entries = [
+            (
+                r["category"] or "Other/Uncategorized",
+                r["description"] or "Unknown",
+                convert_amount(float(r["raw_net"] or 0.0), r["currency"], target, rate),
+            )
+            for r in rows
+        ]
+        data, _ = _build_sunburst_hierarchy(converted_entries)
+        by_currency = {target: data} if data["ids"] else {}
+    else:
+        entries_by_currency: dict[str, list[tuple[str, str, float]]] = {}
+        for r in rows:
+            curr = r["currency"]
+            entries_by_currency.setdefault(curr, []).append(
+                (
+                    r["category"] or "Other/Uncategorized",
+                    r["description"] or "Unknown",
+                    float(r["raw_net"] or 0.0),
+                )
+            )
+
+        by_currency: dict[str, dict] = {}
+        currency_totals: dict[str, float] = {}
+        for curr in sorted(entries_by_currency.keys()):
+            curr_data, curr_total = _build_sunburst_hierarchy(entries_by_currency[curr])
+            if curr_total > 0.0 and curr_data["ids"]:
+                by_currency[curr] = curr_data
+                currency_totals[curr] = curr_total
+
+        if not by_currency:
+            data = {"ids": [], "labels": [], "parents": [], "values": []}
+        elif len(by_currency) == 1:
+            only_curr = next(iter(by_currency))
+            data = by_currency[only_curr]
+        else:
+            ids: list[str] = []
+            labels: list[str] = []
+            parents: list[str] = []
+            values: list[float] = []
+            for curr in sorted(by_currency.keys()):
+                ids.append(curr)
+                labels.append(curr)
+                parents.append("")
+                values.append(currency_totals[curr])
+                sub_data, _ = _build_sunburst_hierarchy(
+                    entries_by_currency[curr],
+                    root_prefix=f"{curr}::",
+                    root_parent=curr,
+                )
+                ids.extend(sub_data["ids"])
+                labels.extend(sub_data["labels"])
+                parents.extend(sub_data["parents"])
+                values.extend(sub_data["values"])
+            data = {
+                "ids": ids,
+                "labels": labels,
+                "parents": parents,
+                "values": values,
+            }
+
+    return {
+        "chart": "category_sunburst",
+        "filter_applied": {"month": month, "macro_group": macro_group},
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "data": data,
+        "by_currency": by_currency,
     }
 
 
-def get_installments(conn, month: str | None = None) -> dict:
+def get_installments(
+    conn,
+    month: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
     """
     Tier 1 Function: get_installments()
-    Historical billed credit card installments + upcoming projected installments.
+    Historical billed credit card installments (netted with refunds) + upcoming
+    projected installments using latest-snapshot semantics per card (INV-07).
     """
-    data = []
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+    native_entries: list[dict[str, Any]] = []
 
-    # Historical billed TDC installments
+    # Historical billed TDC installments (net spend per month and currency)
     query_billed = """
         SELECT strftime('%Y-%m', COALESCE(close_date, date)) AS month_key,
-               ROUND(SUM(ABS(amount)), 2) AS total
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               MAX(0.0, ROUND(-SUM(amount), 2)) AS total
         FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc' AND (installment IS NOT NULL OR description LIKE '%C.%/%')
+        WHERE excluded_from_budget = 0
+          AND account_type = 'tdc'
+          AND COALESCE(category, '') != 'Payment'
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+          AND (installment IS NOT NULL OR description LIKE '%C.%/%')
     """
-    params_billed = []
+    params_billed: list[Any] = []
     if month:
         query_billed += " AND strftime('%Y-%m', COALESCE(close_date, date)) = ?"
         params_billed.append(month)
 
-    query_billed += " GROUP BY month_key ORDER BY month_key ASC"
+    query_billed += " GROUP BY month_key, currency ORDER BY month_key ASC, currency ASC"
 
     billed_rows = conn.execute(query_billed, params_billed).fetchall()
     for r in billed_rows:
-        if r["month_key"]:
-            data.append({
+        total = float(r["total"] or 0.0)
+        if r["month_key"] and total > 0.0:
+            native_entries.append({
                 "month": r["month_key"],
-                "amount": float(r["total"] or 0.0),
+                "amount": total,
                 "type": "billed",
+                "currency": r["currency"],
             })
 
-    # Upcoming installments (from TDC credit card statements)
+    # Projected upcoming installments — latest statement snapshot per card only (INV-07)
     query_upcoming = """
-        SELECT month, ROUND(SUM(ABS(amount)), 2) AS total
-        FROM upcoming_installments
+        WITH latest_snapshots AS (
+            SELECT bank,
+                   COALESCE(account_id, 0) AS account_key,
+                   MAX(COALESCE(statement_close_date, '')) AS latest_close_date
+            FROM upcoming_installments
+            GROUP BY bank, COALESCE(account_id, 0)
+        )
+        SELECT u.month AS month_key,
+               UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS')) AS currency,
+               ROUND(SUM(ABS(u.amount)), 2) AS total
+        FROM upcoming_installments u
+        JOIN latest_snapshots ls
+          ON u.bank = ls.bank
+         AND COALESCE(u.account_id, 0) = ls.account_key
+         AND COALESCE(u.statement_close_date, '') = ls.latest_close_date
     """
-    params_upcoming = []
+    params_upcoming: list[Any] = []
     if month:
-        query_upcoming += " WHERE month = ?"
+        query_upcoming += " WHERE u.month = ?"
         params_upcoming.append(month)
 
-    query_upcoming += " GROUP BY month ORDER BY month ASC"
+    query_upcoming += " GROUP BY u.month, currency ORDER BY u.month ASC, currency ASC"
 
     try:
         upcoming_rows = conn.execute(query_upcoming, params_upcoming).fetchall()
         for r in upcoming_rows:
-            if r["month"]:
-                data.append({
-                    "month": r["month"],
-                    "amount": float(r["total"] or 0.0),
+            total = float(r["total"] or 0.0)
+            if r["month_key"] and total > 0.0:
+                native_entries.append({
+                    "month": r["month_key"],
+                    "amount": total,
                     "type": "upcoming",
+                    "currency": r["currency"],
                 })
-    except Exception:
-        pass
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
 
-    # Sort combined series by month
-    data.sort(key=lambda x: (x["month"], x["type"]))
+    if fx_ctx["mode"] == "converted":
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        converted_totals: dict[tuple[str, str], float] = {}
+        for item in native_entries:
+            key = (item["month"], item["type"])
+            converted_totals[key] = converted_totals.get(key, 0.0) + convert_amount(
+                item["amount"], item["currency"], target, rate
+            )
+
+        data = [
+            {
+                "month": m,
+                "amount": round(val, 2),
+                "type": item_type,
+                "currency": target,
+            }
+            for (m, item_type), val in sorted(converted_totals.items())
+            if round(val, 2) > 0.0
+        ]
+        by_currency = (
+            {
+                target: [
+                    {"month": d["month"], "amount": d["amount"], "type": d["type"]}
+                    for d in data
+                ]
+            }
+            if data
+            else {}
+        )
+    else:
+        data = sorted(
+            native_entries,
+            key=lambda x: (x["month"], x["type"], x["currency"]),
+        )
+        by_currency = {}
+        for item in data:
+            by_currency.setdefault(item["currency"], []).append({
+                "month": item["month"],
+                "amount": item["amount"],
+                "type": item["type"],
+            })
 
     return {
         "chart": "installments_over_time",
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
         "data": data,
+        "by_currency": by_currency,
     }
 
 
