@@ -20,7 +20,14 @@ if str(ROOT_DIR) not in sys.path:
 logger = logging.getLogger("web_app.processor")
 
 from data_load import run_intake
-from data_load.categorize import CATEGORY_TO_MACRO_GROUP, reapply_category_rules
+from data_load.categorize import (
+    CATEGORY_TO_MACRO_GROUP,
+    MACRO_GROUP_LEISURE,
+    MACRO_GROUP_NEEDS,
+    MACRO_GROUP_SAVINGS,
+    normalize_merchant,
+    reapply_category_rules,
+)
 from data_load.embeddings import encode_transaction
 from db import db
 
@@ -128,6 +135,7 @@ def get_all_chart_data(
     month: str | None = None,
     macro_group: str | None = None,
     convert_to: str | None = None,
+    account_scope: str = "all",
     *,
     db_path: str | None = None,
 ) -> dict:
@@ -141,11 +149,24 @@ def get_all_chart_data(
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
         monthly = get_monthly_expenses(
-            conn, month=month, macro_group=macro_group, convert_to=convert_to
+            conn,
+            month=month,
+            macro_group=macro_group,
+            convert_to=convert_to,
+            account_scope=account_scope,
         )
-        macro = get_macro_groups(conn, month=month, convert_to=convert_to)
+        macro = get_macro_groups(
+            conn,
+            month=month,
+            convert_to=convert_to,
+            account_scope=account_scope,
+        )
         sunburst = get_category_sunburst(
-            conn, month=month, macro_group=macro_group, convert_to=convert_to
+            conn,
+            month=month,
+            macro_group=macro_group,
+            convert_to=convert_to,
+            account_scope=account_scope,
         )
         installments = get_installments(conn, month=month, convert_to=convert_to)
 
@@ -153,6 +174,11 @@ def get_all_chart_data(
             (convert_to.strip().upper() or None)
             if isinstance(convert_to, str)
             else None
+        )
+        normalized_scope = (
+            (account_scope.strip().lower() or "all")
+            if isinstance(account_scope, str)
+            else "all"
         )
         return {
             "mode": monthly["mode"],
@@ -167,6 +193,7 @@ def get_all_chart_data(
                 "month": month,
                 "macro_group": macro_group,
                 "convert_to": normalized_convert_to,
+                "account_scope": normalized_scope,
             },
         }
 
@@ -609,10 +636,254 @@ def remove_uva_rate(
         }
 
 
+def get_budget_overview(
+    month: str | None = None,
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_budget_status, get_cash_flow_summary
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        budget = get_budget_status(conn, month=month, convert_to=convert_to)
+        cash_flow_series = get_cash_flow_summary(conn, month=None, convert_to=convert_to)
+        targets = db.list_budget_targets(conn, month=budget["month"])
+        return {
+            **budget,
+            "cash_flow_series": cash_flow_series,
+            "targets": targets,
+        }
+
+
+def get_budget_targets(
+    *,
+    month: str | None = None,
+    db_path: str | None = None,
+) -> dict:
+    clean_month = (month.strip() or None) if isinstance(month, str) else month
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        targets = db.list_budget_targets(conn, month=clean_month)
+    return {
+        "targets": targets,
+        "categories": dict(CATEGORY_TO_MACRO_GROUP),
+        "macro_groups": [MACRO_GROUP_NEEDS, MACRO_GROUP_SAVINGS, MACRO_GROUP_LEISURE],
+        "currencies": sorted(db.VALID_CURRENCIES),
+    }
+
+
+def save_budget_target(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    scope_type = payload.get("scope_type")
+    if scope_type is None:
+        raise ValueError("scope_type is required.")
+
+    scope_name = payload.get("scope_name")
+    if scope_name is None:
+        raise ValueError("scope_name is required.")
+
+    target_amount = payload.get("target_amount")
+    if target_amount is None or (isinstance(target_amount, str) and not target_amount.strip()):
+        raise ValueError("target_amount is required.")
+
+    raw_currency = payload.get("currency")
+    if raw_currency is None or (isinstance(raw_currency, str) and not raw_currency.strip()):
+        currency = "ARS"
+    else:
+        currency = raw_currency
+
+    raw_month = payload.get("month")
+    if raw_month is None or (isinstance(raw_month, str) and not raw_month.strip()):
+        month = "default"
+    else:
+        month = raw_month
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        saved = db.upsert_budget_target(
+            conn,
+            scope_type=scope_type,
+            scope_name=scope_name,
+            target_amount=target_amount,
+            currency=currency,
+            month=month,
+        )
+        return {
+            "target": saved,
+            "targets": db.list_budget_targets(conn),
+        }
+
+
+def remove_budget_target(
+    target_id: int,
+    *,
+    db_path: str | None = None,
+) -> bool:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.delete_budget_target(conn, target_id)
+
+
+def get_manual_transactions(
+    *,
+    month: str | None = None,
+    limit: int = 100,
+    db_path: str | None = None,
+) -> dict:
+    clamped_limit = max(1, min(int(limit), 500))
+    clean_month = (month.strip() or None) if isinstance(month, str) else month
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return {
+            "transactions": db.list_manual_transactions(
+                conn, month=clean_month, limit=clamped_limit
+            )
+        }
+
+
+def create_manual_transaction_entry(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    date = payload.get("date")
+    if date is None:
+        raise ValueError("date is required.")
+
+    raw_description = payload.get("description")
+    if not isinstance(raw_description, str) or not raw_description.strip():
+        raise ValueError("description is required.")
+    description = raw_description.strip()
+
+    amount = payload.get("amount")
+    if amount is None or (isinstance(amount, str) and not amount.strip()):
+        raise ValueError("amount is required.")
+
+    raw_currency = payload.get("currency")
+    if raw_currency is None or (isinstance(raw_currency, str) and not raw_currency.strip()):
+        currency = "ARS"
+    else:
+        currency = raw_currency
+
+    raw_flow_type = payload.get("flow_type")
+    if raw_flow_type is None or (isinstance(raw_flow_type, str) and not raw_flow_type.strip()):
+        flow_type = "income"
+    elif isinstance(raw_flow_type, str):
+        flow_type = raw_flow_type.strip()
+    else:
+        raise ValueError("flow_type must be a string.")
+
+    if flow_type not in db.VALID_FLOW_TYPES:
+        raise ValueError(
+            f"Invalid flow_type '{flow_type}'. Must be one of: {', '.join(db.VALID_FLOW_TYPES)}"
+        )
+
+    raw_category = payload.get("category")
+    if raw_category is None or (isinstance(raw_category, str) and not raw_category.strip()):
+        category: str | None = None
+    elif isinstance(raw_category, str):
+        category = raw_category.strip()
+    else:
+        raise ValueError("category must be a string.")
+
+    raw_macro_group = payload.get("macro_group")
+    if raw_macro_group is None or (isinstance(raw_macro_group, str) and not raw_macro_group.strip()):
+        macro_group: str | None = None
+    elif isinstance(raw_macro_group, str):
+        macro_group = raw_macro_group.strip()
+    else:
+        raise ValueError("macro_group must be a string.")
+
+    if category is None:
+        if flow_type == "income":
+            category = "Income"
+            if macro_group is None:
+                macro_group = MACRO_GROUP_SAVINGS
+        else:
+            category = "Other/Uncategorized"
+            if macro_group is None:
+                macro_group = MACRO_GROUP_LEISURE
+    elif macro_group is None:
+        if category == "Income":
+            macro_group = MACRO_GROUP_SAVINGS
+        else:
+            derived_macro = CATEGORY_TO_MACRO_GROUP.get(category)
+            if derived_macro is None:
+                raise ValueError(
+                    f"Unknown category '{category}'. Provide an explicit macro_group or use a known category."
+                )
+            macro_group = derived_macro
+
+    raw_account_type = payload.get("account_type")
+    if raw_account_type is None or (isinstance(raw_account_type, str) and not raw_account_type.strip()):
+        account_type = "checking"
+    else:
+        account_type = raw_account_type
+
+    raw_bank = payload.get("bank")
+    if raw_bank is None or (isinstance(raw_bank, str) and not raw_bank.strip()):
+        bank = "manual"
+    else:
+        bank = raw_bank
+
+    notes = payload.get("notes")
+    if notes is not None and not isinstance(notes, str):
+        raise ValueError("notes must be a string or null.")
+
+    normalized_merchant = normalize_merchant(description)
+    preview_txn = {
+        "description": description,
+        "normalized_merchant": normalized_merchant,
+        "category": category,
+        "macro_group": macro_group,
+        "notes": notes,
+    }
+    embedding = encode_transaction(preview_txn)
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.create_manual_transaction(
+            conn,
+            date=date,
+            description=description,
+            amount=amount,
+            currency=currency,
+            flow_type=flow_type,
+            category=category,
+            macro_group=macro_group,
+            account_type=account_type,
+            bank=bank,
+            notes=notes,
+            normalized_merchant=normalized_merchant,
+            embedding=embedding,
+        )
+
+
+def remove_manual_transaction(
+    txn_id: int,
+    *,
+    db_path: str | None = None,
+) -> bool:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.delete_manual_transaction(conn, txn_id)
+
+
 def get_analysis_data(
     month: str | None = None,
     macro_group: str | None = None,
     convert_to: str | None = None,
+    account_scope: str = "all",
     *,
     db_path: str | None = None,
 ) -> dict:
@@ -621,7 +892,11 @@ def get_analysis_data(
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
         return get_category_sunburst(
-            conn, month=month, macro_group=macro_group, convert_to=convert_to
+            conn,
+            month=month,
+            macro_group=macro_group,
+            convert_to=convert_to,
+            account_scope=account_scope,
         )
 
 
