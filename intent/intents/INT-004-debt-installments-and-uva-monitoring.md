@@ -1,6 +1,6 @@
 # INT-004: Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring
 
-- **Status**: `proposed`
+- **Status**: `in_progress`
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
