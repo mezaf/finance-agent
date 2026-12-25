@@ -725,8 +725,10 @@ class TestINV09OfflineAndUIContractINT004(unittest.TestCase, _IsolatedFlaskMixin
                 os.environ["GEMINI_API_KEY"] = saved_key
 
     def test_index_html_int_004_wiring_and_valid_js(self):
-        index_path = REPO_ROOT / "web_app" / "frontend_static" / "index.html"
-        html = index_path.read_text(encoding="utf-8")
+        from .frontend_helpers import assert_frontend_js_valid
+
+        bundle, js_checked = assert_frontend_js_valid(self, REPO_ROOT)
+        combined = bundle["combined"]
 
         for token in (
             "/api/debt/summary",
@@ -736,39 +738,8 @@ class TestINV09OfflineAndUIContractINT004(unittest.TestCase, _IsolatedFlaskMixin
             "debtPaymentModal",
             "uva_leakage_alert",
         ):
-            self.assertIn(token, html, f"Expected INT-004 UI token '{token}' in index.html")
-
-        scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, re.S | re.I)
-        js_checked = 0
-        for attrs, body in scripts:
-            attrs_lower = attrs.lower()
-            if "src=" in attrs_lower:
-                continue
-            if "application/json" in attrs_lower:
-                json.loads(body)
-                continue
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".js", encoding="utf-8", delete=False
-            ) as tmp_js:
-                tmp_js.write(body)
-                tmp_js_path = tmp_js.name
-            try:
-                proc = subprocess.run(
-                    ["node", "--check", tmp_js_path],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(
-                    proc.returncode,
-                    0,
-                    f"node --check failed on inline script:\n{proc.stderr}",
-                )
-                js_checked += 1
-            finally:
-                if os.path.exists(tmp_js_path):
-                    os.remove(tmp_js_path)
-
-        self.assertGreaterEqual(js_checked, 1)
+            self.assertIn(token, combined, f"Expected INT-004 UI token '{token}' in frontend bundle")
+        self.assertGreaterEqual(js_checked, 7)
 
 
 if __name__ == "__main__":

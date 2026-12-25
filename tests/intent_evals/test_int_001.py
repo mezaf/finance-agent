@@ -1000,49 +1000,19 @@ class TestUIContractINT001(unittest.TestCase):
     """UI contract verification for Triage & Rules wiring and valid inline JavaScript."""
 
     def test_index_html_triage_and_rules_wiring_and_valid_js(self):
-        index_path = REPO_ROOT / "web_app" / "frontend_static" / "index.html"
-        html = index_path.read_text(encoding="utf-8")
+        from .frontend_helpers import assert_frontend_js_valid
 
-        # Verify expected INT-001 API endpoint wiring
-        self.assertIn("/api/transactions?uncategorized=true", html)
-        self.assertIn("/api/category_rules", html)
-        self.assertIn("/api/category_rules/apply", html)
-        self.assertIn("method: 'PATCH'", html)
-        self.assertIn("/api/transactions/${txnId}", html)
-        self.assertIn("method: 'DELETE'", html)
+        bundle, js_checked = assert_frontend_js_valid(self, REPO_ROOT)
+        combined = bundle["combined"]
 
-        # Validate all inline JS <script> blocks with node --check, and JSON blocks with json.loads
-        scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, re.S | re.I)
-        js_checked = 0
-        for attrs, body in scripts:
-            attrs_lower = attrs.lower()
-            if "src=" in attrs_lower:
-                continue
-            if "application/json" in attrs_lower:
-                json.loads(body)
-                continue
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".js", encoding="utf-8", delete=False
-            ) as tmp_js:
-                tmp_js.write(body)
-                tmp_js_path = tmp_js.name
-            try:
-                proc = subprocess.run(
-                    ["node", "--check", tmp_js_path],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(
-                    proc.returncode,
-                    0,
-                    f"node --check failed on inline script:\n{proc.stderr}",
-                )
-                js_checked += 1
-            finally:
-                if os.path.exists(tmp_js_path):
-                    os.remove(tmp_js_path)
-
-        self.assertGreaterEqual(js_checked, 1)
+        # Verify expected INT-001 API endpoint wiring across modular frontend bundle
+        self.assertIn("/api/transactions?uncategorized=true", combined)
+        self.assertIn("/api/category_rules", combined)
+        self.assertIn("/api/category_rules/apply", combined)
+        self.assertIn("method: 'PATCH'", combined)
+        self.assertIn("/api/transactions/${txnId}", combined)
+        self.assertIn("method: 'DELETE'", combined)
+        self.assertGreaterEqual(js_checked, 7)
 
 
 if __name__ == "__main__":
