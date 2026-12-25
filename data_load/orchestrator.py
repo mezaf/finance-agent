@@ -15,17 +15,25 @@ Rules:
 """
 
 import os
+
 from data_load.bank import identify_bank
 from data_load.extractor import extract_statement_data
 from data_load.categorize import categorize_transactions
 from data_load.embeddings import generate_embeddings_for_transactions
+from db import db
 from db.db import write_intake_payload
 
 
 class IntakeOrchestrator:
     """Intake Orchestrator enforcing 5 strictly sequential processing tasks."""
 
-    def process_file(self, pdf_path: str, file_id: str | None = None, filename: str | None = None) -> dict:
+    def process_file(
+        self,
+        pdf_path: str,
+        file_id: str | None = None,
+        filename: str | None = None,
+        db_path: str | None = None,
+    ) -> dict:
         target_filename = filename or os.path.basename(pdf_path)
 
         # TASK 0: Bank Identification
@@ -37,25 +45,43 @@ class IntakeOrchestrator:
         transactions = task1_output.get("transactions", [])
         upcoming_installments = task1_output.get("upcoming_installments", [])
 
+        # Load persisted category rules before Task 2 (INV-08)
+        with db.fresh_connection(db_path) as conn:
+            db.init_db(conn)
+            rules = db.list_category_rules(conn, enabled_only=True)
+
         # TASK 2: Categorization
-        task2_output = categorize_transactions(transactions)
+        task2_output = categorize_transactions(transactions, rules=rules)
 
         # TASK 3: Embedding
         task3_output = generate_embeddings_for_transactions(task2_output)
 
         # TASK 4: Database Write
-        task4_output = write_intake_payload(
-            file_name=target_filename,
-            bank=bank,
-            transactions=task3_output,
-            upcoming_installments=upcoming_installments,
-            file_id=file_id or target_filename,
-        )
+        write_kwargs = {
+            "file_name": target_filename,
+            "bank": bank,
+            "transactions": task3_output,
+            "upcoming_installments": upcoming_installments,
+            "file_id": file_id or target_filename,
+        }
+        if db_path is not None:
+            write_kwargs["db_path"] = db_path
+        task4_output = write_intake_payload(**write_kwargs)
 
         return task4_output
 
 
-def run_intake(pdf_path: str, file_id: str | None = None, filename: str | None = None) -> dict:
+def run_intake(
+    pdf_path: str,
+    file_id: str | None = None,
+    filename: str | None = None,
+    db_path: str | None = None,
+) -> dict:
     """Helper function to run the Intake Orchestrator on a single PDF statement."""
     orchestrator = IntakeOrchestrator()
-    return orchestrator.process_file(pdf_path, file_id=file_id, filename=filename)
+    return orchestrator.process_file(
+        pdf_path,
+        file_id=file_id,
+        filename=filename,
+        db_path=db_path,
+    )

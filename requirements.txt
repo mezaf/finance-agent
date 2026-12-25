@@ -1,17 +1,18 @@
 # Core LLM & Bank Statement Extraction
-google-genai
-pypdf
+google-genai==3.12.0
+pypdf==7.4.2
 
 # Vector Store & Embeddings
-sqlite-vec
-sentence-transformers
+sqlite-vec==0.1.9
+sentence-transformers==6.3.0
 
 # Web Application & API Server
-Flask
-flask-cors
+Flask==3.1.3
+Werkzeug==3.1.9
+flask-cors==6.0.5
 
 # Environment & Google Drive API Integration
-python-dotenv
-google-api-python-client
-google-auth-httplib2
-google-auth-oauthlib
+python-dotenv==1.2.4
+google-api-python-client==2.204.1
+google-auth-httplib2==0.4.4
+google-auth-oauthlib==1.6.0

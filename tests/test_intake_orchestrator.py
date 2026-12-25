@@ -247,8 +247,12 @@ class TestIntakeOrchestratorEndToEnd(unittest.TestCase):
             "status": "committed",
         }
 
-        orchestrator = IntakeOrchestrator()
-        res = orchestrator.process_file("dummy_path/statement.pdf", file_id="id_1")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_db_path = os.path.join(tmp_dir, "orchestrator_test.db")
+            orchestrator = IntakeOrchestrator()
+            res = orchestrator.process_file(
+                "dummy_path/statement.pdf", file_id="id_1", db_path=tmp_db_path
+            )
 
         self.assertEqual(res["status"], "committed")
         mock_identify.assert_called_once()

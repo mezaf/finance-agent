@@ -1,10 +1,17 @@
 import logging
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
 
-from werkzeug.utils import secure_filename
+try:
+    from werkzeug.utils import secure_filename
+except ImportError:  # pragma: no cover - fallback when werkzeug is not installed
+    def secure_filename(filename: str) -> str:
+        name = Path(filename or "").name
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("._")
+        return name or "upload.pdf"
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -13,28 +20,39 @@ if str(ROOT_DIR) not in sys.path:
 logger = logging.getLogger("web_app.processor")
 
 from data_load import run_intake
-from data_analysis import (
-    get_category_sunburst,
-    get_macro_groups,
-    get_monthly_expenses,
-    get_installments,
-    query_insights,
-)
+from data_load.categorize import CATEGORY_TO_MACRO_GROUP, reapply_category_rules
+from data_load.embeddings import encode_transaction
 from db import db
 
-UPLOAD_FOLDER = Path(os.environ.get("UPLOAD_FOLDER", "uploaded_pdfs"))
+DEFAULT_UPLOAD_FOLDER = ROOT_DIR / "uploaded_pdfs"
+
+
+def _resolve_upload_folder() -> Path:
+    env_folder = (os.environ.get("UPLOAD_FOLDER") or "").strip()
+    if env_folder:
+        candidate = Path(env_folder)
+        return candidate if candidate.is_absolute() else (ROOT_DIR / candidate)
+    return DEFAULT_UPLOAD_FOLDER
+
+
+UPLOAD_FOLDER = _resolve_upload_folder()
 PROCESSED_FOLDER = UPLOAD_FOLDER / "processed"
 UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 PROCESSED_FOLDER.mkdir(parents=True, exist_ok=True)
 
+ALLOWED_OVERRIDE_FIELDS = frozenset(
+    {"category", "macro_group", "flow_type", "excluded_from_budget", "notes"}
+)
 
-def init_db() -> None:
+
+def init_db(db_path: str | None = None) -> None:
     logger.info("Initializing database connection & schemas...")
-    with db.fresh_connection() as conn:
+    with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
 
 
 def save_uploaded_pdf(file_storage, file_id: str) -> str:
+    UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
     filename = secure_filename(file_storage.filename)
     dest_filename = f"{file_id}_{filename}"
     dest_path = UPLOAD_FOLDER / dest_filename
@@ -43,8 +61,10 @@ def save_uploaded_pdf(file_storage, file_id: str) -> str:
     return str(dest_path)
 
 
-def get_uploaded_pdf_path(file_id: str) -> Path:
+def get_uploaded_pdf_path(file_id: str, *, include_processed: bool = False) -> Path:
     matches = list(UPLOAD_FOLDER.glob(f"{file_id}_*"))
+    if not matches and include_processed:
+        matches = list(PROCESSED_FOLDER.glob(f"{file_id}_*"))
     if not matches:
         logger.error(f"File ID {file_id} not found in upload directory: {UPLOAD_FOLDER}")
         raise FileNotFoundError(f"Uploaded file with ID {file_id} not found.")
@@ -52,29 +72,34 @@ def get_uploaded_pdf_path(file_id: str) -> Path:
 
 
 def get_uploaded_pdf_name(file_id: str) -> str:
-    path = get_uploaded_pdf_path(file_id)
+    path = get_uploaded_pdf_path(file_id, include_processed=True)
     return path.name.split("_", 1)[1]
 
 
 def get_uploaded_pdf_info(file_id: str) -> dict:
-    path = get_uploaded_pdf_path(file_id)
+    path = get_uploaded_pdf_path(file_id, include_processed=True)
     filename = path.name.split("_", 1)[1]
+    is_processed = path.parent == PROCESSED_FOLDER
     return {
         "file_name": filename,
-        "status": "pending",
+        "file_path": str(path),
+        "status": "processed" if is_processed else "pending",
     }
 
 
 def process_uploaded_pdf(file_id: str) -> dict:
     try:
         pdf_path = get_uploaded_pdf_path(file_id)
-        filename = get_uploaded_pdf_name(file_id)
+        filename = pdf_path.name.split("_", 1)[1]
         logger.info(f"Executing 5-step Intake Orchestrator for PDF: {filename} ({pdf_path})...")
-        
+
         result = run_intake(str(pdf_path), file_id=file_id, filename=filename)
-        logger.info(f"Intake Orchestrator completed for {filename}: {result['transactions_written']} transactions committed.")
+        logger.info(
+            f"Intake Orchestrator completed for {filename}: {result['transactions_written']} transactions committed."
+        )
 
         try:
+            PROCESSED_FOLDER.mkdir(parents=True, exist_ok=True)
             destination = PROCESSED_FOLDER / pdf_path.name
             shutil.move(str(pdf_path), destination)
             logger.info(f"Moved processed PDF to: {destination}")
@@ -100,6 +125,13 @@ def process_uploaded_pdf(file_id: str) -> dict:
 
 
 def get_all_chart_data(month: str | None = None, macro_group: str | None = None) -> dict:
+    from data_analysis import (
+        get_category_sunburst,
+        get_installments,
+        get_macro_groups,
+        get_monthly_expenses,
+    )
+
     with db.fresh_connection() as conn:
         monthly = get_monthly_expenses(conn, month=month, macro_group=macro_group)
         macro = get_macro_groups(conn, month=month)
@@ -116,6 +148,8 @@ def get_all_chart_data(month: str | None = None, macro_group: str | None = None)
 
 
 def get_dashboard_summary() -> dict:
+    from data_analysis import get_macro_groups, get_monthly_expenses
+
     with db.fresh_connection() as conn:
         macro = get_macro_groups(conn)
         monthly = get_monthly_expenses(conn)
@@ -125,15 +159,291 @@ def get_dashboard_summary() -> dict:
         }
 
 
-def get_recent_transactions(limit: int = 20) -> list[dict]:
-    with db.fresh_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM transactions WHERE excluded_from_budget = 0 AND account_type = 'tdc' ORDER BY date DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-        return [dict(row) for row in rows]
+def get_transactions(
+    *,
+    limit: int = 20,
+    offset: int = 0,
+    uncategorized_only: bool = False,
+    category: str | None = None,
+    account_type: str | None = None,
+    bank: str | None = None,
+    db_path: str | None = None,
+) -> list[dict]:
+    clamped_limit = max(1, min(int(limit), 500))
+    clamped_offset = max(0, int(offset))
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.list_transactions(
+            conn,
+            limit=clamped_limit,
+            offset=clamped_offset,
+            category=category or None,
+            uncategorized_only=bool(uncategorized_only),
+            account_type=account_type or None,
+            bank=bank or None,
+        )
+
+
+def get_recent_transactions(
+    limit: int = 20,
+    *,
+    offset: int = 0,
+    uncategorized_only: bool = False,
+    category: str | None = None,
+    account_type: str | None = None,
+    bank: str | None = None,
+    db_path: str | None = None,
+) -> list[dict]:
+    return get_transactions(
+        limit=limit,
+        offset=offset,
+        uncategorized_only=uncategorized_only,
+        category=category,
+        account_type=account_type,
+        bank=bank,
+        db_path=db_path,
+    )
+
+
+def _parse_bool_flag(value: object, field_name: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    raise ValueError(f"{field_name} must be a boolean.")
+
+
+def override_transaction(
+    txn_id: int,
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    """
+    Manually override editable classification fields on a transaction (sets manual_override=1)
+    and recompute its local 384-dim semantic embedding atomically (INV-08, INV-09).
+    """
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("Payload must be a non-empty JSON object.")
+
+    unknown_fields = set(payload.keys()) - ALLOWED_OVERRIDE_FIELDS
+    if unknown_fields:
+        raise ValueError(
+            f"Unsupported or read-only fields: {', '.join(sorted(unknown_fields))}"
+        )
+
+    category: str | None = None
+    macro_group: str | None = None
+    flow_type: str | None = None
+    excluded_from_budget: bool | None = None
+    notes: str | None = None
+
+    if "category" in payload and payload["category"] is not None:
+        if not isinstance(payload["category"], str) or not payload["category"].strip():
+            raise ValueError("category must be a non-empty string.")
+        category = payload["category"].strip()
+
+    if "macro_group" in payload and payload["macro_group"] is not None:
+        if not isinstance(payload["macro_group"], str) or not payload["macro_group"].strip():
+            raise ValueError("macro_group must be a non-empty string.")
+        macro_group = payload["macro_group"].strip()
+
+    if category is not None and macro_group is None:
+        derived_macro = CATEGORY_TO_MACRO_GROUP.get(category)
+        if derived_macro is None:
+            raise ValueError(
+                f"Unknown category '{category}'. Provide an explicit macro_group or use a known category."
+            )
+        macro_group = derived_macro
+
+    if "flow_type" in payload and payload["flow_type"] is not None:
+        if not isinstance(payload["flow_type"], str) or not payload["flow_type"].strip():
+            raise ValueError("flow_type must be a non-empty string.")
+        flow_type = payload["flow_type"].strip()
+        if flow_type not in db.VALID_FLOW_TYPES:
+            raise ValueError(
+                f"Invalid flow_type '{flow_type}'. Must be one of: {', '.join(db.VALID_FLOW_TYPES)}"
+            )
+
+    if "excluded_from_budget" in payload and payload["excluded_from_budget"] is not None:
+        excluded_from_budget = _parse_bool_flag(
+            payload["excluded_from_budget"], "excluded_from_budget"
+        )
+
+    if flow_type == "transfer" and excluded_from_budget is False:
+        raise ValueError("Transfers must have excluded_from_budget=True (INV-03).")
+
+    if "notes" in payload:
+        if payload["notes"] is None:
+            notes = ""
+        elif isinstance(payload["notes"], str):
+            notes = payload["notes"]
+        else:
+            raise ValueError("notes must be a string.")
+
+    if (
+        category is None
+        and macro_group is None
+        and flow_type is None
+        and excluded_from_budget is None
+        and notes is None
+    ):
+        raise ValueError("At least one editable field value must be provided.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        existing = db.get_transaction_by_id(conn, txn_id)
+        if existing is None:
+            return None
+
+        merged_txn = dict(existing)
+        if category is not None:
+            merged_txn["category"] = category
+        if macro_group is not None:
+            merged_txn["macro_group"] = macro_group
+        if flow_type is not None:
+            merged_txn["flow_type"] = flow_type
+        if excluded_from_budget is not None:
+            merged_txn["excluded_from_budget"] = 1 if excluded_from_budget else 0
+        if notes is not None:
+            merged_txn["notes"] = notes
+
+        embedding = encode_transaction(merged_txn)
+        return db.update_transaction_override(
+            conn,
+            txn_id,
+            category=category,
+            macro_group=macro_group,
+            flow_type=flow_type,
+            excluded_from_budget=excluded_from_budget,
+            notes=notes,
+            embedding=embedding,
+        )
+
+
+def get_category_rules(
+    *,
+    enabled_only: bool = False,
+    db_path: str | None = None,
+) -> dict:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        rules = db.list_category_rules(conn, enabled_only=enabled_only)
+    return {
+        "rules": rules,
+        "categories": dict(CATEGORY_TO_MACRO_GROUP),
+        "flow_types": sorted(db.VALID_FLOW_TYPES),
+    }
+
+
+def create_category_rule_entry(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    raw_pattern = payload.get("pattern")
+    pattern = raw_pattern.strip() if isinstance(raw_pattern, str) else ""
+    if not pattern:
+        raise ValueError("pattern is required.")
+
+    raw_category = payload.get("category")
+    category = raw_category.strip() if isinstance(raw_category, str) else ""
+    if not category:
+        raise ValueError("category is required.")
+
+    raw_macro = payload.get("macro_group")
+    if raw_macro is None or (isinstance(raw_macro, str) and not raw_macro.strip()):
+        macro_group = CATEGORY_TO_MACRO_GROUP.get(category)
+        if macro_group is None:
+            raise ValueError(
+                f"Unknown category '{category}'. Provide an explicit macro_group or use a known category."
+            )
+    elif isinstance(raw_macro, str):
+        macro_group = raw_macro.strip()
+    else:
+        raise ValueError("macro_group must be a string.")
+
+    raw_match_type = payload.get("match_type")
+    if raw_match_type is None or (isinstance(raw_match_type, str) and not raw_match_type.strip()):
+        match_type = "regex"
+    elif isinstance(raw_match_type, str):
+        match_type = raw_match_type.strip().lower()
+    else:
+        raise ValueError("match_type must be a string.")
+
+    raw_flow_type = payload.get("flow_type")
+    if raw_flow_type is None or (isinstance(raw_flow_type, str) and not raw_flow_type.strip()):
+        flow_type = None
+    elif isinstance(raw_flow_type, str):
+        flow_type = raw_flow_type.strip()
+    else:
+        raise ValueError("flow_type must be a string or null.")
+
+    raw_priority = payload.get("priority", 100)
+    if raw_priority is None or raw_priority == "":
+        priority = 100
+    elif isinstance(raw_priority, bool):
+        raise ValueError("priority must be an integer.")
+    else:
+        try:
+            priority = int(raw_priority)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("priority must be an integer.") from exc
+
+    enabled = payload.get("enabled", True)
+    enabled_bool = _parse_bool_flag(enabled, "enabled")
+
+    apply_to_existing = bool(payload.get("apply_to_existing", False))
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        rule = db.create_category_rule(
+            conn,
+            pattern=pattern,
+            category=category,
+            macro_group=macro_group,
+            match_type=match_type,
+            flow_type=flow_type,
+            priority=priority,
+            enabled=enabled_bool,
+        )
+        result: dict = {"rule": rule}
+        if apply_to_existing:
+            result["applied"] = reapply_category_rules(
+                conn,
+                uncategorized_only=True,
+                reembed=True,
+            )
+        return result
+
+
+def remove_category_rule(rule_id: int, *, db_path: str | None = None) -> bool:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.delete_category_rule(conn, rule_id)
+
+
+def apply_category_rules(
+    *,
+    uncategorized_only: bool = True,
+    reembed: bool = True,
+    db_path: str | None = None,
+) -> dict:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return reapply_category_rules(
+            conn,
+            uncategorized_only=bool(uncategorized_only),
+            reembed=bool(reembed),
+        )
 
 
 def get_analysis_data(month: str | None = None, macro_group: str | None = None) -> dict:
+    from data_analysis import get_category_sunburst
+
     with db.fresh_connection() as conn:
         return get_category_sunburst(conn, month=month, macro_group=macro_group)
+

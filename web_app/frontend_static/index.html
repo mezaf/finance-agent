@@ -65,36 +65,115 @@
 
     /* Header Bar */
     .header-bar {
-      height: 56px;
+      min-height: 56px;
       background-color: var(--color-surface);
       border-bottom: 1px solid var(--color-border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 0 20px;
+      gap: 16px;
+      padding: 6px 20px;
       z-index: 10;
       flex-shrink: 0;
     }
 
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      min-width: 0;
+    }
+
     .brand-title {
-      font-size: 18px;
+      font-size: 17px;
       font-weight: 700;
       color: var(--color-primary);
       display: flex;
       align-items: center;
       gap: 10px;
+      white-space: nowrap;
     }
 
     .brand-icon {
       width: 24px;
       height: 24px;
       fill: var(--color-secondary);
+      flex-shrink: 0;
+    }
+
+    /* Header Navigation Switcher */
+    .nav-tabs {
+      display: inline-flex;
+      align-items: center;
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 4px;
+    }
+
+    .nav-tab {
+      border: none;
+      background: transparent;
+      color: var(--color-text-secondary);
+      font-family: var(--font-family);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .nav-tab:hover {
+      color: var(--color-primary);
+      background-color: rgba(27, 58, 92, 0.06);
+    }
+
+    .nav-tab.active {
+      background-color: var(--color-primary);
+      color: #FFFFFF;
+      box-shadow: 0 1px 3px rgba(27, 58, 92, 0.18);
+    }
+
+    .nav-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background-color: #FFF4E0;
+      color: #8A5A12;
+      border: 1px solid rgba(197, 139, 46, 0.35);
+    }
+
+    .nav-badge.zero {
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      border-color: rgba(62, 124, 116, 0.25);
+    }
+
+    .nav-tab.active .nav-badge {
+      background-color: rgba(255, 255, 255, 0.22);
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.3);
     }
 
     .filter-controls {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
     }
 
     .active-filter-tag {
@@ -150,7 +229,8 @@
       margin-right: var(--tab-width);
     }
 
-    .app-container.panel-expanded .chart-area {
+    .app-container.panel-expanded .chart-area,
+    .app-container.panel-expanded .triage-area {
       margin-right: var(--panel-width);
     }
 
@@ -619,9 +699,559 @@
     .source-popover { margin-top: 5px; padding: 7px; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: var(--border-radius-sm); }
     .source-popover a { color: var(--color-primary); text-decoration: underline; word-break: break-word; }
 
+    /* ==========================================================================
+       TRIAGE & CATEGORY RULES WORKSPACE (INT-001)
+       ========================================================================== */
+    .triage-area {
+      flex: 1;
+      height: 100%;
+      overflow-y: auto;
+      padding: 18px 20px 28px;
+      margin-right: var(--tab-width);
+      transition: margin-right var(--transition-speed) ease;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .triage-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 14px 18px;
+    }
+
+    .triage-heading h1 {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--color-primary);
+      margin-bottom: 3px;
+    }
+
+    .triage-heading p {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+
+    .triage-topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .triage-status-pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      border: 1px solid rgba(62, 124, 116, 0.2);
+      display: none;
+    }
+
+    .triage-status-pill.visible {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .triage-status-pill.error {
+      background-color: #FCEEEE;
+      color: var(--color-danger);
+      border-color: rgba(181, 75, 63, 0.25);
+    }
+
+    .triage-card-section {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .section-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--color-bg);
+      padding-bottom: 10px;
+    }
+
+    .section-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--color-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-count-pill {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .btn-primary,
+    .btn-secondary,
+    .btn-teal,
+    .btn-danger-ghost {
+      font-family: var(--font-family);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 13px;
+      border-radius: var(--border-radius-sm);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background-color: var(--color-primary);
+      color: #FFFFFF;
+      border: 1px solid var(--color-primary);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--color-primary-hover);
+      border-color: var(--color-primary-hover);
+    }
+
+    .btn-teal {
+      background-color: var(--color-secondary);
+      color: #FFFFFF;
+      border: 1px solid var(--color-secondary);
+    }
+
+    .btn-teal:hover:not(:disabled) {
+      background-color: #326660;
+      border-color: #326660;
+    }
+
+    .btn-secondary {
+      background-color: var(--color-surface);
+      color: var(--color-primary);
+      border: 1px solid var(--color-border);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background-color: var(--color-bg);
+      border-color: var(--color-primary);
+    }
+
+    .btn-danger-ghost {
+      background-color: transparent;
+      color: var(--color-danger);
+      border: 1px solid rgba(181, 75, 63, 0.3);
+      padding: 4px 10px;
+      font-size: 11px;
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background-color: #FCEEEE;
+      border-color: var(--color-danger);
+    }
+
+    .btn-primary:disabled,
+    .btn-secondary:disabled,
+    .btn-teal:disabled,
+    .btn-danger-ghost:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    /* Triage List & Row Cards */
+    .triage-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .triage-empty-state {
+      padding: 32px 20px;
+      text-align: center;
+      background-color: var(--color-bg);
+      border: 1px dashed var(--color-border);
+      border-radius: var(--border-radius-md);
+      color: var(--color-text-secondary);
+    }
+
+    .triage-empty-icon {
+      width: 34px;
+      height: 34px;
+      margin: 0 auto 10px;
+      border-radius: 50%;
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .triage-empty-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--color-primary);
+      margin-bottom: 4px;
+    }
+
+    .triage-empty-sub {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+    }
+
+    .triage-row {
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      background-color: var(--color-bg);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .triage-row:hover {
+      border-color: rgba(27, 58, 92, 0.28);
+      background-color: #FCFDFE;
+    }
+
+    .triage-row-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .triage-tx-info {
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .triage-meta-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--color-text-secondary);
+    }
+
+    .triage-date {
+      font-weight: 600;
+      color: var(--color-text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .triage-bank-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+      background-color: #E8EEF5;
+      color: var(--color-primary);
+    }
+
+    .triage-pdf-link {
+      color: var(--color-secondary);
+      text-decoration: none;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .triage-pdf-link:hover {
+      text-decoration: underline;
+      color: var(--color-primary);
+    }
+
+    .triage-merchant {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--color-text-primary);
+      line-height: 1.3;
+    }
+
+    .triage-raw-desc {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      word-break: break-word;
+    }
+
+    .triage-amount-box {
+      text-align: right;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .triage-amount {
+      font-size: 14px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--color-primary);
+    }
+
+    .triage-amount.credit {
+      color: var(--color-secondary);
+    }
+
+    .triage-currency-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      color: var(--color-text-secondary);
+      margin-right: 5px;
+      vertical-align: 1px;
+    }
+
+    .triage-row-controls {
+      display: grid;
+      grid-template-columns: minmax(175px, 1.2fr) minmax(140px, 0.9fr) minmax(160px, 1.4fr) auto;
+      gap: 10px;
+      align-items: end;
+      padding-top: 8px;
+      border-top: 1px solid var(--color-border);
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .field-label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--color-text-secondary);
+    }
+
+    .form-select,
+    .form-input {
+      width: 100%;
+      font-family: var(--font-family);
+      font-size: 12px;
+      color: var(--color-text-primary);
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 6px 9px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .form-select:focus,
+    .form-input:focus {
+      border-color: var(--color-primary);
+    }
+
+    .triage-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+    .triage-row-error {
+      font-size: 11px;
+      color: var(--color-danger);
+      font-weight: 500;
+      display: none;
+    }
+
+    .triage-row-error.visible {
+      display: block;
+    }
+
+    /* Category Rules Manager */
+    .add-rule-form {
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .add-rule-grid {
+      display: grid;
+      grid-template-columns: minmax(180px, 1.6fr) minmax(115px, 0.8fr) minmax(165px, 1.2fr) minmax(135px, 0.9fr) minmax(85px, 0.55fr);
+      gap: 10px;
+      align-items: end;
+    }
+
+    .add-rule-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--color-text-primary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .checkbox-label input {
+      accent-color: var(--color-secondary);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+    }
+
+    .rules-table-wrapper {
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      max-height: 380px;
+      overflow: auto;
+      background-color: var(--color-surface);
+    }
+
+    .rules-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .rules-table thead th {
+      position: sticky;
+      top: 0;
+      background-color: var(--color-bg);
+      color: var(--color-text-secondary);
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--color-border);
+      z-index: 1;
+      white-space: nowrap;
+    }
+
+    .rules-table tbody td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--color-bg);
+      color: var(--color-text-primary);
+      vertical-align: middle;
+    }
+
+    .rules-table tbody tr:hover {
+      background-color: #FAFBFD;
+    }
+
+    .rule-pattern-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: 4px;
+      padding: 2px 6px;
+      color: var(--color-primary);
+      word-break: break-word;
+    }
+
+    .rule-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+      background-color: #EEF2F6;
+      color: var(--color-primary);
+    }
+
+    .rule-pill.merchant {
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+    }
+
+    .rule-pill.keyword {
+      background-color: #FFF5E5;
+      color: #8A5A12;
+    }
+
+    .rule-pill.flow-transfer {
+      background-color: #EDF0F4;
+      color: var(--color-text-secondary);
+    }
+
+    .rule-pill.flow-auto {
+      background-color: transparent;
+      color: var(--color-text-secondary);
+      border: 1px solid var(--color-border);
+    }
+
+    .cat-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
     /* Mobile Overlay Breakpoint (<900px) */
     @media (max-width: 900px) {
-      .app-container.panel-expanded .chart-area {
+      .header-bar {
+        padding: 8px 12px;
+        flex-wrap: wrap;
+        height: auto;
+      }
+
+      .header-left {
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .app-container.panel-expanded .chart-area,
+      .app-container.panel-expanded .triage-area {
         margin-right: var(--tab-width);
       }
 
@@ -634,6 +1264,18 @@
       .chart-area {
         grid-template-columns: 1fr;
       }
+
+      .triage-row-controls {
+        grid-template-columns: 1fr;
+      }
+
+      .triage-row-actions {
+        justify-content: flex-start;
+      }
+
+      .add-rule-grid {
+        grid-template-columns: 1fr;
+      }
     }
   </style>
 </head>
@@ -641,11 +1283,23 @@
 
   <!-- Header Bar -->
   <header class="header-bar">
-    <div class="brand-title">
-      <svg class="brand-icon" viewBox="0 0 24 24">
-        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 16h-2v-2h2v2zm0-4h-2V7h2v7z"/>
-      </svg>
-      Personal Finance Dashboard
+    <div class="header-left">
+      <div class="brand-title">
+        <svg class="brand-icon" viewBox="0 0 24 24">
+          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 16h-2v-2h2v2zm0-4h-2V7h2v7z"/>
+        </svg>
+        Personal Finance Dashboard
+      </div>
+
+      <nav class="nav-tabs" role="tablist" aria-label="Primary Views">
+        <button id="navDashboardBtn" class="nav-tab active" role="tab" aria-selected="true" onclick="switchView('dashboard')">
+          Dashboard
+        </button>
+        <button id="navTriageBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('triage')">
+          Triage &amp; Rules
+          <span id="triageCountBadge" class="nav-badge zero" title="Uncategorized transactions">0</span>
+        </button>
+      </nav>
     </div>
 
     <div class="filter-controls">
@@ -663,8 +1317,8 @@
   <!-- Main Application Container -->
   <div id="appContainer" class="app-container">
 
-    <!-- Chart Grid Area -->
-    <main class="chart-area">
+    <!-- Chart Grid Area (Dashboard View) -->
+    <main id="dashboardView" class="chart-area">
 
       <!-- Top: Monthly Expenses Column Chart -->
       <section class="chart-card full-width">
@@ -688,6 +1342,109 @@
       <section class="chart-card full-width">
         <div class="chart-title">Installments Over Time (Billed vs. Projected Upcoming)</div>
         <div id="installmentsChart" class="chart-wrapper"></div>
+      </section>
+
+    </main>
+
+    <!-- Triage & Category Rules Workspace (INT-001) -->
+    <main id="triageView" class="triage-area" style="display: none;">
+
+      <!-- Workspace Header & Global Actions -->
+      <section class="triage-topbar">
+        <div class="triage-heading">
+          <h1>Uncategorized Transaction Triage &amp; Rules</h1>
+          <p>Classify uncategorized charges in their native currency and save reusable deterministic rules. Manual overrides are always preserved.</p>
+        </div>
+        <div class="triage-topbar-actions">
+          <span id="triageApplyFeedback" class="triage-status-pill" aria-live="polite"></span>
+          <button type="button" class="btn-secondary" onclick="loadTriageAndRules()">Refresh</button>
+          <button type="button" id="applyRulesNowBtn" class="btn-teal" onclick="applyRulesNow()">Apply Rules Now</button>
+        </div>
+      </section>
+
+      <!-- Uncategorized Transactions Queue -->
+      <section class="triage-card-section">
+        <div class="section-header-row">
+          <div class="section-title">
+            Uncategorized Transactions
+            <span id="triageQueueCount" class="section-count-pill">0 items</span>
+          </div>
+        </div>
+        <div id="triageList" class="triage-list">
+          <div class="triage-empty-state">
+            <div class="triage-empty-title">Loading uncategorized transactions...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Category Rules Manager -->
+      <section class="triage-card-section">
+        <div class="section-header-row">
+          <div class="section-title">
+            Category Rules Manager
+            <span id="rulesCountPill" class="section-count-pill">0 rules</span>
+          </div>
+          <span id="rulesFormFeedback" class="triage-status-pill" aria-live="polite"></span>
+        </div>
+
+        <form id="addRuleForm" class="add-rule-form" onsubmit="handleAddRuleSubmit(event)">
+          <div class="add-rule-grid">
+            <div class="field-group">
+              <label class="field-label" for="rulePatternInput">Pattern</label>
+              <input id="rulePatternInput" class="form-input" type="text" placeholder="e.g. pedidosya or \bcoto\b" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ruleMatchTypeSelect">Match Type</label>
+              <select id="ruleMatchTypeSelect" class="form-select">
+                <option value="regex">Regex</option>
+                <option value="keyword">Keyword</option>
+                <option value="merchant">Merchant</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ruleCategorySelect">Category</label>
+              <select id="ruleCategorySelect" class="form-select" required></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ruleFlowTypeSelect">Flow Type</label>
+              <select id="ruleFlowTypeSelect" class="form-select">
+                <option value="">Auto</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="rulePriorityInput">Priority</label>
+              <input id="rulePriorityInput" class="form-input" type="number" value="100" min="1" max="9999" title="Lower priority numbers run first" />
+            </div>
+          </div>
+          <div class="add-rule-footer">
+            <label class="checkbox-label">
+              <input id="ruleApplyExistingCheckbox" type="checkbox" checked />
+              Apply to existing uncategorized
+            </label>
+            <button type="submit" id="addRuleSubmitBtn" class="btn-primary">Add Rule</button>
+          </div>
+        </form>
+
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Priority</th>
+                <th>Match Type</th>
+                <th>Pattern</th>
+                <th>Category</th>
+                <th>Macro Group</th>
+                <th>Flow Type</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="rulesTableBody">
+              <tr>
+                <td colspan="7" style="text-align: center; color: var(--color-text-secondary); padding: 18px;">Loading category rules...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
     </main>
@@ -789,9 +1546,34 @@
     let rawDataset = {};
     let activeMonthFilter = null;
     let activeMacroFilter = null;
+    let activeView = 'dashboard';
     let isPanelOpen = false;
     let lastUploadedFileId = null;
     let statusResetTimer = null;
+
+    // Triage & Rules State (INT-001)
+    let uncategorizedTransactions = [];
+    let categoryRules = [];
+    let categoryToMacroMap = {
+      "Supermarket": "70% Needs/Fixed Pays",
+      "Utilities": "70% Needs/Fixed Pays",
+      "Insurance": "70% Needs/Fixed Pays",
+      "Savings": "20% Savings & Invest",
+      "Investment": "20% Savings & Invest",
+      "Leisure": "10% Leisure & Others",
+      "Streaming": "10% Leisure & Others",
+      "Food Delivery": "10% Leisure & Others",
+      "Other/Uncategorized": "10% Leisure & Others"
+    };
+    let availableFlowTypes = ["expense", "income", "refund", "transfer", "investment_move"];
+
+    const FLOW_TYPE_LABELS = {
+      expense: "Expense",
+      income: "Income",
+      refund: "Refund",
+      transfer: "Transfer",
+      investment_move: "Investment Move"
+    };
 
     // ==========================================================================
     // GLOBAL STATUS MANAGEMENT
@@ -855,9 +1637,10 @@
         console.error("Failed to parse initial JSON dataset:", e);
       }
 
-      // Fetch live data from backend SQL queries
+      // Fetch live data from backend SQL queries and triage queue badge count
       setAppStatus('loading', 'Loading charts...');
       fetchAndRenderLiveCharts();
+      loadTriageAndRules({ silent: true });
       setupDragAndDrop();
     });
 
@@ -1074,12 +1857,68 @@
     }
 
     // ==========================================================================
-    // CROSS-FILTER MANAGEMENT
+    // CROSS-FILTER & VIEW SWITCHER MANAGEMENT
     // ==========================================================================
+    function switchView(view) {
+      activeView = (view === 'triage') ? 'triage' : 'dashboard';
+      const dashboardEl = document.getElementById('dashboardView');
+      const triageEl = document.getElementById('triageView');
+      const dashBtn = document.getElementById('navDashboardBtn');
+      const triageBtn = document.getElementById('navTriageBtn');
+
+      if (activeView === 'triage') {
+        dashboardEl.style.display = 'none';
+        triageEl.style.display = 'flex';
+        dashBtn.classList.remove('active');
+        dashBtn.setAttribute('aria-selected', 'false');
+        triageBtn.classList.add('active');
+        triageBtn.setAttribute('aria-selected', 'true');
+        loadTriageAndRules();
+      } else {
+        triageEl.style.display = 'none';
+        dashboardEl.style.display = 'grid';
+        triageBtn.classList.remove('active');
+        triageBtn.setAttribute('aria-selected', 'false');
+        dashBtn.classList.add('active');
+        dashBtn.setAttribute('aria-selected', 'true');
+        setTimeout(resizeDashboardCharts, 50);
+      }
+      updateFilterUI();
+    }
+
+    function resizeDashboardCharts() {
+      if (activeView !== 'dashboard' || typeof Plotly === 'undefined') return;
+      ['monthlyExpensesChart', 'macroGroupsChart', 'categorySunburstChart', 'installmentsChart'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.data) {
+          Plotly.Plots.resize(id);
+        }
+      });
+    }
+
+    function applyChartsPayload(charts) {
+      if (!charts || typeof charts !== 'object') return;
+      if (activeMonthFilter || activeMacroFilter) {
+        fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter);
+        return;
+      }
+      if (charts.monthly_expenses) rawDataset.monthly_expenses = charts.monthly_expenses;
+      if (charts.macro_groups) rawDataset.macro_groups = charts.macro_groups;
+      if (charts.category_sunburst) rawDataset.category_sunburst = charts.category_sunburst;
+      if (charts.installments) rawDataset.installments = charts.installments;
+      renderAllCharts();
+    }
+
     function updateFilterUI() {
       const filterPill = document.getElementById('filterPill');
       const filterPillText = document.getElementById('filterPillText');
       const resetBtn = document.getElementById('resetFiltersBtn');
+
+      if (activeView !== 'dashboard') {
+        filterPill.style.display = 'none';
+        resetBtn.style.display = 'none';
+        return;
+      }
 
       let activeFilters = [];
       if (activeMonthFilter) activeFilters.push(`Month: ${activeMonthFilter}`);
@@ -1114,12 +1953,7 @@
         container.classList.remove('panel-expanded');
       }
 
-      setTimeout(() => {
-        Plotly.Plots.resize('monthlyExpensesChart');
-        Plotly.Plots.resize('macroGroupsChart');
-        Plotly.Plots.resize('categorySunburstChart');
-        Plotly.Plots.resize('installmentsChart');
-      }, 300);
+      setTimeout(resizeDashboardCharts, 300);
     }
 
     // ==========================================================================
@@ -1226,12 +2060,10 @@
           addChatMessage('assistant', `Successfully processed '${fileName}' — ${txCount} transactions committed to database. Charts are updating now.`);
           setAppStatus('success', `${txCount} transactions loaded`);
           if (data.charts) {
-            if (data.charts.monthly_expenses) rawDataset.monthly_expenses = data.charts.monthly_expenses;
-            if (data.charts.macro_groups) rawDataset.macro_groups = data.charts.macro_groups;
-            if (data.charts.category_sunburst) rawDataset.category_sunburst = data.charts.category_sunburst;
-            if (data.charts.installments) rawDataset.installments = data.charts.installments;
+            applyChartsPayload(data.charts);
           }
           fetchAndRenderLiveCharts();
+          loadTriageAndRules({ silent: true });
         } else {
           statusEl.textContent = `Failed: ${fileName}`;
           addChatMessage('assistant', `Intake failed for '${fileName}': ${data.message || data.error || 'Unknown error'}`);
@@ -1286,11 +2118,10 @@
           addChatMessage('assistant', res.reply || res.answer_summary || "Query processed.");
           setAppStatus('success', 'Response received');
           if (res.charts) {
-            if (res.charts.monthly_expenses) rawDataset.monthly_expenses = res.charts.monthly_expenses;
-            if (res.charts.macro_groups) rawDataset.macro_groups = res.charts.macro_groups;
-            if (res.charts.category_sunburst) rawDataset.category_sunburst = res.charts.category_sunburst;
-            if (res.charts.installments) rawDataset.installments = res.charts.installments;
-            renderAllCharts();
+            applyChartsPayload(res.charts);
+          }
+          if (res.action === 'processed') {
+            loadTriageAndRules({ silent: true });
           }
           if (res.supporting_data) {
             renderSupportingDataCard(res.supporting_data);
@@ -1400,10 +2231,509 @@
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
 
+    // ==========================================================================
+    // UNCATEGORIZED TRIAGE & CATEGORY RULES MANAGER (INT-001)
+    // ==========================================================================
+    function formatFlowTypeLabel(flowType) {
+      if (!flowType) return 'Auto';
+      return FLOW_TYPE_LABELS[flowType] || flowType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    }
+
+    function formatNativeAmount(amount, currency) {
+      const num = Number(amount);
+      const safeNum = Number.isFinite(num) ? num : 0;
+      const cur = (currency || 'ARS').toUpperCase();
+      const formatted = safeNum.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      });
+      return { currency: cur, formatted, isCredit: safeNum > 0 };
+    }
+
+    function buildCategoryOptionsMarkup(selectedCategory) {
+      const grouped = {};
+      Object.entries(categoryToMacroMap).forEach(([cat, macro]) => {
+        const groupName = macro || 'Other';
+        if (!grouped[groupName]) grouped[groupName] = [];
+        grouped[groupName].push(cat);
+      });
+
+      const preferredOrder = [
+        '70% Needs/Fixed Pays',
+        '20% Savings & Invest',
+        '10% Leisure & Others'
+      ];
+      const groupKeys = Object.keys(grouped).sort((a, b) => {
+        const idxA = preferredOrder.indexOf(a);
+        const idxB = preferredOrder.indexOf(b);
+        if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+        if (idxA !== -1) return -1;
+        if (idxB !== -1) return 1;
+        return a.localeCompare(b);
+      });
+
+      return groupKeys.map(groupName => {
+        const options = grouped[groupName]
+          .slice()
+          .sort((a, b) => a.localeCompare(b))
+          .map(cat => {
+            const selectedAttr = (cat === selectedCategory) ? ' selected' : '';
+            return `<option value="${escapeHtml(cat)}"${selectedAttr}>${escapeHtml(cat)} (${escapeHtml(groupName)})</option>`;
+          })
+          .join('');
+        return `<optgroup label="${escapeHtml(groupName)}">${options}</optgroup>`;
+      }).join('');
+    }
+
+    function buildFlowTypeOptionsMarkup(selectedFlowType, includeAuto = false) {
+      const parts = [];
+      if (includeAuto) {
+        const autoSelected = (!selectedFlowType) ? ' selected' : '';
+        parts.push(`<option value=""${autoSelected}>Auto</option>`);
+      }
+      const ordered = ['expense', 'income', 'refund', 'transfer', 'investment_move'];
+      const flowList = [...new Set([...ordered.filter(f => availableFlowTypes.includes(f)), ...availableFlowTypes])];
+      flowList.forEach(ft => {
+        const selectedAttr = (ft === selectedFlowType) ? ' selected' : '';
+        parts.push(`<option value="${escapeHtml(ft)}"${selectedAttr}>${escapeHtml(formatFlowTypeLabel(ft))}</option>`);
+      });
+      return parts.join('');
+    }
+
+    function updateTriageBadge(count) {
+      const safeCount = Number.isFinite(count) ? Math.max(0, count) : 0;
+      const badge = document.getElementById('triageCountBadge');
+      const queueCount = document.getElementById('triageQueueCount');
+      if (badge) {
+        badge.textContent = String(safeCount);
+        badge.classList.toggle('zero', safeCount === 0);
+      }
+      if (queueCount) {
+        queueCount.textContent = `${safeCount} ${safeCount === 1 ? 'item' : 'items'}`;
+      }
+    }
+
+    function showInlineFeedback(elementId, message, isError = false) {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      el.textContent = message;
+      el.classList.toggle('error', Boolean(isError));
+      el.classList.add('visible');
+      clearTimeout(el._hideTimer);
+      el._hideTimer = setTimeout(() => {
+        el.classList.remove('visible');
+      }, 5000);
+    }
+
+    async function loadTriageAndRules(options = {}) {
+      const silent = Boolean(options.silent);
+      if (!silent) {
+        setAppStatus('loading', 'Loading triage & rules...');
+      }
+
+      try {
+        const [txRes, rulesRes] = await Promise.all([
+          fetch('/api/transactions?uncategorized=true&limit=100'),
+          fetch('/api/category_rules')
+        ]);
+
+        if (rulesRes.ok) {
+          const rulesPayload = await rulesRes.json();
+          if (rulesPayload && typeof rulesPayload.categories === 'object' && rulesPayload.categories) {
+            categoryToMacroMap = rulesPayload.categories;
+          }
+          if (Array.isArray(rulesPayload.flow_types) && rulesPayload.flow_types.length > 0) {
+            availableFlowTypes = rulesPayload.flow_types;
+          }
+          categoryRules = Array.isArray(rulesPayload.rules) ? rulesPayload.rules : [];
+        }
+
+        if (txRes.ok) {
+          const txPayload = await txRes.json();
+          uncategorizedTransactions = Array.isArray(txPayload) ? txPayload : [];
+        }
+
+        updateTriageBadge(uncategorizedTransactions.length);
+        populateRuleFormSelects();
+        renderTriageList();
+        renderRulesTable();
+
+        if (!silent) {
+          setAppStatus('idle', 'Ready');
+        }
+      } catch (err) {
+        console.warn('Could not fetch triage or category rules:', err);
+        populateRuleFormSelects();
+        renderTriageList();
+        renderRulesTable();
+        if (!silent) {
+          setAppStatus('error', 'Failed to load triage data');
+        }
+      }
+    }
+
+    function populateRuleFormSelects() {
+      const catSelect = document.getElementById('ruleCategorySelect');
+      const flowSelect = document.getElementById('ruleFlowTypeSelect');
+      if (catSelect) {
+        const prevCat = catSelect.value;
+        const defaultCat = (prevCat && categoryToMacroMap[prevCat])
+          ? prevCat
+          : (Object.keys(categoryToMacroMap).find(c => c !== 'Other/Uncategorized') || 'Supermarket');
+        catSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat);
+      }
+      if (flowSelect) {
+        const prevFlow = flowSelect.value;
+        flowSelect.innerHTML = buildFlowTypeOptionsMarkup(prevFlow, true);
+      }
+    }
+
+    function renderTriageList() {
+      const container = document.getElementById('triageList');
+      if (!container) return;
+
+      if (!uncategorizedTransactions.length) {
+        container.innerHTML = `
+          <div class="triage-empty-state">
+            <div class="triage-empty-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </div>
+            <div class="triage-empty-title">All transactions categorized!</div>
+            <div class="triage-empty-sub">There are no uncategorized transactions waiting for triage right now.</div>
+          </div>`;
+        return;
+      }
+
+      container.innerHTML = uncategorizedTransactions.map(tx => {
+        const txId = Number(tx.id);
+        const merchant = (tx.normalized_merchant || tx.description || 'Unknown merchant').trim();
+        const rawDesc = (tx.description || '').trim();
+        const bankLabel = [tx.bank, tx.account_type].filter(Boolean).join(' · ').toUpperCase() || 'ACCOUNT';
+        const amtInfo = formatNativeAmount(tx.amount, tx.currency);
+        const pdfLinkMarkup = tx.file_name
+          ? `<a class="triage-pdf-link" href="/api/source_pdf?name=${encodeURIComponent(tx.file_name)}" target="_blank" rel="noopener" title="Open source statement PDF">${escapeHtml(tx.file_name)}</a>`
+          : '';
+        const currentCategory = tx.category || 'Other/Uncategorized';
+        const currentFlow = tx.flow_type || 'expense';
+        const currentNotes = tx.notes || '';
+
+        return `
+          <article class="triage-row" data-txn-id="${escapeHtml(txId)}">
+            <div class="triage-row-top">
+              <div class="triage-tx-info">
+                <div class="triage-meta-strip">
+                  <span class="triage-date">${escapeHtml(tx.date || '—')}</span>
+                  <span class="triage-bank-pill">${escapeHtml(bankLabel)}</span>
+                  ${pdfLinkMarkup}
+                </div>
+                <div class="triage-merchant">${escapeHtml(merchant)}</div>
+                <div class="triage-raw-desc" title="Original statement description">${escapeHtml(rawDesc)}</div>
+              </div>
+              <div class="triage-amount-box">
+                <div class="triage-amount${amtInfo.isCredit ? ' credit' : ''}">
+                  <span class="triage-currency-tag">${escapeHtml(amtInfo.currency)}</span>${escapeHtml(amtInfo.formatted)}
+                </div>
+              </div>
+            </div>
+            <div class="triage-row-controls">
+              <div class="field-group">
+                <label class="field-label" for="triage-cat-${escapeHtml(txId)}">Category</label>
+                <select id="triage-cat-${escapeHtml(txId)}" class="form-select triage-category">
+                  ${buildCategoryOptionsMarkup(currentCategory)}
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="triage-flow-${escapeHtml(txId)}">Flow Type</label>
+                <select id="triage-flow-${escapeHtml(txId)}" class="form-select triage-flow-type">
+                  ${buildFlowTypeOptionsMarkup(currentFlow, false)}
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="triage-notes-${escapeHtml(txId)}">Notes (optional)</label>
+                <input id="triage-notes-${escapeHtml(txId)}" class="form-input triage-notes" type="text" value="${escapeHtml(currentNotes)}" placeholder="Add context or audit note..." />
+              </div>
+              <div class="triage-row-actions">
+                <button type="button" class="btn-secondary triage-save-btn" onclick="saveTriageTransaction(${txId}, false)">Save</button>
+                <button type="button" class="btn-primary triage-save-rule-btn" onclick="saveTriageTransaction(${txId}, true)">Save + Rule</button>
+              </div>
+            </div>
+            <div id="triage-error-${escapeHtml(txId)}" class="triage-row-error" role="alert"></div>
+          </article>`;
+      }).join('');
+    }
+
+    async function saveTriageTransaction(txnId, createRule) {
+      const tx = uncategorizedTransactions.find(item => Number(item.id) === Number(txnId));
+      const rowEl = document.querySelector(`.triage-row[data-txn-id="${txnId}"]`);
+      if (!tx || !rowEl) return;
+
+      const catSelect = rowEl.querySelector('.triage-category');
+      const flowSelect = rowEl.querySelector('.triage-flow-type');
+      const notesInput = rowEl.querySelector('.triage-notes');
+      const errorEl = document.getElementById(`triage-error-${txnId}`);
+      const buttons = rowEl.querySelectorAll('button');
+
+      const category = catSelect ? catSelect.value : tx.category;
+      const macroGroup = categoryToMacroMap[category] || tx.macro_group || '10% Leisure & Others';
+      const flowType = flowSelect ? flowSelect.value : (tx.flow_type || 'expense');
+      const notes = notesInput ? notesInput.value.trim() : '';
+
+      if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.classList.remove('visible');
+      }
+      buttons.forEach(btn => { btn.disabled = true; });
+      setAppStatus('loading', createRule ? 'Saving override & rule...' : 'Saving override...');
+
+      try {
+        const patchRes = await fetch(`/api/transactions/${txnId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: category,
+            macro_group: macroGroup,
+            flow_type: flowType,
+            notes: notes
+          })
+        });
+        const patchData = await patchRes.json();
+        if (!patchRes.ok) {
+          throw new Error(patchData.error || 'Failed to update transaction.');
+        }
+
+        let latestCharts = patchData.charts || null;
+
+        if (createRule) {
+          const rulePattern = (tx.normalized_merchant || tx.description || '').trim();
+          if (!rulePattern) {
+            throw new Error('Cannot create rule: transaction has no merchant or description.');
+          }
+          const ruleFlowType = (flowType && flowType !== 'expense') ? flowType : null;
+          const ruleRes = await fetch('/api/category_rules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              pattern: rulePattern,
+              category: category,
+              macro_group: macroGroup,
+              match_type: 'merchant',
+              flow_type: ruleFlowType,
+              priority: 100,
+              apply_to_existing: true
+            })
+          });
+          const ruleData = await ruleRes.json();
+          if (!ruleRes.ok) {
+            throw new Error(ruleData.error || 'Transaction saved, but creating rule failed.');
+          }
+          if (ruleData.charts) {
+            latestCharts = ruleData.charts;
+          }
+          const appliedStats = ruleData.applied || { updated: 0, skipped_manual: 0 };
+          const summaryMsg = `Saved + rule created (${appliedStats.updated || 0} updated, ${appliedStats.skipped_manual || 0} skipped manual)`;
+          setAppStatus('success', 'Override & rule saved');
+          showInlineFeedback('triageApplyFeedback', summaryMsg, false);
+        } else {
+          setAppStatus('success', 'Transaction updated');
+          showInlineFeedback('triageApplyFeedback', `Saved as ${category} (${formatFlowTypeLabel(flowType)})`, false);
+        }
+
+        if (latestCharts) {
+          applyChartsPayload(latestCharts);
+        }
+        await loadTriageAndRules({ silent: true });
+      } catch (err) {
+        if (errorEl) {
+          errorEl.textContent = err.message || 'Could not save transaction.';
+          errorEl.classList.add('visible');
+        }
+        setAppStatus('error', 'Save failed');
+        buttons.forEach(btn => { btn.disabled = false; });
+      }
+    }
+
+    function renderRulesTable() {
+      const tbody = document.getElementById('rulesTableBody');
+      const countPill = document.getElementById('rulesCountPill');
+      if (countPill) {
+        countPill.textContent = `${categoryRules.length} ${categoryRules.length === 1 ? 'rule' : 'rules'}`;
+      }
+      if (!tbody) return;
+
+      if (!categoryRules.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" style="text-align: center; color: var(--color-text-secondary); padding: 18px;">
+              No category rules configured yet. Add one above to automate future triage.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = categoryRules.map(rule => {
+        const ruleId = Number(rule.id);
+        const matchType = (rule.match_type || 'regex').toLowerCase();
+        const catColor = CATEGORY_COLORS[rule.category] || '#8C8378';
+        const flowLabel = formatFlowTypeLabel(rule.flow_type);
+        const flowClass = rule.flow_type
+          ? (rule.flow_type === 'transfer' ? 'rule-pill flow-transfer' : 'rule-pill')
+          : 'rule-pill flow-auto';
+
+        return `
+          <tr data-rule-id="${escapeHtml(ruleId)}">
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600;">${escapeHtml(rule.priority)}</td>
+            <td><span class="rule-pill ${escapeHtml(matchType)}">${escapeHtml(matchType)}</span></td>
+            <td><code class="rule-pattern-code">${escapeHtml(rule.pattern)}</code></td>
+            <td><span class="cat-dot" style="background-color: ${escapeHtml(catColor)};"></span>${escapeHtml(rule.category)}</td>
+            <td style="color: var(--color-text-secondary);">${escapeHtml(rule.macro_group)}</td>
+            <td><span class="${flowClass}">${escapeHtml(flowLabel)}</span></td>
+            <td>
+              <button type="button" class="btn-danger-ghost" onclick="deleteCategoryRule(${ruleId}, this)">Delete</button>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function handleAddRuleSubmit(event) {
+      event.preventDefault();
+      const patternInput = document.getElementById('rulePatternInput');
+      const matchTypeSelect = document.getElementById('ruleMatchTypeSelect');
+      const categorySelect = document.getElementById('ruleCategorySelect');
+      const flowTypeSelect = document.getElementById('ruleFlowTypeSelect');
+      const priorityInput = document.getElementById('rulePriorityInput');
+      const applyExistingCb = document.getElementById('ruleApplyExistingCheckbox');
+      const submitBtn = document.getElementById('addRuleSubmitBtn');
+
+      const pattern = (patternInput.value || '').trim();
+      const matchType = matchTypeSelect.value || 'regex';
+      const category = categorySelect.value;
+      const macroGroup = categoryToMacroMap[category] || '10% Leisure & Others';
+      const flowType = flowTypeSelect.value ? flowTypeSelect.value : null;
+      const priorityVal = parseInt(priorityInput.value, 10);
+      const priority = Number.isFinite(priorityVal) ? priorityVal : 100;
+      const applyToExisting = Boolean(applyExistingCb.checked);
+
+      if (!pattern || !category) {
+        showInlineFeedback('rulesFormFeedback', 'Pattern and category are required.', true);
+        return;
+      }
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', 'Adding category rule...');
+
+      try {
+        const res = await fetch('/api/category_rules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pattern: pattern,
+            match_type: matchType,
+            category: category,
+            macro_group: macroGroup,
+            flow_type: flowType,
+            priority: priority,
+            apply_to_existing: applyToExisting
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to add category rule.');
+        }
+
+        patternInput.value = '';
+        priorityInput.value = '100';
+        flowTypeSelect.value = '';
+
+        if (data.charts) {
+          applyChartsPayload(data.charts);
+        }
+
+        if (data.applied) {
+          const msg = `Rule added · ${data.applied.updated || 0} updated, ${data.applied.skipped_manual || 0} skipped manual`;
+          showInlineFeedback('rulesFormFeedback', msg, false);
+          setAppStatus('success', msg);
+        } else {
+          showInlineFeedback('rulesFormFeedback', 'Rule added', false);
+          setAppStatus('success', 'Rule added');
+        }
+
+        await loadTriageAndRules({ silent: true });
+      } catch (err) {
+        showInlineFeedback('rulesFormFeedback', err.message || 'Could not add rule.', true);
+        setAppStatus('error', 'Add rule failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function applyRulesNow() {
+      const btn = document.getElementById('applyRulesNowBtn');
+      if (btn) btn.disabled = true;
+      setAppStatus('loading', 'Applying category rules...');
+
+      try {
+        const res = await fetch('/api/category_rules/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uncategorized_only: true })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to apply category rules.');
+        }
+
+        const stats = data.applied || {};
+        const updated = stats.updated || 0;
+        const skippedManual = stats.skipped_manual || 0;
+        const msg = `${updated} updated, ${skippedManual} skipped manual`;
+
+        showInlineFeedback('triageApplyFeedback', msg, false);
+        setAppStatus('success', msg);
+
+        if (data.charts) {
+          applyChartsPayload(data.charts);
+        }
+        await loadTriageAndRules({ silent: true });
+      } catch (err) {
+        showInlineFeedback('triageApplyFeedback', err.message || 'Apply rules failed.', true);
+        setAppStatus('error', 'Apply rules failed');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function deleteCategoryRule(ruleId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Deleting rule...');
+
+      try {
+        const res = await fetch(`/api/category_rules/${ruleId}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to delete rule.');
+        }
+
+        showInlineFeedback('rulesFormFeedback', 'Rule deleted', false);
+        setAppStatus('success', 'Rule deleted');
+        await loadTriageAndRules({ silent: true });
+      } catch (err) {
+        showInlineFeedback('rulesFormFeedback', err.message || 'Delete failed.', true);
+        setAppStatus('error', 'Delete failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
     function escapeHtml(value) {
-      const div = document.createElement('div');
-      div.textContent = value == null ? '' : String(value);
-      return div.innerHTML;
+      return (value == null ? '' : String(value))
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
   </script>
 </body>

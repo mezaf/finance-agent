@@ -1,22 +1,31 @@
 """
-data_load/categorize.py — Task 2: Categorization.
+data_load/categorize.py — Task 2: Categorization, Merchant Normalization & Transfer Tagging.
 
-Assigns category + budget macro group to every transaction.
-Deterministic, keyword-based — not inferred by the LLM.
+Assigns normalized_merchant, category, macro_group, flow_type, and excluded_from_budget
+to every transaction using persisted DB category_rules (INV-08) while preserving
+raw description untouched (INV-05).
 
 Categories → Macro Group mapping (20/70/10 principle):
-  70% Needs/Fixed Pays : Supermarket, Utilities, Insurance
+  70% Needs/Fixed Pays : Supermarket, Utilities, Insurance, Housing/Rent, Health, Taxes/Fees
   20% Savings & Invest : Savings, Investment
   10% Leisure & Others : Leisure, Streaming, Food Delivery, Other/Uncategorized
 
-Fixed Rule:
-  Food delivery (Rappi, PedidosYa, etc.) is ALWAYS Leisure (Food Delivery category),
-  never Needs — regardless of framing.
-
-Exclusion:
-  Transactions matching "Payment" keywords (e.g. "su pago", "pago tarjeta") are tagged
-  excluded_from_budget: true.
+Fixed Invariants:
+  - Food delivery (Rappi, PedidosYa, UberEats) is ALWAYS Food Delivery (10% Leisure & Others).
+  - Same-bank TDC payments and owned-account transfers receive flow_type='transfer' and
+    excluded_from_budget=True (INV-03).
+  - Positive credits matching refund/bonification patterns or on TDC receive flow_type='refund'
+    (INV-02).
+  - Rows with manual_override == 1 are never overwritten by automated rule evaluation (INV-08).
 """
+
+from __future__ import annotations
+
+import datetime
+import re
+import sqlite3
+
+from db import db
 
 MACRO_GROUP_NEEDS = "70% Needs/Fixed Pays"
 MACRO_GROUP_SAVINGS = "20% Savings & Invest"
@@ -26,6 +35,9 @@ CATEGORY_TO_MACRO_GROUP = {
     "Supermarket": MACRO_GROUP_NEEDS,
     "Utilities": MACRO_GROUP_NEEDS,
     "Insurance": MACRO_GROUP_NEEDS,
+    "Housing/Rent": MACRO_GROUP_NEEDS,
+    "Health": MACRO_GROUP_NEEDS,
+    "Taxes/Fees": MACRO_GROUP_NEEDS,
     "Savings": MACRO_GROUP_SAVINGS,
     "Investment": MACRO_GROUP_SAVINGS,
     "Food Delivery": MACRO_GROUP_LEISURE,
@@ -34,187 +46,501 @@ CATEGORY_TO_MACRO_GROUP = {
     "Other/Uncategorized": MACRO_GROUP_LEISURE,
 }
 
-PAYMENT_KEYWORDS = [
-    "su pago",
-    "pago tarjeta",
-    "cr.rg",
-    "tu pago",
-    "pago de tarjeta",
-]
+BANK_DEPOSIT_ACCOUNT_TYPES = frozenset({"account", "checking", "savings"})
+BANK_INCOME_ACCOUNT_TYPES = frozenset({"account", "checking", "savings", "wallet"})
 
-FOOD_DELIVERY_KEYWORDS = [
-    "rappi",
-    "pedidosya",
-    "pedidos ya",
-    "ubereats",
-    "uber eats",
-]
+# Fixed domain invariant pattern: Food Delivery always maps to Leisure
+_FOOD_DELIVERY_RE = re.compile(
+    r"\b(rappi|pedidos\s*ya|uber\s*eats)\b",
+    re.IGNORECASE,
+)
 
-STREAMING_KEYWORDS = [
-    "netflix",
-    "spotify",
-    "hbo",
-    "disney",
-    "youtube",
-    "paramount",
-    "directv",
-    "flow",
-    "star+",
-    "star plus",
-    "starplus",
-    "prime video",
-    "primevideo",
-    "apple.com/bill",
-]
+# Refund / credit rebate detection (INV-02)
+_REFUND_RE = re.compile(
+    r"\b(refund|bonificaci[oó]n|bonif\.?|reintegro|devoluci[oó]n|devol\.?|"
+    r"nota\s+de\s+cr[eé]dito|cashback|rebate|chargeback|contracargo|anulaci[oó]n)\b",
+    re.IGNORECASE,
+)
 
-SUPERMARKET_KEYWORDS = [
-    "carrefour",
-    "coto",
-    "supermayorista",
-    "jumbo",
-    "disco",
-    "vea",
-    "dia argentina",
-    "supermercado",
-    "chango mas",
-    "changomas",
-]
+# Bank-side card-payment debit patterns for Same-Bank TDC Payment Rule (INV-03)
+_CARD_PAYMENT_RE = re.compile(
+    r"\b("
+    r"pago\s+(?:de\s+)?tarjeta|"
+    r"pago\s+(?:de\s+)?resumen|"
+    r"pago\s+(?:visa|master(?:card)?|amex)|"
+    r"debito\s+(?:automatico\s+)?(?:de\s+)?(?:tarjeta|resumen|visa|master(?:card)?|amex)|"
+    r"deb\.?\s+(?:aut\.?\s+)?tarjeta|"
+    r"liquidaci[oó]n\s+tarjeta|"
+    r"pago\s+tdc"
+    r")\b",
+    re.IGNORECASE,
+)
+_BARE_TDC_RE = re.compile(r"\btarjeta\s+de\s+cr[eé]dito\b", re.IGNORECASE)
+_CARD_FEE_GUARD_RE = re.compile(
+    r"\b(comisi[oó]n|mantenimiento|impuesto|inter[eé]s|intereses|seguro|renovaci[oó]n|percepci[oó]n)\b",
+    re.IGNORECASE,
+)
 
-UTILITIES_KEYWORDS = [
-    "edenor",
-    "edesur",
-    "metrogas",
-    "aysa",
-    "abl",
-    "personal",
-    "telecom",
-    "movistar",
-    "claro",
-    "leet",
-    "farmacity",
-    "tuenti",
-    "axion"
-]
-
-INSURANCE_KEYWORDS = [
-    "seguro",
-    "seguros",
-    "la caja",
-    "sancor",
-    "allianz",
-    "mapfre",
-    "swiss medical",
-    "galeno",
-    "omint",
-]
-
-SAVINGS_KEYWORDS = [
-    "plazo fijo",
-    "fci",
-    "fondo comun",
-    "transferencia a caja de ahorro propia",
-]
-
-INVESTMENT_KEYWORDS = [
-    "balanz",
-    "invercap",
-    "broker",
-    "bull market",
-    "iol",
-    "invertironline",
-    "interna",
-    "toyota",
-]
-
-LEISURE_KEYWORDS = [
-    "cine",
-    "restaurant",
-    "resto",
-    "bar ",
-    "cerveceria",
-    "steam",
-    "playstation",
-    "kahwa",
-    "google",
-    "mi gusto",
-    "migusto",
-    "patisserie",
-    "tienda de cafe",
-    "mc donalds",
-    "mcdonalds",
-    "burger king",
-    "starbucks",
-    "cafeteria",
-    "violetas",
-]
+# Merchant normalization patterns (raw description is never mutated — INV-05)
+_INSTALLMENT_TAG_RE = re.compile(
+    r"(?:^|\s)[\(\[]?\s*(?:cuotas?|ctas?|cuo\.?|c\.?)\s*\d{1,2}\s*/\s*\d{1,2}\s*[\)\]]?(?=\s|$|[,\.;:\-\*#])",
+    re.IGNORECASE,
+)
+_STAR_REF_RE = re.compile(r"\*\s*\d[\w-]*", re.IGNORECASE)
+_HASH_REF_RE = re.compile(r"#\s*\d[\w-]*", re.IGNORECASE)
+_LABELED_REF_RE = re.compile(
+    r"\b(?:ref(?:erencia)?|ticket|tkt|auth|aut(?:orizaci[oó]n)?|cod(?:igo)?|nro|"
+    r"num(?:ero)?|op(?:eraci[oó]n)?|comp(?:robante)?|suc(?:ursal)?)\.?\s*[:#-]?\s*[a-z0-9-]*\d[a-z0-9-]*\b",
+    re.IGNORECASE,
+)
+_TRAILING_NUMERIC_REF_RE = re.compile(r"(?:\s+|-)\d{4,}\s*$")
 
 
-def categorize_single_transaction(description: str) -> dict:
+def normalize_merchant(description: str) -> str:
     """
-    Categorizes a single description string using fixed keyword lookup.
+    Produce a clean canonical merchant label from a raw statement description
+    without mutating the input string (INV-05).
+
+    Strips installment tags (e.g. C.03/12, C. 03/12, CUOTA 03/12, CTA 3/12),
+    trailing reference/ticket/auth/branch numbers (e.g. *12345, #1234, REF 12345,
+    SUC 004), and collapses extra spaces and noisy punctuation. Falls back to
+    the stripped description if stripping would leave an empty string.
+    """
+    if not description:
+        return ""
+
+    raw_stripped = str(description).strip()
+    if not raw_stripped:
+        return ""
+
+    cleaned = raw_stripped
+    cleaned = _INSTALLMENT_TAG_RE.sub(" ", cleaned)
+    cleaned = _STAR_REF_RE.sub(" ", cleaned)
+    cleaned = _HASH_REF_RE.sub(" ", cleaned)
+    cleaned = _LABELED_REF_RE.sub(" ", cleaned)
+
+    # Replace remaining asterisk/pipe/semicolon/comma separators with spaces
+    cleaned = re.sub(r"\s*[\*|,;]+\s*", " ", cleaned)
+    # Collapse repeated dashes surrounded by spaces
+    cleaned = re.sub(r"\s+-+\s+", " ", cleaned)
+    # Strip trailing long numeric reference codes (4+ digits)
+    cleaned = _TRAILING_NUMERIC_REF_RE.sub("", cleaned)
+    # Strip leading/trailing noise punctuation while keeping brand '+' (e.g. STAR+)
+    cleaned = re.sub(r"^[\s\-\*\/:;,\.#_|]+|[\s\-\*\/:;,\.#_|]+$", "", cleaned)
+    # Collapse whitespace
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+
+    return cleaned if cleaned else raw_stripped
+
+
+def _default_rule_dicts() -> list[dict]:
+    """Convert db.DEFAULT_CATEGORY_RULES tuples into normalized rule dicts."""
+    return [
+        {
+            "id": idx + 1,
+            "pattern": pattern,
+            "match_type": match_type,
+            "category": category,
+            "macro_group": macro_group,
+            "flow_type": flow_type,
+            "priority": priority,
+            "enabled": 1,
+        }
+        for idx, (pattern, match_type, category, macro_group, flow_type, priority) in enumerate(
+            db.DEFAULT_CATEGORY_RULES
+        )
+    ]
+
+
+def _prepare_rules(rules: list[dict] | None) -> list[dict]:
+    """Filter enabled rules and sort deterministically by (priority, id)."""
+    source = _default_rule_dicts() if rules is None else rules
+    active = [r for r in source if r.get("enabled", 1)]
+    return sorted(
+        active,
+        key=lambda r: (int(r.get("priority", 100)), int(r.get("id", 0))),
+    )
+
+
+def _rule_matches(rule: dict, raw_description: str, normalized_merchant: str) -> bool:
+    """Evaluate a single rule against both raw description and normalized_merchant."""
+    pattern = (rule.get("pattern") or "").strip()
+    if not pattern:
+        return False
+
+    match_type = (rule.get("match_type") or "regex").strip().lower()
+    candidates = [raw_description]
+    if normalized_merchant and normalized_merchant != raw_description:
+        candidates.append(normalized_merchant)
+
+    if match_type == "regex":
+        try:
+            compiled = re.compile(pattern, re.IGNORECASE)
+        except re.error:
+            return False
+        return any(compiled.search(cand) is not None for cand in candidates)
+
+    if match_type == "keyword":
+        pat_lower = pattern.lower()
+        return any(pat_lower in cand.lower() for cand in candidates)
+
+    if match_type == "merchant":
+        pat_lower = pattern.lower()
+        pat_norm = normalize_merchant(pattern).lower()
+        for cand in candidates:
+            cand_lower = cand.strip().lower()
+            if cand_lower == pat_lower or (pat_norm and cand_lower == pat_norm):
+                return True
+        return False
+
+    return False
+
+
+def _is_refund_text(raw_description: str, normalized_merchant: str) -> bool:
+    return bool(
+        _REFUND_RE.search(raw_description)
+        or (normalized_merchant and _REFUND_RE.search(normalized_merchant))
+    )
+
+
+def _is_food_delivery_text(raw_description: str, normalized_merchant: str) -> bool:
+    return bool(
+        _FOOD_DELIVERY_RE.search(raw_description)
+        or (normalized_merchant and _FOOD_DELIVERY_RE.search(normalized_merchant))
+    )
+
+
+def _is_bank_card_payment_debit(
+    raw_description: str,
+    normalized_merchant: str,
+    *,
+    amount: float | None,
+    account_type: str | None,
+    matched_category: str | None = None,
+) -> bool:
+    """Return True when a checking/savings debit matches credit-card payment patterns."""
+    acct = (account_type or "").strip().lower()
+    if acct not in BANK_DEPOSIT_ACCOUNT_TYPES:
+        return False
+    if amount is not None and float(amount) >= 0:
+        return False
+
+    for text in (raw_description, normalized_merchant):
+        if not text:
+            continue
+        if _CARD_PAYMENT_RE.search(text):
+            return True
+        if (
+            _BARE_TDC_RE.search(text)
+            and matched_category not in ("Taxes/Fees", "Insurance")
+            and not _CARD_FEE_GUARD_RE.search(text)
+        ):
+            return True
+    return False
+
+
+def categorize_single_transaction(
+    description: str,
+    *,
+    amount: float | None = None,
+    account_type: str | None = None,
+    rules: list[dict] | None = None,
+) -> dict:
+    """
+    Classify a single transaction using ordered DB rules (or db.DEFAULT_CATEGORY_RULES).
+
+    Backwards-compatible with single-argument calls such as
+    categorize_single_transaction("RAPPI ORDER").
+
     Returns:
       {
         "category": str,
         "macro_group": str,
-        "excluded_from_budget": bool
+        "flow_type": str,
+        "excluded_from_budget": bool,
+        "normalized_merchant": str,
       }
     """
-    desc_lower = (description or "").lower()
+    raw_desc = "" if description is None else str(description)
+    norm_merchant = normalize_merchant(raw_desc)
+    active_rules = _prepare_rules(rules)
 
-    is_payment = any(kw in desc_lower for kw in PAYMENT_KEYWORDS)
+    matched_rule: dict | None = None
+    for rule in active_rules:
+        if _rule_matches(rule, raw_desc, norm_merchant):
+            matched_rule = rule
+            break
 
-    # 1. Food Delivery rule (always Leisure / Food Delivery)
-    if any(kw in desc_lower for kw in FOOD_DELIVERY_KEYWORDS):
-        category = "Food Delivery"
-    # 2. Payments exclusion match
-    elif is_payment:
-        category = "Other/Uncategorized"
-    # 3. Utilities
-    elif any(kw in desc_lower for kw in UTILITIES_KEYWORDS):
-        category = "Utilities"
-    # 4. Insurance
-    elif any(kw in desc_lower for kw in INSURANCE_KEYWORDS):
-        category = "Insurance"
-    # 5. Supermarket
-    elif any(kw in desc_lower for kw in SUPERMARKET_KEYWORDS):
-        category = "Supermarket"
-    # 6. Streaming
-    elif any(kw in desc_lower for kw in STREAMING_KEYWORDS):
-        category = "Streaming"
-    # 7. Savings
-    elif any(kw in desc_lower for kw in SAVINGS_KEYWORDS):
-        category = "Savings"
-    # 8. Investment
-    elif any(kw in desc_lower for kw in INVESTMENT_KEYWORDS):
-        category = "Investment"
-    # 9. Leisure
-    elif any(kw in desc_lower for kw in LEISURE_KEYWORDS):
-        category = "Leisure"
+    if matched_rule is not None:
+        category = matched_rule.get("category") or "Other/Uncategorized"
+        macro_group = (
+            matched_rule.get("macro_group")
+            or CATEGORY_TO_MACRO_GROUP.get(category, MACRO_GROUP_LEISURE)
+        )
+        rule_flow_type = matched_rule.get("flow_type")
     else:
         category = "Other/Uncategorized"
+        macro_group = MACRO_GROUP_LEISURE
+        rule_flow_type = None
 
-    macro_group = CATEGORY_TO_MACRO_GROUP[category]
+    # Fixed domain invariant: Food Delivery ALWAYS stays Food Delivery / 10% Leisure & Others
+    if category == "Food Delivery" or _is_food_delivery_text(raw_desc, norm_merchant):
+        category = "Food Delivery"
+        macro_group = MACRO_GROUP_LEISURE
+        if rule_flow_type == "transfer":
+            rule_flow_type = None
+
+    acct_norm = (account_type or "").strip().lower()
+    is_transfer = rule_flow_type == "transfer" or _is_bank_card_payment_debit(
+        raw_desc,
+        norm_merchant,
+        amount=amount,
+        account_type=acct_norm,
+        matched_category=category,
+    )
+
+    if is_transfer:
+        flow_type = "transfer"
+        excluded_from_budget = True
+    elif amount is not None and float(amount) > 0:
+        is_refund = acct_norm == "tdc" or _is_refund_text(raw_desc, norm_merchant)
+        if is_refund:
+            flow_type = "refund"
+            excluded_from_budget = False
+        elif acct_norm in BANK_INCOME_ACCOUNT_TYPES:
+            if rule_flow_type == "investment_move":
+                flow_type = "investment_move"
+            else:
+                flow_type = "income"
+            excluded_from_budget = False
+        else:
+            flow_type = rule_flow_type if rule_flow_type in db.VALID_FLOW_TYPES else "income"
+            excluded_from_budget = flow_type == "transfer"
+    else:
+        flow_type = rule_flow_type if rule_flow_type in db.VALID_FLOW_TYPES else "expense"
+        excluded_from_budget = flow_type == "transfer"
 
     return {
         "category": category,
         "macro_group": macro_group,
-        "excluded_from_budget": is_payment,
+        "flow_type": flow_type,
+        "excluded_from_budget": excluded_from_budget,
+        "normalized_merchant": norm_merchant,
     }
 
 
-def categorize_transactions(transactions: list[dict]) -> list[dict]:
+def _parse_iso_date(value: object) -> datetime.date | None:
+    if not value:
+        return None
+    text = str(value).strip()
+    if len(text) < 10:
+        return None
+    try:
+        return datetime.date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _apply_same_bank_tdc_transfer_rule(txns: list[dict]) -> None:
     """
-    Task 2: Categorization.
-    
-    Applies deterministic keyword rules to each transaction in the list.
-    Returns updated transaction dicts with 'category', 'macro_group', and 'excluded_from_budget'.
+    Enforce the Same-Bank TDC Payment Rule (INV-03) across a batch of transactions:
+      1. Any checking/savings/account debit matching card-payment patterns is tagged
+         flow_type='transfer', excluded_from_budget=True (unless manual_override == 1).
+      2. Any checking/savings/account negative debit paired with a TDC positive credit
+         at the SAME bank (and same currency) with matching absolute amount (<= 0.01)
+         within 7 days tags BOTH as flow_type='transfer', excluded_from_budget=True
+         (respecting manual_override == 1).
     """
-    categorized = []
+    acct_debits: list[tuple[int, dict, datetime.date]] = []
+    tdc_credits: list[tuple[int, dict, datetime.date]] = []
+
+    for idx, txn in enumerate(txns):
+        is_manual = bool(txn.get("manual_override"))
+        acct_type = (txn.get("account_type") or "").strip().lower()
+        raw_amount = txn.get("amount")
+        amount = float(raw_amount) if raw_amount is not None else None
+
+        if not is_manual and _is_bank_card_payment_debit(
+            str(txn.get("description") or ""),
+            str(txn.get("normalized_merchant") or ""),
+            amount=amount,
+            account_type=acct_type,
+            matched_category=txn.get("category"),
+        ):
+            txn["flow_type"] = "transfer"
+            txn["excluded_from_budget"] = True
+
+        bank = (txn.get("bank") or "").strip().lower()
+        txn_date = _parse_iso_date(txn.get("date"))
+        if not bank or amount is None or txn_date is None:
+            continue
+
+        if acct_type in BANK_DEPOSIT_ACCOUNT_TYPES and amount < 0:
+            acct_debits.append((idx, txn, txn_date))
+        elif acct_type == "tdc" and amount > 0:
+            tdc_credits.append((idx, txn, txn_date))
+
+    matched_tdc_indices: set[int] = set()
+    for _, acct_txn, acct_date in acct_debits:
+        acct_bank = (acct_txn.get("bank") or "").strip().lower()
+        acct_currency = (acct_txn.get("currency") or "ARS").strip().upper()
+        acct_abs = abs(float(acct_txn["amount"]))
+
+        best_match: tuple[int, int, dict] | None = None  # (day_diff, tdc_idx, tdc_txn)
+        for tdc_idx, tdc_txn, tdc_date in tdc_credits:
+            if tdc_idx in matched_tdc_indices:
+                continue
+            tdc_bank = (tdc_txn.get("bank") or "").strip().lower()
+            if tdc_bank != acct_bank:
+                continue
+            tdc_currency = (tdc_txn.get("currency") or "ARS").strip().upper()
+            if tdc_currency != acct_currency:
+                continue
+            tdc_abs = abs(float(tdc_txn["amount"]))
+            if abs(acct_abs - tdc_abs) > 0.01:
+                continue
+            day_diff = abs((acct_date - tdc_date).days)
+            if day_diff > 7:
+                continue
+            if best_match is None or day_diff < best_match[0]:
+                best_match = (day_diff, tdc_idx, tdc_txn)
+
+        if best_match is not None:
+            _, tdc_idx, tdc_txn = best_match
+            matched_tdc_indices.add(tdc_idx)
+            if not bool(acct_txn.get("manual_override")):
+                acct_txn["flow_type"] = "transfer"
+                acct_txn["excluded_from_budget"] = True
+            if not bool(tdc_txn.get("manual_override")):
+                tdc_txn["flow_type"] = "transfer"
+                tdc_txn["excluded_from_budget"] = True
+
+
+def categorize_transactions(
+    transactions: list[dict],
+    *,
+    rules: list[dict] | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> list[dict]:
+    """
+    Task 2: Categorization & Transfer Tagging.
+
+    Evaluates DB category rules (loaded via conn if rules is None, else falling back
+    to db.DEFAULT_CATEGORY_RULES), normalizes merchants without mutating raw description,
+    preserves manual_override == 1 classifications (INV-08), and enforces the
+    Same-Bank TDC Payment Rule across the batch (INV-03).
+    """
+    if rules is None and conn is not None:
+        resolved_rules = db.list_category_rules(conn, enabled_only=True)
+    else:
+        resolved_rules = rules
+
+    active_rules = _prepare_rules(resolved_rules)
+
+    categorized: list[dict] = []
     for txn in transactions:
-        result = categorize_single_transaction(txn.get("description", ""))
         updated_txn = dict(txn)
+        if bool(updated_txn.get("manual_override")):
+            if not updated_txn.get("normalized_merchant"):
+                updated_txn["normalized_merchant"] = normalize_merchant(
+                    str(updated_txn.get("description") or "")
+                )
+            categorized.append(updated_txn)
+            continue
+
+        result = categorize_single_transaction(
+            str(updated_txn.get("description") or ""),
+            amount=updated_txn.get("amount"),
+            account_type=updated_txn.get("account_type"),
+            rules=active_rules,
+        )
         updated_txn["category"] = result["category"]
         updated_txn["macro_group"] = result["macro_group"]
+        updated_txn["flow_type"] = result["flow_type"]
         updated_txn["excluded_from_budget"] = result["excluded_from_budget"]
+        updated_txn["normalized_merchant"] = result["normalized_merchant"]
         categorized.append(updated_txn)
+
+    _apply_same_bank_tdc_transfer_rule(categorized)
     return categorized
+
+
+def reapply_category_rules(
+    conn: sqlite3.Connection,
+    *,
+    uncategorized_only: bool = True,
+    reembed: bool = True,
+) -> dict:
+    """
+    Re-evaluate active DB category_rules against persisted transactions.
+
+    Respects manual_override == 1 (INV-08) both in selection and via
+    db.update_transaction_classification(...). Optionally re-embeds changed
+    transactions locally using encode_transaction.
+
+    Returns:
+      {"checked": int, "updated": int, "skipped_manual": int}
+    """
+    from data_load.embeddings import encode_transaction
+
+    rules = db.list_category_rules(conn, enabled_only=True)
+
+    if uncategorized_only:
+        rows = conn.execute(
+            """
+            SELECT * FROM transactions
+            WHERE category = 'Other/Uncategorized'
+              AND excluded_from_budget = 0
+              AND flow_type != 'transfer'
+            ORDER BY id ASC
+            """
+        ).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM transactions ORDER BY id ASC").fetchall()
+
+    all_txns = [dict(row) for row in rows]
+    skipped_manual = sum(1 for t in all_txns if bool(t.get("manual_override")))
+    candidates = [t for t in all_txns if not bool(t.get("manual_override"))]
+
+    if not candidates:
+        return {
+            "checked": 0,
+            "updated": 0,
+            "skipped_manual": skipped_manual,
+        }
+
+    reclassified = categorize_transactions(candidates, rules=rules)
+
+    updated = 0
+    for original, new_txn in zip(candidates, reclassified):
+        orig_excluded = bool(original.get("excluded_from_budget"))
+        new_excluded = bool(new_txn.get("excluded_from_budget"))
+        changed = (
+            original.get("category") != new_txn.get("category")
+            or original.get("macro_group") != new_txn.get("macro_group")
+            or original.get("flow_type") != new_txn.get("flow_type")
+            or orig_excluded != new_excluded
+            or (original.get("normalized_merchant") or "") != (new_txn.get("normalized_merchant") or "")
+        )
+        if not changed:
+            continue
+
+        embedding = encode_transaction(new_txn) if reembed else None
+        did_update = db.update_transaction_classification(
+            conn,
+            int(original["id"]),
+            category=new_txn["category"],
+            macro_group=new_txn["macro_group"],
+            flow_type=new_txn["flow_type"],
+            excluded_from_budget=new_excluded,
+            normalized_merchant=new_txn["normalized_merchant"],
+            embedding=embedding,
+        )
+        if did_update:
+            updated += 1
+
+    return {
+        "checked": len(candidates),
+        "updated": updated,
+        "skipped_manual": skipped_manual,
+    }

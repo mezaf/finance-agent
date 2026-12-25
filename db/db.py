@@ -1,37 +1,190 @@
 """
-db.py — Task 4: Database Write layer (SQLite + sqlite-vec).
+db.py — Task 4: Database Write & Persistence layer (SQLite + sqlite-vec).
 
-Provides schema initialization and atomic database persistence for categorized
-transactions, upcoming installments, and vector embeddings.
+Provides CWD-independent database resolution, versioned schema migrations
+(PRAGMA user_version), atomic database persistence with statement-scoped
+lossless deduplication, vector upserts, and CRUD helpers for downstream modules.
 """
 
+from __future__ import annotations
+
 import hashlib
+import json
+import os
+import re
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
-DB_PATH = "finance.db"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
+SCHEMA_VERSION = 2
+
+VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
+VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
+VALID_ASSET_CLASSES = ("liquid", "investment", "liability")
+
+DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
+    # (pattern, match_type, category, macro_group, flow_type, priority)
+    # 1. Food Delivery — ALWAYS 10% Leisure & Others (highest priority)
+    (
+        r"\b(rappi|pedidos\s*ya|uber\s*eats)\b",
+        "regex",
+        "Food Delivery",
+        "10% Leisure & Others",
+        None,
+        10,
+    ),
+    # 2. Credit card payments & owned-account transfers (INV-03)
+    (
+        r"\b(su\s+pago|tu\s+pago|pago\s+(de\s+)?tarjeta|pago\s+(visa|master(card)?|amex)|debito\s+(automatico\s+)?tarjeta|cr\.?\s*rg)\b",
+        "regex",
+        "Other/Uncategorized",
+        "10% Leisure & Others",
+        "transfer",
+        20,
+    ),
+    (
+        r"\btransferencia\s+(entre\s+cuentas|a\s+(cuenta|caja\s+de\s+ahorro)\s+propia)\b",
+        "regex",
+        "Other/Uncategorized",
+        "10% Leisure & Others",
+        "transfer",
+        21,
+    ),
+    # 3. 70% Needs/Fixed Pays
+    (
+        r"\b(edenor|edesur|metrogas|aysa|abl|telecom|movistar|claro|tuenti|fibertel|telecentro|personal\s+(flow|pay|movil|fibertel)|axion|ypf|shell)\b",
+        "regex",
+        "Utilities",
+        "70% Needs/Fixed Pays",
+        None,
+        30,
+    ),
+    (
+        r"\b(alquiler|expensas|inmobiliaria|consorcio)\b",
+        "regex",
+        "Housing/Rent",
+        "70% Needs/Fixed Pays",
+        None,
+        35,
+    ),
+    (
+        r"\b(farmacity|farmacia|osde|swiss\s+medical|galeno|omint|medife|hospital|clinica|sanatorio)\b",
+        "regex",
+        "Health",
+        "70% Needs/Fixed Pays",
+        None,
+        40,
+    ),
+    (
+        r"\b(seguros?|la\s+caja|sancor|allianz|mapfre|federacion\s+patronal|rivadavia\s+seguros|zurich)\b",
+        "regex",
+        "Insurance",
+        "70% Needs/Fixed Pays",
+        None,
+        45,
+    ),
+    (
+        r"\b(afip|arca|arba|agip|impuesto\s+de\s+sellos|imp\.?\s*pais|percepcion\s+rg|comision\s+mantenimiento|mantenimiento\s+de\s+cuenta|intereses\s+financiacion)\b",
+        "regex",
+        "Taxes/Fees",
+        "70% Needs/Fixed Pays",
+        None,
+        48,
+    ),
+    (
+        r"\b(carrefour|coto|supermayorista|jumbo|disco|vea|dia\s+argentina|supermercado|chango\s*mas|makro|vital)\b",
+        "regex",
+        "Supermarket",
+        "70% Needs/Fixed Pays",
+        None,
+        50,
+    ),
+    # 4. 10% Leisure & Others — Streaming
+    (
+        r"(?:\b(?:netflix|spotify|hbo|disney|youtube|paramount|directv|cablevision\s+flow|flow\s+(?:tv|app|streaming)|star\s*plus|prime\s*video|apple\.com/bill)\b|(?<!\w)star\s*\+(?!\w))",
+        "regex",
+        "Streaming",
+        "10% Leisure & Others",
+        None,
+        60,
+    ),
+    # 5. 20% Savings & Invest
+    (
+        r"\b(plazo\s+fijo|fci|fondo\s+comun)\b",
+        "regex",
+        "Savings",
+        "20% Savings & Invest",
+        None,
+        70,
+    ),
+    (
+        r"\b(balanz|invercap|bull\s+market|invertir\s*online|iol|broker|cedear|caucion|bonos)\b",
+        "regex",
+        "Investment",
+        "20% Savings & Invest",
+        None,
+        75,
+    ),
+    # 6. 10% Leisure & Others — Leisure
+    (
+        r"\b(cine|cinemark|hoyts|restaurant(e)?|resto|cerveceria|steam|playstation|kahwa|mi\s*gusto|patisserie|tienda\s+de\s+cafe|mc\s*donalds|burger\s+king|starbucks|cafeteria|violetas|google\s+(play|one|store))\b",
+        "regex",
+        "Leisure",
+        "10% Leisure & Others",
+        None,
+        80,
+    ),
+]
 
 
-def transaction_duplicate_key(txn: dict) -> str:
-    """Natural key: close_date, date, exact description, and amount."""
-    raw = "\x1f".join([
+def get_db_path(db_path: str | None = None) -> str:
+    """Resolve database path from explicit override or current module DB_PATH."""
+    if db_path is not None:
+        return str(db_path)
+    return DB_PATH
+
+
+def transaction_duplicate_key(txn: dict, occurrence_index: int = 0) -> str:
+    """
+    Natural deduplication key for a transaction within a statement.
+
+    Base components: (close_date or "", date, description, amount).
+    For occurrence_index == 0, preserves exact legacy SHA-256 format.
+    For occurrence_index > 0, appends "\\x1f{occurrence_index}" before hashing
+    so identical same-day charges within one statement are preserved losslessly
+    while re-ingesting the same statement stays idempotent (INV-06).
+    """
+    if occurrence_index < 0:
+        raise ValueError("occurrence_index must be >= 0")
+
+    parts = [
         str(txn.get("close_date") or ""),
         str(txn["date"]),
         str(txn["description"]),
         str(txn["amount"]),
-    ])
+    ]
+    if occurrence_index > 0:
+        parts.append(str(occurrence_index))
+    raw = "\x1f".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def get_connection(db_path: str = DB_PATH) -> sqlite3.Connection:
-    """Open a connection with sqlite-vec loaded."""
-    conn = sqlite3.connect(db_path)
+def get_connection(db_path: str | None = None) -> sqlite3.Connection:
+    """Open a SQLite connection with sqlite-vec loaded when available."""
+    resolved_path = get_db_path(db_path)
+    conn = sqlite3.connect(resolved_path)
+    conn.execute("PRAGMA foreign_keys = ON")
     try:
         import sqlite_vec
+
         conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.enable_load_extension(False)
+        try:
+            sqlite_vec.load(conn)
+        finally:
+            conn.enable_load_extension(False)
     except Exception:
         pass
     conn.row_factory = sqlite3.Row
@@ -39,7 +192,7 @@ def get_connection(db_path: str = DB_PATH) -> sqlite3.Connection:
 
 
 @contextmanager
-def fresh_connection(db_path: str = DB_PATH):
+def fresh_connection(db_path: str | None = None):
     """Guarantees a fresh connection per operation that is closed afterwards."""
     conn = get_connection(db_path)
     try:
@@ -48,8 +201,33 @@ def fresh_connection(db_path: str = DB_PATH):
         conn.close()
 
 
-def init_db(conn: sqlite3.Connection) -> None:
-    """Create relational and vector tables if they don't already exist."""
+def _infer_asset_class(account_type: str) -> str:
+    normalized = (account_type or "").strip().lower()
+    if normalized in ("tdc", "loan"):
+        return "liability"
+    if normalized in ("broker", "crypto"):
+        return "investment"
+    return "liquid"
+
+
+def _default_account_name(bank: str, account_type: str, card_network: str | None) -> str:
+    bank_label = (bank or "unknown").strip().upper()
+    if card_network:
+        return f"{bank_label} {card_network.strip().title()}"
+    return f"{bank_label} {(account_type or 'account').strip().title()}"
+
+
+def _is_vec0_table(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE name = 'transaction_vectors'"
+    ).fetchone()
+    if not row or not row["sql"]:
+        return False
+    return "USING VEC0" in row["sql"].upper()
+
+
+def _migrate_v0_to_v1(conn: sqlite3.Connection) -> None:
+    """Create core v1 tables and backfill/deduplicate legacy unversioned DBs."""
     conn.execute("""
         CREATE TABLE IF NOT EXISTS transactions (
             id                    INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -66,7 +244,7 @@ def init_db(conn: sqlite3.Connection) -> None:
             installment           TEXT,
             category              TEXT NOT NULL,
             macro_group           TEXT NOT NULL,
-            excluded_from_budget INTEGER NOT NULL DEFAULT 0,
+            excluded_from_budget  INTEGER NOT NULL DEFAULT 0,
             duplicate_key         TEXT,
             created_at            TEXT DEFAULT (datetime('now'))
         )
@@ -100,15 +278,17 @@ def init_db(conn: sqlite3.Connection) -> None:
             )
         """)
 
-    existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()}
+    existing_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()
+    }
     if "duplicate_key" not in existing_columns:
         conn.execute("ALTER TABLE transactions ADD COLUMN duplicate_key TEXT")
 
     backfill_rows = conn.execute("""
-            SELECT id, close_date, date, description, amount
-            FROM transactions
-            WHERE duplicate_key IS NULL
-        """).fetchall()
+        SELECT id, close_date, date, description, amount
+        FROM transactions
+        WHERE duplicate_key IS NULL
+    """).fetchall()
     for row in backfill_rows:
         txn = {
             "close_date": row["close_date"],
@@ -121,9 +301,11 @@ def init_db(conn: sqlite3.Connection) -> None:
             (transaction_duplicate_key(txn), row["id"]),
         )
 
-    existing_keys = conn.execute("SELECT id, duplicate_key FROM transactions WHERE duplicate_key IS NOT NULL ORDER BY id").fetchall()
-    seen_duplicate_keys = set()
-    duplicate_ids = []
+    existing_keys = conn.execute(
+        "SELECT id, duplicate_key FROM transactions WHERE duplicate_key IS NOT NULL ORDER BY id"
+    ).fetchall()
+    seen_duplicate_keys: set[str] = set()
+    duplicate_ids: list[int] = []
     for row in existing_keys:
         key = row["duplicate_key"]
         if key in seen_duplicate_keys:
@@ -162,6 +344,152 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
     """)
 
+    conn.execute("PRAGMA user_version = 1")
+
+
+def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
+    """Add accounts, category_rules (seeded), and v2 transaction columns + backfill."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS accounts (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            name         TEXT NOT NULL,
+            bank         TEXT NOT NULL,
+            account_type TEXT NOT NULL,
+            asset_class  TEXT NOT NULL DEFAULT 'liquid',
+            card_network TEXT,
+            currency     TEXT NOT NULL DEFAULT 'ARS',
+            is_active    INTEGER NOT NULL DEFAULT 1,
+            created_at   TEXT DEFAULT (datetime('now')),
+            UNIQUE(bank, account_type, card_network, name)
+        )
+    """)
+
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_accounts_identity
+        ON accounts(bank, account_type, COALESCE(card_network, ''), name)
+    """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS category_rules (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            pattern     TEXT NOT NULL,
+            match_type  TEXT NOT NULL DEFAULT 'regex'
+                        CHECK(match_type IN ('regex', 'keyword', 'merchant')),
+            category    TEXT NOT NULL,
+            macro_group TEXT NOT NULL,
+            flow_type   TEXT
+                        CHECK(flow_type IS NULL OR flow_type IN ('expense', 'income', 'refund', 'transfer', 'investment_move')),
+            priority    INTEGER NOT NULL DEFAULT 100,
+            enabled     INTEGER NOT NULL DEFAULT 1,
+            created_at  TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_category_rules_priority
+        ON category_rules(enabled, priority, id)
+    """)
+
+    # Seed default rules idempotently ONLY when category_rules is empty
+    rule_count = conn.execute("SELECT COUNT(*) FROM category_rules").fetchone()[0]
+    if rule_count == 0:
+        conn.executemany(
+            """
+            INSERT INTO category_rules (pattern, match_type, category, macro_group, flow_type, priority, enabled)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+            """,
+            DEFAULT_CATEGORY_RULES,
+        )
+
+    existing_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()
+    }
+    if "account_id" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN account_id INTEGER REFERENCES accounts(id)")
+    if "normalized_merchant" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN normalized_merchant TEXT")
+    if "flow_type" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN flow_type TEXT NOT NULL DEFAULT 'expense'")
+    if "notes" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN notes TEXT")
+    if "manual_override" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN manual_override INTEGER NOT NULL DEFAULT 0")
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_transactions_account_id
+        ON transactions(account_id)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_transactions_flow_type
+        ON transactions(flow_type)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_transactions_category
+        ON transactions(category)
+    """)
+
+    # Backfill existing transactions once during v1 -> v2 migration
+    conn.execute("""
+        UPDATE transactions
+        SET flow_type = CASE
+            WHEN excluded_from_budget = 1 THEN 'transfer'
+            WHEN excluded_from_budget = 0 AND amount > 0 THEN 'refund'
+            ELSE 'expense'
+        END
+    """)
+
+    conn.execute("""
+        UPDATE transactions
+        SET normalized_merchant = description
+        WHERE normalized_merchant IS NULL
+    """)
+
+    unlinked_rows = conn.execute("""
+        SELECT DISTINCT bank, account_type, card_network, currency
+        FROM transactions
+        WHERE account_id IS NULL
+    """).fetchall()
+    for row in unlinked_rows:
+        account_id = get_or_create_account(
+            conn,
+            bank=row["bank"],
+            account_type=row["account_type"],
+            card_network=row["card_network"],
+            currency=row["currency"] or "ARS",
+        )
+        conn.execute(
+            """
+            UPDATE transactions
+            SET account_id = ?
+            WHERE account_id IS NULL
+              AND bank = ?
+              AND account_type = ?
+              AND card_network IS ?
+              AND currency = ?
+            """,
+            (account_id, row["bank"], row["account_type"], row["card_network"], row["currency"] or "ARS"),
+        )
+
+    conn.execute("PRAGMA user_version = 2")
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    """
+    Initialize and migrate database schema gated by PRAGMA user_version.
+
+    Fast-paths immediately when user_version >= SCHEMA_VERSION so writes never
+    re-scan existing tables.
+    """
+    current_version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if current_version >= SCHEMA_VERSION:
+        return
+
+    if current_version < 1:
+        _migrate_v0_to_v1(conn)
+    if current_version < 2:
+        _migrate_v1_to_v2(conn)
+
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
 
 
@@ -172,20 +500,413 @@ def is_file_processed(conn: sqlite3.Connection, file_id: str) -> bool:
     return row is not None
 
 
-def mark_file_processed(conn: sqlite3.Connection, file_id: str, file_name: str, bank: str | None = None) -> None:
+def mark_file_processed(
+    conn: sqlite3.Connection, file_id: str, file_name: str, bank: str | None = None
+) -> None:
+    already_in_tx = conn.in_transaction
     conn.execute(
         "INSERT OR REPLACE INTO processed_files (file_id, file_name, bank) VALUES (?, ?, ?)",
         (file_id, file_name, bank),
     )
-    conn.commit()
+    if not already_in_tx:
+        conn.commit()
 
 
 def log_error(conn: sqlite3.Connection, file_name: str, step: str, message: str) -> None:
+    already_in_tx = conn.in_transaction
     conn.execute(
         "INSERT INTO errors (file_name, step, message) VALUES (?, ?, ?)",
         (file_name, step, message),
     )
-    conn.commit()
+    if not already_in_tx:
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Accounts CRUD
+# ---------------------------------------------------------------------------
+
+def get_or_create_account(
+    conn: sqlite3.Connection,
+    bank: str,
+    account_type: str,
+    card_network: str | None = None,
+    currency: str = "ARS",
+    name: str | None = None,
+    asset_class: str | None = None,
+) -> int:
+    """Look up an account by (bank, account_type, card_network, name) or create it."""
+    bank_norm = (bank or "unknown").strip().lower()
+    account_type_norm = (account_type or "account").strip().lower()
+    card_network_norm = card_network.strip().lower() if card_network else None
+    currency_norm = (currency or "ARS").strip().upper()
+    account_name = (name.strip() if name else None) or _default_account_name(
+        bank_norm, account_type_norm, card_network_norm
+    )
+    resolved_asset_class = asset_class or _infer_asset_class(account_type_norm)
+    if resolved_asset_class not in VALID_ASSET_CLASSES:
+        raise ValueError(f"Invalid asset_class: {resolved_asset_class}")
+
+    existing = conn.execute(
+        """
+        SELECT id FROM accounts
+        WHERE bank = ? AND account_type = ? AND card_network IS ? AND name = ?
+        """,
+        (bank_norm, account_type_norm, card_network_norm, account_name),
+    ).fetchone()
+    if existing is not None:
+        return int(existing["id"])
+
+    already_in_tx = conn.in_transaction
+    cur = conn.execute(
+        """
+        INSERT INTO accounts (name, bank, account_type, asset_class, card_network, currency)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            account_name,
+            bank_norm,
+            account_type_norm,
+            resolved_asset_class,
+            card_network_norm,
+            currency_norm,
+        ),
+    )
+    if not already_in_tx:
+        conn.commit()
+    return int(cur.lastrowid)
+
+
+def list_accounts(conn: sqlite3.Connection, active_only: bool = False) -> list[dict]:
+    """Return accounts ordered by bank, account_type, and name."""
+    query = "SELECT * FROM accounts"
+    if active_only:
+        query += " WHERE is_active = 1"
+    query += " ORDER BY bank ASC, account_type ASC, name ASC, id ASC"
+    return [dict(row) for row in conn.execute(query).fetchall()]
+
+
+# ---------------------------------------------------------------------------
+# Category Rules CRUD
+# ---------------------------------------------------------------------------
+
+def list_category_rules(
+    conn: sqlite3.Connection, enabled_only: bool = True
+) -> list[dict]:
+    """Return persisted categorization/transfer rules ordered by priority ASC, id ASC."""
+    query = "SELECT * FROM category_rules"
+    if enabled_only:
+        query += " WHERE enabled = 1"
+    query += " ORDER BY priority ASC, id ASC"
+    return [dict(row) for row in conn.execute(query).fetchall()]
+
+
+def create_category_rule(
+    conn: sqlite3.Connection,
+    pattern: str,
+    category: str,
+    macro_group: str,
+    match_type: str = "regex",
+    flow_type: str | None = None,
+    priority: int = 100,
+    enabled: bool = True,
+) -> dict:
+    """Create a new category rule after validating pattern, match_type, and flow_type."""
+    cleaned_pattern = (pattern or "").strip()
+    cleaned_category = (category or "").strip()
+    cleaned_macro_group = (macro_group or "").strip()
+    cleaned_match_type = (match_type or "regex").strip().lower()
+
+    if not cleaned_pattern:
+        raise ValueError("pattern must be non-empty")
+    if not cleaned_category:
+        raise ValueError("category must be non-empty")
+    if not cleaned_macro_group:
+        raise ValueError("macro_group must be non-empty")
+    if cleaned_match_type not in VALID_MATCH_TYPES:
+        raise ValueError(f"Invalid match_type: {cleaned_match_type}")
+    if cleaned_match_type == "regex":
+        try:
+            re.compile(cleaned_pattern)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex pattern '{cleaned_pattern}': {exc}") from exc
+    if flow_type is not None and flow_type not in VALID_FLOW_TYPES:
+        raise ValueError(f"Invalid flow_type: {flow_type}")
+
+    already_in_tx = conn.in_transaction
+    cur = conn.execute(
+        """
+        INSERT INTO category_rules (pattern, match_type, category, macro_group, flow_type, priority, enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cleaned_pattern,
+            cleaned_match_type,
+            cleaned_category,
+            cleaned_macro_group,
+            flow_type,
+            int(priority),
+            1 if enabled else 0,
+        ),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        "SELECT * FROM category_rules WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return dict(row)
+
+
+def delete_category_rule(conn: sqlite3.Connection, rule_id: int) -> bool:
+    """Delete a category rule by ID. Returns True if a row was deleted."""
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM category_rules WHERE id = ?", (rule_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Vector Store Helper
+# ---------------------------------------------------------------------------
+
+def upsert_transaction_vector(
+    conn: sqlite3.Connection, txn_id: int, embedding: list[float]
+) -> None:
+    """
+    Upsert a transaction embedding into transaction_vectors.
+
+    Uses DELETE + INSERT so both sqlite-vec vec0 virtual tables and plain-table
+    fallbacks behave cleanly. Participates in caller's transaction if open.
+    """
+    if not embedding:
+        return
+
+    already_in_tx = conn.in_transaction
+    floats = [float(x) for x in embedding]
+
+    conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (txn_id,))
+    if _is_vec0_table(conn):
+        try:
+            import sqlite_vec
+
+            payload: bytes | str = sqlite_vec.serialize_float32(floats)
+        except Exception:
+            payload = json.dumps(floats)
+    else:
+        payload = json.dumps(floats)
+
+    conn.execute(
+        "INSERT INTO transaction_vectors (id, embedding) VALUES (?, ?)",
+        (txn_id, payload),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Transactions CRUD & Intake Persistence
+# ---------------------------------------------------------------------------
+
+def get_transaction_by_id(conn: sqlite3.Connection, txn_id: int) -> dict | None:
+    """Fetch a single transaction by primary key as a dict, or None if not found."""
+    row = conn.execute(
+        "SELECT * FROM transactions WHERE id = ?", (txn_id,)
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_transactions(
+    conn: sqlite3.Connection,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+    category: str | None = None,
+    uncategorized_only: bool = False,
+    account_type: str | None = None,
+    bank: str | None = None,
+) -> list[dict]:
+    """List transactions with optional filters for triage and API views."""
+    if limit < 0 or offset < 0:
+        raise ValueError("limit and offset must be >= 0")
+
+    query = "SELECT * FROM transactions WHERE 1=1"
+    params: list[object] = []
+
+    if category is not None:
+        query += " AND category = ?"
+        params.append(category)
+    if uncategorized_only:
+        query += (
+            " AND category = 'Other/Uncategorized'"
+            " AND excluded_from_budget = 0"
+            " AND flow_type != 'transfer'"
+        )
+    if account_type is not None:
+        query += " AND account_type = ?"
+        params.append(account_type)
+    if bank is not None:
+        query += " AND bank = ?"
+        params.append(bank)
+
+    query += " ORDER BY date DESC, id DESC LIMIT ? OFFSET ?"
+    params.extend([int(limit), int(offset)])
+
+    return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def update_transaction_override(
+    conn: sqlite3.Connection,
+    txn_id: int,
+    *,
+    category: str | None = None,
+    macro_group: str | None = None,
+    flow_type: str | None = None,
+    excluded_from_budget: bool | None = None,
+    notes: str | None = None,
+    embedding: list[float] | None = None,
+) -> dict | None:
+    """
+    Apply a manual user override to a transaction (sets manual_override = 1).
+
+    Updates transaction fields and transaction_vectors atomically when an
+    embedding is provided. Returns updated transaction dict, or None if not found.
+    """
+    existing = get_transaction_by_id(conn, txn_id)
+    if existing is None:
+        return None
+
+    if flow_type is not None and flow_type not in VALID_FLOW_TYPES:
+        raise ValueError(f"Invalid flow_type: {flow_type}")
+
+    updates: list[str] = ["manual_override = 1"]
+    params: list[object] = []
+
+    if category is not None:
+        updates.append("category = ?")
+        params.append(category)
+    if macro_group is not None:
+        updates.append("macro_group = ?")
+        params.append(macro_group)
+    if flow_type is not None:
+        updates.append("flow_type = ?")
+        params.append(flow_type)
+        if excluded_from_budget is None:
+            if flow_type == "transfer":
+                updates.append("excluded_from_budget = 1")
+            elif existing.get("flow_type") == "transfer":
+                updates.append("excluded_from_budget = 0")
+    if excluded_from_budget is not None:
+        updates.append("excluded_from_budget = ?")
+        params.append(1 if excluded_from_budget else 0)
+    if notes is not None:
+        updates.append("notes = ?")
+        params.append(notes)
+
+    params.append(txn_id)
+
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        conn.execute(
+            f"UPDATE transactions SET {', '.join(updates)} WHERE id = ?",
+            params,
+        )
+        if embedding is not None:
+            upsert_transaction_vector(conn, txn_id, embedding)
+        if not already_in_tx:
+            conn.commit()
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
+
+    return get_transaction_by_id(conn, txn_id)
+
+
+def update_transaction_classification(
+    conn: sqlite3.Connection,
+    txn_id: int,
+    *,
+    category: str,
+    macro_group: str,
+    flow_type: str,
+    excluded_from_budget: bool,
+    normalized_merchant: str | None = None,
+    embedding: list[float] | None = None,
+) -> bool:
+    """
+    Re-classify a transaction ONLY when manual_override = 0 (preserves INV-08).
+
+    Returns True if the row was updated, False if missing or manually overridden.
+    """
+    if flow_type not in VALID_FLOW_TYPES:
+        raise ValueError(f"Invalid flow_type: {flow_type}")
+
+    excluded_int = 1 if (excluded_from_budget or flow_type == "transfer") else 0
+
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        if normalized_merchant is not None:
+            cur = conn.execute(
+                """
+                UPDATE transactions
+                SET category = ?,
+                    macro_group = ?,
+                    flow_type = ?,
+                    excluded_from_budget = ?,
+                    normalized_merchant = ?
+                WHERE id = ? AND manual_override = 0
+                """,
+                (
+                    category,
+                    macro_group,
+                    flow_type,
+                    excluded_int,
+                    normalized_merchant,
+                    txn_id,
+                ),
+            )
+        else:
+            cur = conn.execute(
+                """
+                UPDATE transactions
+                SET category = ?,
+                    macro_group = ?,
+                    flow_type = ?,
+                    excluded_from_budget = ?
+                WHERE id = ? AND manual_override = 0
+                """,
+                (category, macro_group, flow_type, excluded_int, txn_id),
+            )
+
+        updated = cur.rowcount > 0
+        if updated and embedding is not None:
+            upsert_transaction_vector(conn, txn_id, embedding)
+        if not already_in_tx:
+            conn.commit()
+        return updated
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
+
+
+def _resolve_flow_type(txn: dict) -> str:
+    raw_flow = txn.get("flow_type")
+    if raw_flow is not None:
+        if raw_flow not in VALID_FLOW_TYPES:
+            raise ValueError(f"Invalid flow_type: {raw_flow}")
+        return raw_flow
+    if txn.get("excluded_from_budget"):
+        return "transfer"
+    if float(txn["amount"]) > 0:
+        return "refund"
+    return "expense"
 
 
 def write_intake_payload(
@@ -194,16 +915,17 @@ def write_intake_payload(
     transactions: list[dict],
     upcoming_installments: list[dict] | None = None,
     file_id: str | None = None,
-    db_path: str = DB_PATH,
+    db_path: str | None = None,
 ) -> dict:
     """
     Task 4: Database Write.
-    
-    Atomically persists categorized transactions, upcoming installments, and vector embeddings.
-    Both relational and vector writes occur in the same logical operation (transaction).
+
+    Atomically persists accounts, categorized transactions, upcoming installments,
+    and vector embeddings inside one SQLite transaction. Uses statement-scoped
+    occurrence indexing so legitimate identical same-day charges both persist
+    while re-ingesting the same statement remains idempotent (INV-06).
     Marks source file as processed only after successful commit.
-    Uses a fresh connection.
-    
+
     Returns:
       { "file": file_name, "bank": bank, "transactions_written": count, "status": "committed" }
     """
@@ -225,15 +947,45 @@ def write_intake_payload(
             conn.execute("BEGIN TRANSACTION")
 
             written_count = 0
+            occurrence_counts: dict[tuple[str, str, str, str], int] = {}
+
             for txn in transactions:
-                duplicate_key = transaction_duplicate_key(txn)
+                base_tuple = (
+                    str(txn.get("close_date") or ""),
+                    str(txn["date"]),
+                    str(txn["description"]),
+                    str(txn["amount"]),
+                )
+                occurrence_index = occurrence_counts.get(base_tuple, 0)
+                occurrence_counts[base_tuple] = occurrence_index + 1
+                duplicate_key = transaction_duplicate_key(
+                    txn, occurrence_index=occurrence_index
+                )
+
+                account_id = txn.get("account_id")
+                if account_id is None:
+                    account_id = get_or_create_account(
+                        conn,
+                        bank=bank,
+                        account_type=txn["account_type"],
+                        card_network=txn.get("card_network"),
+                        currency=txn.get("currency", "ARS"),
+                    )
+
+                flow_type = _resolve_flow_type(txn)
+                excluded = 1 if (txn.get("excluded_from_budget") or flow_type == "transfer") else 0
+                normalized_merchant = txn.get("normalized_merchant") or txn["description"]
+                notes = txn.get("notes")
+                manual_override = 1 if txn.get("manual_override") else 0
+
                 cur = conn.execute(
                     """
                     INSERT OR IGNORE INTO transactions (
                         source_file_id, file_name, bank, account_type, card_network,
-                        close_date, date, description, amount, currency, installment,
-                        category, macro_group, excluded_from_budget, duplicate_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        account_id, close_date, date, description, normalized_merchant,
+                        amount, currency, installment, category, macro_group,
+                        flow_type, excluded_from_budget, notes, manual_override, duplicate_key
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         target_file_id,
@@ -241,15 +993,20 @@ def write_intake_payload(
                         bank,
                         txn["account_type"],
                         txn.get("card_network"),
+                        account_id,
                         txn.get("close_date"),
                         txn["date"],
                         txn["description"],
+                        normalized_merchant,
                         txn["amount"],
                         txn.get("currency", "ARS"),
                         txn.get("installment"),
                         txn["category"],
                         txn["macro_group"],
-                        1 if txn.get("excluded_from_budget") else 0,
+                        flow_type,
+                        excluded,
+                        notes,
+                        manual_override,
                         duplicate_key,
                     ),
                 )
@@ -261,17 +1018,7 @@ def write_intake_payload(
                 # Write embedding to vector store in the same transaction
                 embedding = txn.get("embedding")
                 if embedding:
-                    try:
-                        import sqlite_vec
-                        conn.execute(
-                            "INSERT INTO transaction_vectors (id, embedding) VALUES (?, ?)",
-                            (txn_id, sqlite_vec.serialize_float32(embedding)),
-                        )
-                    except Exception:
-                        conn.execute(
-                            "INSERT INTO transaction_vectors (id, embedding) VALUES (?, ?)",
-                            (txn_id, str(embedding)),
-                        )
+                    upsert_transaction_vector(conn, txn_id, embedding)
                 written_count += 1
 
             for inst in upcoming:
@@ -308,13 +1055,17 @@ def get_all_transactions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM transactions").fetchall()
 
 
-def totals_by_macro_group(conn: sqlite3.Connection, start_date: str | None = None, end_date: str | None = None) -> list[sqlite3.Row]:
+def totals_by_macro_group(
+    conn: sqlite3.Connection,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> list[sqlite3.Row]:
     query = """
         SELECT macro_group, category, SUM(amount) AS total, COUNT(*) AS txn_count
         FROM transactions
         WHERE excluded_from_budget = 0
     """
-    params = []
+    params: list[object] = []
     if start_date and end_date:
         query += " AND date BETWEEN ? AND ?"
         params.extend([start_date, end_date])

@@ -8,7 +8,11 @@ No LLM inference or guessing.
 
 import os
 import re
-from pypdf import PdfReader
+
+try:
+    from pypdf import PdfReader
+except ImportError:  # pragma: no cover - optional in lightweight test/runtime envs
+    PdfReader = None
 
 
 def normalize_pattern(value: str) -> str:
@@ -77,6 +81,8 @@ def extract_first_page_text(pdf_path: str) -> str:
     """Extract only page one, where the statement issuer is identified."""
     if not os.path.exists(pdf_path):
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
+    if PdfReader is None:
+        raise ImportError("pypdf is required to extract text from PDF statements")
 
     try:
         reader = PdfReader(pdf_path)

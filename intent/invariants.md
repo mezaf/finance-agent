@@ -1,4 +1,4 @@
-# System Invariants (`INV-01` – `INV-10`)
+# System Invariants (`INV-01` – `INV-11`)
 
 These invariants are non-negotiable financial and architectural laws. Every intent implementation must uphold all applicable invariants, and [`qa-verifier`](roles/qa-verifier.md) must encode automated checks for each in `tests/intent_evals/`.
 
@@ -46,3 +46,9 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 - `project-manager` owns `INTENT.md`, `AGENTS.md`, `intent/**`, and user communication, and **never** writes application code or tests.
 - Each module specialist edits **only** files inside its declared ownership boundary in [`AGENTS.md`](../AGENTS.md).
 - Only `qa-verifier` may certify an intent as `verified` via independent tests and intent evals.
+
+### `INV-11` — Pinned Dependencies & Reproducible Builds
+- Every Python dependency in `requirements.txt` must be pinned to an exact version (`package==X.Y.Z`) to prevent silent breaking upgrades and supply-chain drift.
+- Secondary requirement files (such as `web_app/requirements.txt`) must reference the single canonical root file (`-r ../requirements.txt`) or use matching exact `==` pins — never unpinned names or open `>=` ranges.
+- Frontend CDN scripts (e.g., Plotly.js) must specify an exact pinned version URL.
+
