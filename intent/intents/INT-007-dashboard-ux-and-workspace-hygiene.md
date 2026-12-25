@@ -1,6 +1,6 @@
 # INT-007: Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene
 
-- **Status**: `proposed`
+- **Status**: `verified`
 - **Phase**: Phase 4 — UX Polish & Operational Hardening
 - **Depends On**: `INT-001` through `INT-006`
 - **Invariants**: `INV-04`, `INV-05`, `INV-09`, `INV-10`

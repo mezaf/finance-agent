@@ -17,7 +17,7 @@ All product definitions, domain laws, and role boundaries live under one source 
 - **North Star & Intent Registry**: [`INTENT.md`](INTENT.md)
 - **Agent Rules & Ownership Matrix**: [`AGENTS.md`](AGENTS.md)
 - **Domain Glossary**: [`intent/domain.md`](intent/domain.md)
-- **Hard Invariants (`INV-01` – `INV-10`)**: [`intent/invariants.md`](intent/invariants.md)
+- **Hard Invariants (`INV-01` – `INV-11`)**: [`intent/invariants.md`](intent/invariants.md)
 - **Role Definitions**: [`intent/roles/`](intent/roles/) (`project-manager`, `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`, `qa-verifier`)
 - **Capability Intents**: [`intent/intents/`](intent/intents/) (`INT-001` – `INT-007`)
 
@@ -33,7 +33,7 @@ All product definitions, domain laws, and role boundaries live under one source 
 | `data_analysis/` | `analytics-specialist` | Read-only deterministic SQL aggregations, FX/UVA calculations, budgeting, debt/net worth, money leakage signals, and local semantic search/chat. |
 | `web_app/*.py` | `backend-api-engineer` | Flask REST API, upload & intake job lifecycle, validation, and secure server defaults. |
 | `web_app/frontend_static/` | `ui-ux-expert` | Interactive Plotly.js dashboard UI, Financial Trust design system, FX toggle, and assistant panel. |
-| `tests/` | `qa-verifier` | Independent unit tests and `tests/intent_evals/` verifying `INV-01..10` and `INT-001..007`. |
+| `tests/` | `qa-verifier` | Independent unit tests and `tests/intent_evals/` verifying `INV-01..11` and `INT-001..007`. |
 
 ---
 

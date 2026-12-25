@@ -908,8 +908,12 @@ class TestUIContractAndINV11INT006(unittest.TestCase):
     """UI wiring, static DOM ID integrity, node --check, and INV-11 Plotly 2.35.2 pins."""
 
     def test_index_html_int_006_wiring_dom_ids_js_and_cdn_pins(self):
-        index_path = REPO_ROOT / "web_app" / "frontend_static" / "index.html"
-        html = index_path.read_text(encoding="utf-8")
+        from .frontend_helpers import assert_frontend_js_valid
+
+        bundle, js_checked = assert_frontend_js_valid(self, REPO_ROOT)
+        html = bundle["html"]
+        combined = bundle["combined"]
+        all_js = bundle["all_js"]
 
         for token in (
             "navLeakageBtn",
@@ -923,7 +927,7 @@ class TestUIContractAndINV11INT006(unittest.TestCase):
             "/api/search",
             "/api/source_pdf",
         ):
-            self.assertIn(token, html, f"Expected INT-006 UI token '{token}' in index.html")
+            self.assertIn(token, combined, f"Expected INT-006 UI token '{token}' in frontend bundle")
 
         # INV-11: Plotly CDN primary + fallback URLs pin exact 2.35.2
         plotly_urls = re.findall(r"https://[^\s'\"]+plotly[^\s'\"]*", html, re.I)
@@ -931,45 +935,12 @@ class TestUIContractAndINV11INT006(unittest.TestCase):
         for url in plotly_urls:
             self.assertIn("2.35.2", url, f"Expected Plotly CDN pin 2.35.2 in '{url}'")
 
-        # Check all inline <script> blocks pass node --check
-        scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, re.S | re.I)
-        inline_js_parts: list[str] = []
-        js_checked = 0
-        for attrs, body in scripts:
-            attrs_lower = attrs.lower()
-            if "src=" in attrs_lower:
-                continue
-            if "application/json" in attrs_lower:
-                json.loads(body)
-                continue
-            inline_js_parts.append(body)
-            with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".js", encoding="utf-8", delete=False
-            ) as tmp_js:
-                tmp_js.write(body)
-                tmp_js_path = tmp_js.name
-            try:
-                proc = subprocess.run(
-                    ["node", "--check", tmp_js_path],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(
-                    proc.returncode,
-                    0,
-                    f"node --check failed on inline script:\n{proc.stderr}",
-                )
-                js_checked += 1
-            finally:
-                if os.path.exists(tmp_js_path):
-                    os.remove(tmp_js_path)
+        self.assertGreaterEqual(js_checked, 7)
 
-        self.assertGreaterEqual(js_checked, 1)
-
-        # Static getElementById references all exist in index.html DOM
+        # Static getElementById references all exist in index.html DOM or are dynamically created in JS
         html_ids = set(re.findall(r'\bid\s*=\s*"([^"]+)"', html))
         html_ids |= set(re.findall(r"\bid\s*=\s*'([^']+)'", html))
-        all_js = "\n".join(inline_js_parts)
+        html_ids |= set(re.findall(r"""\.id\s*=\s*['"]([^'"]+)['"]""", all_js))
         id_refs = set(re.findall(r"""getElementById\(\s*['"]([^'"]+)['"]\s*\)""", all_js))
         missing_ids = sorted(ref for ref in id_refs if ref not in html_ids)
         self.assertEqual(

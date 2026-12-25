@@ -3,6 +3,9 @@ import os
 import re
 import shutil
 import sys
+import threading
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
@@ -50,6 +53,17 @@ PROCESSED_FOLDER.mkdir(parents=True, exist_ok=True)
 ALLOWED_OVERRIDE_FIELDS = frozenset(
     {"category", "macro_group", "flow_type", "excluded_from_budget", "notes"}
 )
+ALLOWED_PDF_MIMETYPES = frozenset(
+    {"application/pdf", "application/x-pdf", "application/octet-stream", ""}
+)
+_SAFE_FILE_ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
+
+_JOBS_LOCK = threading.Lock()
+_INTAKE_JOBS: dict[str, dict] = {}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def init_db(db_path: str | None = None) -> None:
@@ -58,10 +72,62 @@ def init_db(db_path: str | None = None) -> None:
         db.init_db(conn)
 
 
+def _validate_file_id(file_id: str) -> str:
+    if not isinstance(file_id, str):
+        raise ValueError("Invalid file_id.")
+    cleaned = file_id.strip()
+    if (
+        not cleaned
+        or "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or not _SAFE_FILE_ID_RE.match(cleaned)
+    ):
+        raise ValueError("Invalid file_id.")
+    return cleaned
+
+
+def validate_pdf_upload(file_storage) -> None:
+    """Validate uploaded file extension, MIME type, and %PDF- magic header."""
+    if file_storage is None:
+        raise ValueError("No file selected for upload.")
+
+    filename = (getattr(file_storage, "filename", None) or "").strip()
+    if not filename:
+        raise ValueError("No file selected for upload.")
+    if not filename.lower().endswith(".pdf"):
+        raise ValueError("Only PDF files (.pdf) are allowed.")
+
+    raw_mime = (getattr(file_storage, "mimetype", None) or "").strip().lower()
+    mime_base = raw_mime.split(";", 1)[0].strip()
+    if mime_base not in ALLOWED_PDF_MIMETYPES:
+        raise ValueError(
+            f"Unsupported MIME type '{mime_base}'. Only PDF files are allowed."
+        )
+
+    stream = getattr(file_storage, "stream", None)
+    if stream is None:
+        raise ValueError("Uploaded file stream is missing.")
+
+    pos = stream.tell() if hasattr(stream, "tell") else 0
+    header = stream.read(5)
+    if hasattr(stream, "seek"):
+        stream.seek(pos)
+    if isinstance(header, str):
+        header = header.encode("latin-1", errors="ignore")
+    if header != b"%PDF-":
+        raise ValueError(
+            "Uploaded file is not a valid PDF document (missing %PDF- header)."
+        )
+
+
 def save_uploaded_pdf(file_storage, file_id: str) -> str:
+    clean_id = _validate_file_id(file_id)
     UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
     filename = secure_filename(file_storage.filename)
-    dest_filename = f"{file_id}_{filename}"
+    if not filename.lower().endswith(".pdf"):
+        filename = f"{filename}.pdf" if filename else "upload.pdf"
+    dest_filename = f"{clean_id}_{filename}"
     dest_path = UPLOAD_FOLDER / dest_filename
     file_storage.save(dest_path)
     logger.info(f"Saved PDF '{filename}' to path: {dest_path}")
@@ -69,13 +135,33 @@ def save_uploaded_pdf(file_storage, file_id: str) -> str:
 
 
 def get_uploaded_pdf_path(file_id: str, *, include_processed: bool = False) -> Path:
-    matches = list(UPLOAD_FOLDER.glob(f"{file_id}_*"))
+    clean_id = _validate_file_id(file_id)
+    upload_root = UPLOAD_FOLDER.resolve()
+    matches = [
+        p
+        for p in UPLOAD_FOLDER.glob(f"{clean_id}_*")
+        if p.is_file() and p.resolve().parent == upload_root
+    ]
     if not matches and include_processed:
-        matches = list(PROCESSED_FOLDER.glob(f"{file_id}_*"))
+        processed_root = PROCESSED_FOLDER.resolve()
+        matches = [
+            p
+            for p in PROCESSED_FOLDER.glob(f"{clean_id}_*")
+            if p.is_file() and p.resolve().parent == processed_root
+        ]
     if not matches:
-        logger.error(f"File ID {file_id} not found in upload directory: {UPLOAD_FOLDER}")
-        raise FileNotFoundError(f"Uploaded file with ID {file_id} not found.")
+        logger.error(f"File ID {clean_id} not found in upload directory: {UPLOAD_FOLDER}")
+        raise FileNotFoundError(f"Uploaded file with ID {clean_id} not found.")
     return matches[0]
+
+
+def is_uploaded_pdf_pending(file_id: str) -> bool:
+    """Return True only when file_id exists in UPLOAD_FOLDER and has not yet been processed."""
+    try:
+        get_uploaded_pdf_path(file_id, include_processed=False)
+        return True
+    except (FileNotFoundError, ValueError):
+        return False
 
 
 def get_uploaded_pdf_name(file_id: str) -> str:
@@ -86,7 +172,7 @@ def get_uploaded_pdf_name(file_id: str) -> str:
 def get_uploaded_pdf_info(file_id: str) -> dict:
     path = get_uploaded_pdf_path(file_id, include_processed=True)
     filename = path.name.split("_", 1)[1]
-    is_processed = path.parent == PROCESSED_FOLDER
+    is_processed = path.resolve().parent == PROCESSED_FOLDER.resolve()
     return {
         "file_name": filename,
         "file_path": str(path),
@@ -129,6 +215,86 @@ def process_uploaded_pdf(file_id: str) -> dict:
             "success": False,
             "message": f"Failed to process statement: {exc}",
         }
+
+
+def start_intake_job(file_id: str) -> dict:
+    """Queue and run statement intake asynchronously in a background daemon thread."""
+    info = get_uploaded_pdf_info(file_id)
+    if info["status"] == "processed":
+        raise ValueError("This statement has already been processed.")
+
+    job_id = str(uuid.uuid4())
+    now = _utc_now_iso()
+    job = {
+        "job_id": job_id,
+        "file_id": file_id,
+        "file_name": info["file_name"],
+        "status": "queued",
+        "message": f"Queued {info['file_name']} for processing...",
+        "transactions_written": 0,
+        "result": None,
+        "charts": None,
+        "error": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    with _JOBS_LOCK:
+        _INTAKE_JOBS[job_id] = job
+        snapshot = dict(job)
+
+    def _run_job() -> None:
+        with _JOBS_LOCK:
+            current = _INTAKE_JOBS[job_id]
+            current["status"] = "running"
+            current["message"] = f"Processing {info['file_name']}..."
+            current["updated_at"] = _utc_now_iso()
+        try:
+            outcome = process_uploaded_pdf(file_id)
+            with _JOBS_LOCK:
+                current = _INTAKE_JOBS[job_id]
+                if outcome.get("success"):
+                    current["status"] = "completed"
+                    current["message"] = outcome.get("message") or f"Processed {info['file_name']}."
+                    current["transactions_written"] = outcome.get("transactions_written", 0)
+                    current["result"] = outcome.get("result")
+                    current["charts"] = outcome.get("charts")
+                    current["error"] = None
+                else:
+                    err_msg = outcome.get("message") or "Statement processing failed."
+                    current["status"] = "failed"
+                    current["message"] = err_msg
+                    current["error"] = err_msg
+                current["updated_at"] = _utc_now_iso()
+        except Exception as exc:
+            logger.exception(f"Unhandled error in background intake job {job_id}: {exc}")
+            with _JOBS_LOCK:
+                current = _INTAKE_JOBS[job_id]
+                current["status"] = "failed"
+                current["error"] = str(exc)
+                current["message"] = f"Failed to process statement: {exc}"
+                current["updated_at"] = _utc_now_iso()
+
+    worker = threading.Thread(target=_run_job, name=f"intake-job-{job_id[:8]}", daemon=True)
+    worker.start()
+    return snapshot
+
+
+def get_intake_job(job_id: str) -> dict | None:
+    with _JOBS_LOCK:
+        job = _INTAKE_JOBS.get(job_id)
+        return dict(job) if job is not None else None
+
+
+def list_intake_jobs(limit: int = 20) -> list[dict]:
+    clamped = max(1, min(int(limit), 200))
+    with _JOBS_LOCK:
+        jobs = sorted(
+            _INTAKE_JOBS.values(),
+            key=lambda j: j.get("created_at", ""),
+            reverse=True,
+        )
+        return [dict(j) for j in jobs[:clamped]]
+
 
 
 def get_all_chart_data(

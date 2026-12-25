@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -50,6 +51,7 @@ if __package__:
         get_debt_summary_data,
         get_debts_list,
         get_fx_rates,
+        get_intake_job,
         get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
@@ -58,6 +60,8 @@ if __package__:
         get_uploaded_pdf_info,
         get_uva_rates,
         init_db,
+        is_uploaded_pdf_pending,
+        list_intake_jobs,
         override_transaction,
         process_uploaded_pdf,
         remove_account_entry,
@@ -75,9 +79,11 @@ if __package__:
         save_uploaded_pdf,
         save_uva_rate,
         search_transactions_semantic,
+        start_intake_job,
         suggest_transaction_category,
         update_account_entry,
         update_debt_entry,
+        validate_pdf_upload,
     )
     from .chat import simple_intent_matches
 else:
@@ -105,6 +111,7 @@ else:
         get_debt_summary_data,
         get_debts_list,
         get_fx_rates,
+        get_intake_job,
         get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
@@ -113,6 +120,8 @@ else:
         get_uploaded_pdf_info,
         get_uva_rates,
         init_db,
+        is_uploaded_pdf_pending,
+        list_intake_jobs,
         override_transaction,
         process_uploaded_pdf,
         remove_account_entry,
@@ -130,9 +139,11 @@ else:
         save_uploaded_pdf,
         save_uva_rate,
         search_transactions_semantic,
+        start_intake_job,
         suggest_transaction_category,
         update_account_entry,
         update_debt_entry,
+        validate_pdf_upload,
     )
     from chat import simple_intent_matches
 
@@ -141,11 +152,23 @@ PROCESSED_FOLDER.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__, static_folder=str(APP_DIR / "frontend_static"), static_url_path="/")
 app.debug = os.environ.get("FLASK_DEBUG", "").strip().lower() in ("1", "true", "yes")
-CORS(app)
+
+_raw_cors = (os.environ.get("CORS_ORIGINS") or "").strip()
+if _raw_cors:
+    _cors_origins: object = [origin.strip() for origin in _raw_cors.split(",") if origin.strip()]
+else:
+    _cors_origins = re.compile(r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$")
+CORS(app, resources={r"/api/*": {"origins": _cors_origins}})
+
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_MB", "50")) * 1024 * 1024
 
 init_db()
+
+
+@app.errorhandler(413)
+def request_entity_too_large(_error):
+    return jsonify({"error": "Uploaded file exceeds maximum allowed size."}), 413
 
 
 def _parse_query_bool(raw: str | None) -> bool:
@@ -167,9 +190,15 @@ def upload_file():
         return jsonify({"error": "No file part in the request."}), 400
 
     file = request.files["file"]
-    if file.filename == "":
+    if not file or file.filename == "":
         logger.warning("Upload failed: Empty filename.")
         return jsonify({"error": "No file selected for upload."}), 400
+
+    try:
+        validate_pdf_upload(file)
+    except ValueError as exc:
+        logger.warning(f"Upload validation rejected '{file.filename}': {exc}")
+        return jsonify({"error": str(exc)}), 400
 
     try:
         file_id = str(uuid.uuid4())
@@ -183,6 +212,8 @@ def upload_file():
             "status": "uploaded",
             "message": f"File '{info['file_name']}' uploaded successfully.",
         })
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         logger.exception(f"Exception during /api/upload: {exc}")
         return jsonify({"error": f"Failed to upload file: {str(exc)}"}), 500
@@ -191,12 +222,61 @@ def upload_file():
 @app.route("/api/process_upload/<file_id>", methods=["POST"])
 def process_upload(file_id):
     logger.info(f"Received request to process uploaded file_id={file_id}")
+    body = request.get_json(silent=True) or {}
+    is_async = _parse_query_bool(request.args.get("async")) or (
+        isinstance(body, dict) and bool(body.get("async"))
+    )
+
+    try:
+        info = get_uploaded_pdf_info(file_id)
+    except ValueError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except FileNotFoundError:
+        return jsonify({"success": False, "error": f"Uploaded file '{file_id}' not found."}), 404
+
+    if info["status"] == "processed":
+        return jsonify({
+            "success": False,
+            "already_processed": True,
+            "error": "This statement has already been processed.",
+        }), 409
+
+    if is_async:
+        try:
+            job = start_intake_job(file_id)
+            return jsonify(job), 202
+        except FileNotFoundError:
+            return jsonify({"success": False, "error": f"Uploaded file '{file_id}' not found."}), 404
+        except ValueError as exc:
+            return jsonify({"success": False, "already_processed": True, "error": str(exc)}), 409
+        except Exception as exc:
+            logger.exception(f"Exception starting async intake job for file_id={file_id}: {exc}")
+            return jsonify({"success": False, "error": str(exc)}), 500
+
     try:
         result = process_uploaded_pdf(file_id)
-        return jsonify(result)
+        return jsonify(result), 200
     except Exception as exc:
         logger.exception(f"Exception during /api/process_upload/{file_id}: {exc}")
         return jsonify({"success": False, "error": str(exc)}), 500
+
+
+@app.route("/api/jobs", methods=["GET"])
+def list_jobs_route():
+    raw_limit = request.args.get("limit", "20")
+    try:
+        limit = max(1, min(int(raw_limit), 200))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+    return jsonify({"jobs": list_intake_jobs(limit=limit)}), 200
+
+
+@app.route("/api/jobs/<job_id>", methods=["GET"])
+def get_job_route(job_id):
+    job = get_intake_job(job_id)
+    if job is None:
+        return jsonify({"error": "Job not found."}), 404
+    return jsonify(job), 200
 
 
 @app.route("/api/charts", methods=["GET"])
@@ -225,32 +305,73 @@ def charts():
 @app.route("/api/chat", methods=["POST"])
 def chat():
     data = request.get_json(silent=True) or {}
-    message = (data.get("message") or "").strip()
-    file_id = data.get("fileId")
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
 
-    logger.info(f"Received /api/chat message: '{message}' | fileId: {file_id}")
+    message = (data.get("message") or "").strip() if isinstance(data.get("message"), str) else ""
+    raw_file_id = data.get("fileId")
+    file_id = raw_file_id.strip() if isinstance(raw_file_id, str) and raw_file_id.strip() else None
+
+    raw_history = data.get("history")
+    if raw_history is not None and not isinstance(raw_history, list):
+        return jsonify({"error": "history must be a list of message objects."}), 400
+
+    history: list[dict] = []
+    if isinstance(raw_history, list):
+        for item in raw_history:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role").strip() if isinstance(item.get("role"), str) else "user"
+            text_val = item.get("text") if isinstance(item.get("text"), str) else item.get("content")
+            if isinstance(text_val, str) and text_val.strip():
+                clean_text = text_val.strip()
+                history.append({"role": role or "user", "text": clean_text, "content": clean_text})
+
+    logger.info(
+        f"Received /api/chat message: '{message}' | fileId: {file_id} | history_len: {len(history)}"
+    )
 
     if not message:
         return jsonify({"error": "Message text is required."}), 400
 
-    if file_id and simple_intent_matches(message):
-        logger.info(f"Detected processing intent for fileId={file_id}. Running Intake Orchestrator...")
-        result = process_uploaded_pdf(file_id)
-        logger.info(f"Intake processing result for fileId={file_id}: {result}")
-        return jsonify({
-            "reply": result["message"],
-            "action": result.get("action", "processed"),
-            "fileId": file_id,
-            "charts": result.get("charts") or get_all_chart_data(),
-        })
+    stale_file_id = False
+    if file_id:
+        pending = is_uploaded_pdf_pending(file_id)
+        if simple_intent_matches(message) and pending:
+            logger.info(f"Detected processing intent for pending fileId={file_id}.")
+            if bool(data.get("async")):
+                job = start_intake_job(file_id)
+                return jsonify({
+                    "reply": job["message"],
+                    "action": "queued",
+                    "job_id": job["job_id"],
+                    "job": job,
+                    "fileId": None,
+                    "clearFileId": True,
+                }), 202
+            result = process_uploaded_pdf(file_id)
+            logger.info(f"Intake processing result for fileId={file_id}: {result}")
+            return jsonify({
+                "reply": result["message"],
+                "action": result.get("action", "processed"),
+                "fileId": None,
+                "clearFileId": True,
+                "charts": result.get("charts") or get_all_chart_data(),
+            }), 200
+        if not pending:
+            stale_file_id = True
 
     try:
         from data_analysis.analysis import answer_chat_query
         from db import db as db_mod
 
         with db_mod.fresh_connection() as conn:
-            result = answer_chat_query(conn, message, data.get("history"))
-        return jsonify(result)
+            result = answer_chat_query(conn, message, history)
+        if stale_file_id:
+            result = dict(result)
+            result["clearFileId"] = True
+            result["fileId"] = None
+        return jsonify(result), 200
     except Exception as exc:
         logger.exception(f"Exception during /api/chat: {exc}")
         return jsonify({"reply": "I couldn't query the transaction data just now. Please try again."}), 500
@@ -978,10 +1099,19 @@ def serve_pdf(file_id):
     logger.info(f"Received request to serve PDF file_id={file_id}")
     try:
         info = get_uploaded_pdf_info(file_id)
-        file_path = info["file_path"]
+        file_path = Path(info["file_path"])
+        if not file_path.is_file():
+            return jsonify({"error": "Uploaded PDF not found."}), 404
 
         logger.info(f"Serving PDF file: {info['file_name']} from {file_path}")
-        return send_file(file_path, as_attachment=True)
+        return send_file(
+            file_path,
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name=info["file_name"],
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     except FileNotFoundError:
         return jsonify({"error": "Uploaded PDF not found."}), 404
     except Exception as exc:

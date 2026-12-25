@@ -1,0 +1,632 @@
+// js/triage.js — Uncategorized transaction triage, category rules & local semantic search
+
+// ==========================================================================
+// UNCATEGORIZED TRIAGE & CATEGORY RULES MANAGER (INT-001)
+// ==========================================================================
+
+function buildCategoryOptionsMarkup(selectedCategory) {
+  const grouped = {};
+  Object.entries(categoryToMacroMap).forEach(([cat, macro]) => {
+    const groupName = macro || 'Other';
+    if (!grouped[groupName]) grouped[groupName] = [];
+    grouped[groupName].push(cat);
+  });
+
+  const preferredOrder = [
+    '70% Needs/Fixed Pays',
+    '20% Savings & Invest',
+    '10% Leisure & Others'
+  ];
+  const groupKeys = Object.keys(grouped).sort((a, b) => {
+    const idxA = preferredOrder.indexOf(a);
+    const idxB = preferredOrder.indexOf(b);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return a.localeCompare(b);
+  });
+
+  return groupKeys.map(groupName => {
+    const options = grouped[groupName]
+      .slice()
+      .sort((a, b) => a.localeCompare(b))
+      .map(cat => {
+        const selectedAttr = (cat === selectedCategory) ? ' selected' : '';
+        return `<option value="${escapeHtml(cat)}"${selectedAttr}>${escapeHtml(cat)} (${escapeHtml(groupName)})</option>`;
+      })
+      .join('');
+    return `<optgroup label="${escapeHtml(groupName)}">${options}</optgroup>`;
+  }).join('');
+}
+
+function buildFlowTypeOptionsMarkup(selectedFlowType, includeAuto = false) {
+  const parts = [];
+  if (includeAuto) {
+    const autoSelected = (!selectedFlowType) ? ' selected' : '';
+    parts.push(`<option value=""${autoSelected}>Auto</option>`);
+  }
+  const ordered = ['expense', 'income', 'refund', 'transfer', 'investment_move'];
+  const flowList = [...new Set([...ordered.filter(f => availableFlowTypes.includes(f)), ...availableFlowTypes])];
+  flowList.forEach(ft => {
+    const selectedAttr = (ft === selectedFlowType) ? ' selected' : '';
+    parts.push(`<option value="${escapeHtml(ft)}"${selectedAttr}>${escapeHtml(formatFlowTypeLabel(ft))}</option>`);
+  });
+  return parts.join('');
+}
+
+function updateTriageBadge(count) {
+  const safeCount = Number.isFinite(count) ? Math.max(0, count) : 0;
+  const badge = document.getElementById('triageCountBadge');
+  const queueCount = document.getElementById('triageQueueCount');
+  const kpiTriageValue = document.getElementById('kpiTriageValue');
+  const kpiTriageSub = document.getElementById('kpiTriageSub');
+  if (badge) {
+    badge.textContent = String(safeCount);
+    badge.classList.toggle('zero', safeCount === 0);
+  }
+  if (queueCount) {
+    queueCount.textContent = `${safeCount} ${safeCount === 1 ? 'item' : 'items'}`;
+  }
+  if (kpiTriageValue) {
+    kpiTriageValue.textContent = String(safeCount);
+    kpiTriageValue.classList.toggle('positive', safeCount === 0);
+  }
+  if (kpiTriageSub) {
+    kpiTriageSub.textContent = safeCount === 0
+      ? 'All caught up — zero uncategorized items'
+      : 'Click to triage & save rules';
+  }
+}
+
+async function loadTriageAndRules(options = {}) {
+  const silent = Boolean(options.silent);
+  if (!silent) {
+    setAppStatus('loading', 'Loading triage & rules...');
+  }
+
+  try {
+    const [txRes, rulesRes] = await Promise.all([
+      fetch('/api/transactions?uncategorized=true&limit=100'),
+      fetch('/api/category_rules')
+    ]);
+
+    if (rulesRes.ok) {
+      const rulesPayload = await rulesRes.json();
+      if (rulesPayload && typeof rulesPayload.categories === 'object' && rulesPayload.categories) {
+        categoryToMacroMap = rulesPayload.categories;
+      }
+      if (Array.isArray(rulesPayload.flow_types) && rulesPayload.flow_types.length > 0) {
+        availableFlowTypes = rulesPayload.flow_types;
+      }
+      categoryRules = Array.isArray(rulesPayload.rules) ? rulesPayload.rules : [];
+    }
+
+    if (txRes.ok) {
+      const txPayload = await txRes.json();
+      uncategorizedTransactions = Array.isArray(txPayload) ? txPayload : [];
+    }
+
+    updateTriageBadge(uncategorizedTransactions.length);
+    populateRuleFormSelects();
+    renderTriageList();
+    renderRulesTable();
+
+    if (!silent) {
+      setAppStatus('idle', 'Ready');
+    }
+  } catch (err) {
+    console.warn('Could not fetch triage or category rules:', err);
+    populateRuleFormSelects();
+    renderTriageList();
+    renderRulesTable();
+    if (!silent) {
+      setAppStatus('error', 'Failed to load triage data');
+    }
+  }
+}
+
+function populateRuleFormSelects() {
+  const catSelect = document.getElementById('ruleCategorySelect');
+  const flowSelect = document.getElementById('ruleFlowTypeSelect');
+  if (catSelect) {
+    const prevCat = catSelect.value;
+    const defaultCat = (prevCat && categoryToMacroMap[prevCat])
+      ? prevCat
+      : (Object.keys(categoryToMacroMap).find(c => c !== 'Other/Uncategorized') || 'Supermarket');
+    catSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat);
+  }
+  if (flowSelect) {
+    const prevFlow = flowSelect.value;
+    flowSelect.innerHTML = buildFlowTypeOptionsMarkup(prevFlow, true);
+  }
+}
+
+function renderTriageList() {
+  const container = document.getElementById('triageList');
+  if (!container) return;
+
+  if (!uncategorizedTransactions.length) {
+    container.innerHTML = `
+      <div class="triage-empty-state">
+        <div class="triage-empty-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+        <div class="triage-empty-title">All transactions categorized!</div>
+        <div class="triage-empty-sub">There are no uncategorized transactions waiting for triage right now.</div>
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = uncategorizedTransactions.map(tx => {
+    const txId = Number(tx.id);
+    const merchant = (tx.normalized_merchant || tx.description || 'Unknown merchant').trim();
+    const rawDesc = (tx.description || '').trim();
+    const bankLabel = [tx.bank, tx.account_type].filter(Boolean).join(' · ').toUpperCase() || 'ACCOUNT';
+    const amtInfo = formatNativeAmount(tx.amount, tx.currency);
+    const pdfLinkMarkup = tx.file_name
+      ? `<a class="triage-pdf-link" href="/api/source_pdf?name=${encodeURIComponent(tx.file_name)}" target="_blank" rel="noopener" title="Open source statement PDF">${escapeHtml(tx.file_name)}</a>`
+      : '';
+    const currentCategory = tx.category || 'Other/Uncategorized';
+    const currentFlow = tx.flow_type || 'expense';
+    const currentNotes = tx.notes || '';
+
+    return `
+      <article class="triage-row" data-txn-id="${escapeHtml(txId)}">
+        <div class="triage-row-top">
+          <div class="triage-tx-info">
+            <div class="triage-meta-strip">
+              <span class="triage-date">${escapeHtml(tx.date || '—')}</span>
+              <span class="triage-bank-pill">${escapeHtml(bankLabel)}</span>
+              ${pdfLinkMarkup}
+            </div>
+            <div class="triage-merchant">${escapeHtml(merchant)}</div>
+            <div class="triage-raw-desc" title="Original statement description">${escapeHtml(rawDesc)}</div>
+          </div>
+          <div class="triage-amount-box">
+            <div class="triage-amount${amtInfo.isCredit ? ' credit' : ''}">
+              <span class="triage-currency-tag">${escapeHtml(amtInfo.currency)}</span>${escapeHtml(amtInfo.formatted)}
+            </div>
+          </div>
+        </div>
+        <div class="triage-row-controls">
+          <div class="field-group">
+            <label class="field-label" for="triage-cat-${escapeHtml(txId)}">Category</label>
+            <select id="triage-cat-${escapeHtml(txId)}" class="form-select triage-category">
+              ${buildCategoryOptionsMarkup(currentCategory)}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="triage-flow-${escapeHtml(txId)}">Flow Type</label>
+            <select id="triage-flow-${escapeHtml(txId)}" class="form-select triage-flow-type">
+              ${buildFlowTypeOptionsMarkup(currentFlow, false)}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="triage-notes-${escapeHtml(txId)}">Notes (optional)</label>
+            <input id="triage-notes-${escapeHtml(txId)}" class="form-input triage-notes" type="text" value="${escapeHtml(currentNotes)}" placeholder="Add context or audit note..." />
+          </div>
+          <div class="triage-row-actions">
+            <button type="button" class="btn-secondary triage-save-btn" onclick="saveTriageTransaction(${txId}, false)">Save</button>
+            <button type="button" class="btn-primary triage-save-rule-btn" onclick="saveTriageTransaction(${txId}, true)">Save + Rule</button>
+          </div>
+        </div>
+        <div id="triage-error-${escapeHtml(txId)}" class="triage-row-error" role="alert"></div>
+      </article>`;
+  }).join('');
+}
+
+async function saveTriageTransaction(txnId, createRule) {
+  const tx = uncategorizedTransactions.find(item => Number(item.id) === Number(txnId));
+  const rowEl = document.querySelector(`.triage-row[data-txn-id="${txnId}"]`);
+  if (!tx || !rowEl) return;
+
+  const catSelect = rowEl.querySelector('.triage-category');
+  const flowSelect = rowEl.querySelector('.triage-flow-type');
+  const notesInput = rowEl.querySelector('.triage-notes');
+  const errorEl = document.getElementById(`triage-error-${txnId}`);
+  const buttons = rowEl.querySelectorAll('button');
+
+  const category = catSelect ? catSelect.value : tx.category;
+  const macroGroup = categoryToMacroMap[category] || tx.macro_group || '10% Leisure & Others';
+  const flowType = flowSelect ? flowSelect.value : (tx.flow_type || 'expense');
+  const notes = notesInput ? notesInput.value.trim() : '';
+
+  if (errorEl) {
+    errorEl.textContent = '';
+    errorEl.classList.remove('visible');
+  }
+  buttons.forEach(btn => { btn.disabled = true; });
+  setAppStatus('loading', createRule ? 'Saving override & rule...' : 'Saving override...');
+
+  try {
+    const patchRes = await fetch(`/api/transactions/${txnId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: category,
+        macro_group: macroGroup,
+        flow_type: flowType,
+        notes: notes
+      })
+    });
+    const patchData = await patchRes.json();
+    if (!patchRes.ok) {
+      throw new Error(patchData.error || 'Failed to update transaction.');
+    }
+
+    let latestCharts = patchData.charts || null;
+
+    if (createRule) {
+      const rulePattern = (tx.normalized_merchant || tx.description || '').trim();
+      if (!rulePattern) {
+        throw new Error('Cannot create rule: transaction has no merchant or description.');
+      }
+      const ruleFlowType = (flowType && flowType !== 'expense') ? flowType : null;
+      const ruleRes = await fetch('/api/category_rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pattern: rulePattern,
+          category: category,
+          macro_group: macroGroup,
+          match_type: 'merchant',
+          flow_type: ruleFlowType,
+          priority: 100,
+          apply_to_existing: true
+        })
+      });
+      const ruleData = await ruleRes.json();
+      if (!ruleRes.ok) {
+        throw new Error(ruleData.error || 'Transaction saved, but creating rule failed.');
+      }
+      if (ruleData.charts) {
+        latestCharts = ruleData.charts;
+      }
+      const appliedStats = ruleData.applied || { updated: 0, skipped_manual: 0 };
+      const summaryMsg = `Saved + rule created (${appliedStats.updated || 0} updated, ${appliedStats.skipped_manual || 0} skipped manual)`;
+      setAppStatus('success', 'Override & rule saved');
+      showInlineFeedback('triageApplyFeedback', summaryMsg, false);
+    } else {
+      setAppStatus('success', 'Transaction updated');
+      showInlineFeedback('triageApplyFeedback', `Saved as ${category} (${formatFlowTypeLabel(flowType)})`, false);
+    }
+
+    if (latestCharts) {
+      applyChartsPayload(latestCharts);
+    }
+    await Promise.all([
+      loadTriageAndRules({ silent: true }),
+      fetchAndRenderBudget({ silent: true }),
+      fetchAndRenderLeakage({ silent: true })
+    ]);
+  } catch (err) {
+    if (errorEl) {
+      errorEl.textContent = err.message || 'Could not save transaction.';
+      errorEl.classList.add('visible');
+    }
+    setAppStatus('error', 'Save failed');
+    buttons.forEach(btn => { btn.disabled = false; });
+  }
+}
+
+function renderRulesTable() {
+  const tbody = document.getElementById('rulesTableBody');
+  const countPill = document.getElementById('rulesCountPill');
+  if (countPill) {
+    countPill.textContent = `${categoryRules.length} ${categoryRules.length === 1 ? 'rule' : 'rules'}`;
+  }
+  if (!tbody) return;
+
+  if (!categoryRules.length) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" style="text-align: center; color: var(--color-text-secondary); padding: 18px;">
+          No category rules configured yet. Add one above to automate future triage.
+        </td>
+      </tr>`;
+    return;
+  }
+
+  tbody.innerHTML = categoryRules.map(rule => {
+    const ruleId = Number(rule.id);
+    const matchType = (rule.match_type || 'regex').toLowerCase();
+    const catColor = CATEGORY_COLORS[rule.category] || '#8C8378';
+    const flowLabel = formatFlowTypeLabel(rule.flow_type);
+    const flowClass = rule.flow_type
+      ? (rule.flow_type === 'transfer' ? 'rule-pill flow-transfer' : 'rule-pill')
+      : 'rule-pill flow-auto';
+
+    return `
+      <tr data-rule-id="${escapeHtml(ruleId)}">
+        <td style="font-variant-numeric: tabular-nums; font-weight: 600;">${escapeHtml(rule.priority)}</td>
+        <td><span class="rule-pill ${escapeHtml(matchType)}">${escapeHtml(matchType)}</span></td>
+        <td><code class="rule-pattern-code">${escapeHtml(rule.pattern)}</code></td>
+        <td><span class="cat-dot" style="background-color: ${escapeHtml(catColor)};"></span>${escapeHtml(rule.category)}</td>
+        <td style="color: var(--color-text-secondary);">${escapeHtml(rule.macro_group)}</td>
+        <td><span class="${flowClass}">${escapeHtml(flowLabel)}</span></td>
+        <td>
+          <button type="button" class="btn-danger-ghost" onclick="deleteCategoryRule(${ruleId}, this)">Delete</button>
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+async function handleAddRuleSubmit(event) {
+  event.preventDefault();
+  const patternInput = document.getElementById('rulePatternInput');
+  const matchTypeSelect = document.getElementById('ruleMatchTypeSelect');
+  const categorySelect = document.getElementById('ruleCategorySelect');
+  const flowTypeSelect = document.getElementById('ruleFlowTypeSelect');
+  const priorityInput = document.getElementById('rulePriorityInput');
+  const applyExistingCb = document.getElementById('ruleApplyExistingCheckbox');
+  const submitBtn = document.getElementById('addRuleSubmitBtn');
+
+  const pattern = (patternInput.value || '').trim();
+  const matchType = matchTypeSelect.value || 'regex';
+  const category = categorySelect.value;
+  const macroGroup = categoryToMacroMap[category] || '10% Leisure & Others';
+  const flowType = flowTypeSelect.value ? flowTypeSelect.value : null;
+  const priorityVal = parseInt(priorityInput.value, 10);
+  const priority = Number.isFinite(priorityVal) ? priorityVal : 100;
+  const applyToExisting = Boolean(applyExistingCb.checked);
+
+  if (!pattern || !category) {
+    showInlineFeedback('rulesFormFeedback', 'Pattern and category are required.', true);
+    return;
+  }
+
+  submitBtn.disabled = true;
+  setAppStatus('loading', 'Adding category rule...');
+
+  try {
+    const res = await fetch('/api/category_rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pattern: pattern,
+        match_type: matchType,
+        category: category,
+        macro_group: macroGroup,
+        flow_type: flowType,
+        priority: priority,
+        apply_to_existing: applyToExisting
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to add category rule.');
+    }
+
+    patternInput.value = '';
+    priorityInput.value = '100';
+    flowTypeSelect.value = '';
+
+    if (data.charts) {
+      applyChartsPayload(data.charts);
+    }
+
+    if (data.applied) {
+      const msg = `Rule added · ${data.applied.updated || 0} updated, ${data.applied.skipped_manual || 0} skipped manual`;
+      showInlineFeedback('rulesFormFeedback', msg, false);
+      setAppStatus('success', msg);
+    } else {
+      showInlineFeedback('rulesFormFeedback', 'Rule added', false);
+      setAppStatus('success', 'Rule added');
+    }
+
+    await Promise.all([
+      loadTriageAndRules({ silent: true }),
+      fetchAndRenderBudget({ silent: true })
+    ]);
+  } catch (err) {
+    showInlineFeedback('rulesFormFeedback', err.message || 'Could not add rule.', true);
+    setAppStatus('error', 'Add rule failed');
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+async function applyRulesNow() {
+  const btn = document.getElementById('applyRulesNowBtn');
+  if (btn) btn.disabled = true;
+  setAppStatus('loading', 'Applying category rules...');
+
+  try {
+    const res = await fetch('/api/category_rules/apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uncategorized_only: true })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to apply category rules.');
+    }
+
+    const stats = data.applied || {};
+    const updated = stats.updated || 0;
+    const skippedManual = stats.skipped_manual || 0;
+    const msg = `${updated} updated, ${skippedManual} skipped manual`;
+
+    showInlineFeedback('triageApplyFeedback', msg, false);
+    setAppStatus('success', msg);
+
+    if (data.charts) {
+      applyChartsPayload(data.charts);
+    }
+    await Promise.all([
+      loadTriageAndRules({ silent: true }),
+      fetchAndRenderBudget({ silent: true })
+    ]);
+  } catch (err) {
+    showInlineFeedback('triageApplyFeedback', err.message || 'Apply rules failed.', true);
+    setAppStatus('error', 'Apply rules failed');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function deleteCategoryRule(ruleId, btnEl) {
+  if (btnEl) btnEl.disabled = true;
+  setAppStatus('loading', 'Deleting rule...');
+
+  try {
+    const res = await fetch(`/api/category_rules/${ruleId}`, {
+      method: 'DELETE'
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to delete rule.');
+    }
+
+    showInlineFeedback('rulesFormFeedback', 'Rule deleted', false);
+    setAppStatus('success', 'Rule deleted');
+    await loadTriageAndRules({ silent: true });
+  } catch (err) {
+    showInlineFeedback('rulesFormFeedback', err.message || 'Delete failed.', true);
+    setAppStatus('error', 'Delete failed');
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
+// ---- Local Semantic Search in Triage View ----
+function runQuickSemanticSearch(queryText) {
+  const input = document.getElementById('semanticSearchInput');
+  if (input) input.value = queryText;
+  runSemanticSearch();
+}
+
+function clearSemanticSearch() {
+  const input = document.getElementById('semanticSearchInput');
+  const monthInput = document.getElementById('semanticSearchMonth');
+  const currSelect = document.getElementById('semanticSearchCurrency');
+  const resultsEl = document.getElementById('semanticSearchResults');
+  if (input) input.value = '';
+  if (monthInput) monthInput.value = '';
+  if (currSelect) currSelect.value = '';
+  if (resultsEl) {
+    resultsEl.innerHTML = '';
+    resultsEl.classList.remove('visible');
+  }
+}
+
+async function runSemanticSearch() {
+  const input = document.getElementById('semanticSearchInput');
+  const monthInput = document.getElementById('semanticSearchMonth');
+  const currSelect = document.getElementById('semanticSearchCurrency');
+  const btn = document.getElementById('semanticSearchBtn');
+  const resultsEl = document.getElementById('semanticSearchResults');
+  if (!input || !resultsEl) return;
+
+  const q = (input.value || '').trim();
+  if (!q) {
+    clearSemanticSearch();
+    return;
+  }
+
+  const params = new URLSearchParams();
+  params.append('q', q);
+  if (monthInput && monthInput.value) params.append('month', monthInput.value);
+  if (currSelect && currSelect.value) params.append('currency', currSelect.value);
+  params.append('limit', '50');
+
+  if (btn) btn.disabled = true;
+  resultsEl.classList.add('visible');
+  resultsEl.innerHTML = '<div class="budget-empty-note">Searching local sqlite-vec index...</div>';
+  setAppStatus('loading', `Searching "${q}"...`);
+
+  try {
+    const res = await fetch(`/api/search?${params.toString()}`);
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Semantic search failed.');
+    }
+    renderSemanticSearchResults(data);
+    setAppStatus('idle', 'Ready');
+  } catch (err) {
+    resultsEl.innerHTML = `<div class="budget-empty-note" style="color: var(--color-danger);">${escapeHtml(err.message || 'Search failed.')}</div>`;
+    setAppStatus('error', 'Search failed');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderSemanticSearchResults(data) {
+  const resultsEl = document.getElementById('semanticSearchResults');
+  if (!resultsEl) return;
+
+  const results = Array.isArray(data.results) ? data.results : [];
+  const count = Number(data.count != null ? data.count : results.length);
+  const totals = data.totals || {};
+  const netSpendMap = totals.net_spend_by_currency || {};
+  const incomeMap = totals.total_income_by_currency || {};
+  const engine = data.engine || {};
+  const storeLabel = engine.vector_store === 'sqlite_vec_vec0' ? 'local sqlite-vec' : 'local vector index';
+  const zeroApiLabel = engine.zero_external_api_calls !== false ? '0 API calls' : 'local';
+
+  const netSpendParts = Object.keys(netSpendMap).sort().map(curr => formatCurrencyScalar(netSpendMap[curr], curr));
+  const incomeParts = Object.keys(incomeMap).filter(c => Number(incomeMap[c]) > 0).sort().map(curr => formatCurrencyScalar(incomeMap[curr], curr));
+  const totalsText = netSpendParts.length
+    ? `Net Spend: ${netSpendParts.join(' + ')}`
+    : (incomeParts.length ? `Income: ${incomeParts.join(' + ')}` : 'Net Spend: ARS 0.00');
+
+  const summaryBar = `
+    <div class="semantic-summary-bar">
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span class="semantic-engine-pill">${escapeHtml(storeLabel)} · ${escapeHtml(zeroApiLabel)}</span>
+        <span class="section-count-pill">${escapeHtml(count)} ${count === 1 ? 'match' : 'matches'}</span>
+        <span style="font-weight: 700; color: var(--color-primary); font-variant-numeric: tabular-nums;">${escapeHtml(totalsText)}</span>
+      </div>
+      <div class="leakage-sources">${renderSourceCitationMarkup(data.source_files)}</div>
+    </div>`;
+
+  if (!results.length) {
+    resultsEl.innerHTML = summaryBar + `<div class="budget-empty-note">No matching transactions found for "${escapeHtml(data.query || '')}".</div>`;
+    return;
+  }
+
+  const rowsHtml = results.map(r => {
+    const simPct = (r.similarity != null && Number.isFinite(Number(r.similarity)))
+      ? `${Math.round(Math.max(0, Math.min(1, Number(r.similarity))) * 100)}%`
+      : '—';
+    const amtInfo = formatNativeAmount(r.amount, r.currency);
+    const amtColor = amtInfo.isCredit ? 'var(--color-secondary)' : 'var(--color-primary)';
+    const acctLabel = [r.bank, r.account_type].filter(Boolean).join(' · ').toUpperCase();
+    const srcHtml = r.source_file ? renderSourceCitationMarkup([r.source_file]) : '—';
+
+    return `
+      <tr>
+        <td style="white-space: nowrap;"><span class="sim-score-pill">${escapeHtml(simPct)}</span></td>
+        <td style="font-variant-numeric: tabular-nums; white-space: nowrap;">${escapeHtml(r.date || '—')}</td>
+        <td>
+          <div style="font-weight: 700; color: var(--color-text-primary);">${escapeHtml(r.normalized_merchant || r.description || '')}</div>
+          <div class="triage-raw-desc" style="font-size: 10px;">${escapeHtml(r.description || '')}</div>
+          ${r.notes ? `<div style="font-size: 10px; color: var(--color-secondary); margin-top: 1px;">Note: ${escapeHtml(r.notes)}</div>` : ''}
+        </td>
+        <td>
+          <span class="rule-pill">${escapeHtml(r.category || 'Other/Uncategorized')}</span>
+          <div style="font-size: 10px; color: var(--color-text-secondary); margin-top: 2px;">${escapeHtml(formatFlowTypeLabel(r.flow_type))} · ${escapeHtml(acctLabel)}</div>
+        </td>
+        <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: ${amtColor}; white-space: nowrap;">${escapeHtml(`${amtInfo.currency} ${amtInfo.formatted}`)}</td>
+        <td>${srcHtml}</td>
+      </tr>`;
+  }).join('');
+
+  resultsEl.innerHTML = summaryBar + `
+    <div class="rules-table-wrapper">
+      <table class="rules-table">
+        <thead>
+          <tr>
+            <th>Match</th>
+            <th>Date</th>
+            <th>Merchant &amp; Raw Description</th>
+            <th>Category &amp; Account</th>
+            <th>Amount</th>
+            <th>Source</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>`;
+}
