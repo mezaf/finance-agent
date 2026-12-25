@@ -31,11 +31,15 @@ if __package__:
         UPLOAD_FOLDER,
         apply_category_rules,
         create_category_rule_entry,
+        create_manual_transaction_entry,
         get_all_chart_data,
         get_analysis_data,
+        get_budget_overview,
+        get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
         get_fx_rates,
+        get_manual_transactions,
         get_recent_transactions,
         get_transactions,
         get_uploaded_pdf_info,
@@ -43,9 +47,12 @@ if __package__:
         init_db,
         override_transaction,
         process_uploaded_pdf,
+        remove_budget_target,
         remove_category_rule,
         remove_fx_rate,
+        remove_manual_transaction,
         remove_uva_rate,
+        save_budget_target,
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
@@ -57,11 +64,15 @@ else:
         UPLOAD_FOLDER,
         apply_category_rules,
         create_category_rule_entry,
+        create_manual_transaction_entry,
         get_all_chart_data,
         get_analysis_data,
+        get_budget_overview,
+        get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
         get_fx_rates,
+        get_manual_transactions,
         get_recent_transactions,
         get_transactions,
         get_uploaded_pdf_info,
@@ -69,9 +80,12 @@ else:
         init_db,
         override_transaction,
         process_uploaded_pdf,
+        remove_budget_target,
         remove_category_rule,
         remove_fx_rate,
+        remove_manual_transaction,
         remove_uva_rate,
+        save_budget_target,
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
@@ -146,13 +160,18 @@ def charts():
     month = request.args.get("month")
     macro_group = request.args.get("macro_group")
     convert_to = request.args.get("convert_to")
+    account_scope = request.args.get("account_scope") or "all"
     logger.info(
-        f"Fetching /api/charts with month={month}, macro_group={macro_group}, convert_to={convert_to}"
+        f"Fetching /api/charts with month={month}, macro_group={macro_group}, "
+        f"convert_to={convert_to}, account_scope={account_scope}"
     )
     try:
         return jsonify(
             get_all_chart_data(
-                month=month, macro_group=macro_group, convert_to=convert_to
+                month=month,
+                macro_group=macro_group,
+                convert_to=convert_to,
+                account_scope=account_scope,
             )
         )
     except ValueError as exc:
@@ -394,13 +413,130 @@ def delete_uva_rate_route(as_of_date):
     return jsonify(result), 200
 
 
+@app.route("/api/budget", methods=["GET"])
+def budget_overview_route():
+    month = (request.args.get("month") or "").strip() or None
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(get_budget_overview(month=month, convert_to=convert_to)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/budget: {exc}")
+        return jsonify({"error": f"Failed to load budget overview: {str(exc)}"}), 500
+
+
+@app.route("/api/budget_targets", methods=["GET"])
+def list_budget_targets_route():
+    month = (request.args.get("month") or "").strip() or None
+    try:
+        return jsonify(get_budget_targets(month=month)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/budget_targets: {exc}")
+        return jsonify({"error": f"Failed to list budget targets: {str(exc)}"}), 500
+
+
+@app.route("/api/budget_targets", methods=["POST", "PUT"])
+def upsert_budget_target_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = save_budget_target(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during {request.method} /api/budget_targets: {exc}")
+        return jsonify({"error": f"Failed to save budget target: {str(exc)}"}), 500
+
+    status_code = 201 if request.method == "POST" else 200
+    return jsonify(result), status_code
+
+
+@app.route("/api/budget_targets/<int:target_id>", methods=["DELETE"])
+def delete_budget_target_route(target_id):
+    try:
+        deleted = remove_budget_target(target_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/budget_targets/{target_id}: {exc}")
+        return jsonify({"error": f"Failed to delete budget target: {str(exc)}"}), 500
+
+    if not deleted:
+        return jsonify({"error": f"Budget target {target_id} not found."}), 404
+    return jsonify({"deleted": True, "id": target_id}), 200
+
+
+@app.route("/api/manual_transactions", methods=["GET"])
+def list_manual_transactions_route():
+    raw_limit = request.args.get("limit", "100")
+    try:
+        limit = max(1, min(int(raw_limit), 500))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+
+    month = (request.args.get("month") or "").strip() or None
+    try:
+        return jsonify(get_manual_transactions(month=month, limit=limit)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/manual_transactions: {exc}")
+        return jsonify({"error": f"Failed to list manual transactions: {str(exc)}"}), 500
+
+
+@app.route("/api/manual_transactions", methods=["POST"])
+def create_manual_transaction_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        saved = create_manual_transaction_entry(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/manual_transactions: {exc}")
+        return jsonify({"error": f"Failed to create manual transaction: {str(exc)}"}), 500
+
+    return jsonify({
+        "transaction": saved,
+        "charts": get_all_chart_data(),
+    }), 201
+
+
+@app.route("/api/manual_transactions/<int:txn_id>", methods=["DELETE"])
+def delete_manual_transaction_route(txn_id):
+    try:
+        deleted = remove_manual_transaction(txn_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/manual_transactions/{txn_id}: {exc}")
+        return jsonify({"error": f"Failed to delete manual transaction: {str(exc)}"}), 500
+
+    if not deleted:
+        return jsonify({"error": f"Manual transaction {txn_id} not found."}), 404
+    return jsonify({
+        "deleted": True,
+        "id": txn_id,
+        "charts": get_all_chart_data(),
+    }), 200
+
+
 @app.route("/api/analysis", methods=["GET"])
 def analysis():
     month = request.args.get("month")
     macro_group = request.args.get("macro_group")
     convert_to = request.args.get("convert_to")
+    account_scope = request.args.get("account_scope") or "all"
     try:
-        return jsonify(get_analysis_data(month, macro_group, convert_to=convert_to))
+        return jsonify(
+            get_analysis_data(
+                month,
+                macro_group,
+                convert_to=convert_to,
+                account_scope=account_scope,
+            )
+        )
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
