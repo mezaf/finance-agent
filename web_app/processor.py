@@ -124,7 +124,13 @@ def process_uploaded_pdf(file_id: str) -> dict:
         }
 
 
-def get_all_chart_data(month: str | None = None, macro_group: str | None = None) -> dict:
+def get_all_chart_data(
+    month: str | None = None,
+    macro_group: str | None = None,
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
     from data_analysis import (
         get_category_sunburst,
         get_installments,
@@ -132,28 +138,55 @@ def get_all_chart_data(month: str | None = None, macro_group: str | None = None)
         get_monthly_expenses,
     )
 
-    with db.fresh_connection() as conn:
-        monthly = get_monthly_expenses(conn, month=month, macro_group=macro_group)
-        macro = get_macro_groups(conn, month=month)
-        sunburst = get_category_sunburst(conn, month=month, macro_group=macro_group)
-        installments = get_installments(conn, month=month)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        monthly = get_monthly_expenses(
+            conn, month=month, macro_group=macro_group, convert_to=convert_to
+        )
+        macro = get_macro_groups(conn, month=month, convert_to=convert_to)
+        sunburst = get_category_sunburst(
+            conn, month=month, macro_group=macro_group, convert_to=convert_to
+        )
+        installments = get_installments(conn, month=month, convert_to=convert_to)
 
+        normalized_convert_to = (
+            (convert_to.strip().upper() or None)
+            if isinstance(convert_to, str)
+            else None
+        )
         return {
+            "mode": monthly["mode"],
+            "currency": monthly["currency"],
+            "fx_applied": monthly["fx_applied"],
+            "fx_missing": monthly["fx_missing"],
             "monthly_expenses": monthly,
             "macro_groups": macro,
             "category_sunburst": sunburst,
             "installments": installments,
-            "filter_applied": {"month": month, "macro_group": macro_group},
+            "filter_applied": {
+                "month": month,
+                "macro_group": macro_group,
+                "convert_to": normalized_convert_to,
+            },
         }
 
 
-def get_dashboard_summary() -> dict:
+def get_dashboard_summary(
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
     from data_analysis import get_macro_groups, get_monthly_expenses
 
-    with db.fresh_connection() as conn:
-        macro = get_macro_groups(conn)
-        monthly = get_monthly_expenses(conn)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        macro = get_macro_groups(conn, convert_to=convert_to)
+        monthly = get_monthly_expenses(conn, convert_to=convert_to)
         return {
+            "mode": monthly["mode"],
+            "currency": monthly["currency"],
+            "fx_applied": monthly["fx_applied"],
+            "fx_missing": monthly["fx_missing"],
             "macro_groups": macro,
             "monthly_expenses": monthly,
         }
@@ -441,9 +474,154 @@ def apply_category_rules(
         )
 
 
-def get_analysis_data(month: str | None = None, macro_group: str | None = None) -> dict:
+def get_fx_rates(
+    *,
+    limit: int = 100,
+    db_path: str | None = None,
+) -> dict:
+    clamped_limit = max(1, min(int(limit), 500))
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return {
+            "rates": db.list_fx_rates(conn, limit=clamped_limit),
+            "latest": db.get_latest_fx_rate(conn),
+        }
+
+
+def save_fx_rate(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    as_of_date = payload.get("as_of_date")
+    if as_of_date is None:
+        raise ValueError("as_of_date is required.")
+
+    ars_per_usd_mep = payload.get("ars_per_usd_mep")
+    if ars_per_usd_mep is None or (isinstance(ars_per_usd_mep, str) and not ars_per_usd_mep.strip()):
+        raise ValueError("ars_per_usd_mep is required.")
+
+    ars_per_usd_official = payload.get("ars_per_usd_official")
+    if isinstance(ars_per_usd_official, str) and not ars_per_usd_official.strip():
+        ars_per_usd_official = None
+
+    note = payload.get("note")
+    if note is not None and not isinstance(note, str):
+        raise ValueError("note must be a string or null.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        saved = db.upsert_fx_rate(
+            conn,
+            as_of_date=as_of_date,
+            ars_per_usd_mep=ars_per_usd_mep,
+            ars_per_usd_official=ars_per_usd_official,
+            note=note,
+        )
+        return {
+            "rate": saved,
+            "latest": db.get_latest_fx_rate(conn),
+        }
+
+
+def remove_fx_rate(
+    as_of_date: str,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        deleted = db.delete_fx_rate(conn, as_of_date)
+        if not deleted:
+            return None
+        return {
+            "deleted": True,
+            "as_of_date": as_of_date.strip(),
+            "latest": db.get_latest_fx_rate(conn),
+        }
+
+
+def get_uva_rates(
+    *,
+    limit: int = 100,
+    db_path: str | None = None,
+) -> dict:
+    clamped_limit = max(1, min(int(limit), 500))
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return {
+            "rates": db.list_uva_rates(conn, limit=clamped_limit),
+            "latest": db.get_latest_uva_rate(conn),
+        }
+
+
+def save_uva_rate(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    as_of_date = payload.get("as_of_date")
+    if as_of_date is None:
+        raise ValueError("as_of_date is required.")
+
+    ars_per_uva = payload.get("ars_per_uva")
+    if ars_per_uva is None or (isinstance(ars_per_uva, str) and not ars_per_uva.strip()):
+        raise ValueError("ars_per_uva is required.")
+
+    note = payload.get("note")
+    if note is not None and not isinstance(note, str):
+        raise ValueError("note must be a string or null.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        saved = db.upsert_uva_rate(
+            conn,
+            as_of_date=as_of_date,
+            ars_per_uva=ars_per_uva,
+            note=note,
+        )
+        return {
+            "rate": saved,
+            "latest": db.get_latest_uva_rate(conn),
+        }
+
+
+def remove_uva_rate(
+    as_of_date: str,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        deleted = db.delete_uva_rate(conn, as_of_date)
+        if not deleted:
+            return None
+        return {
+            "deleted": True,
+            "as_of_date": as_of_date.strip(),
+            "latest": db.get_latest_uva_rate(conn),
+        }
+
+
+def get_analysis_data(
+    month: str | None = None,
+    macro_group: str | None = None,
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
     from data_analysis import get_category_sunburst
 
-    with db.fresh_connection() as conn:
-        return get_category_sunburst(conn, month=month, macro_group=macro_group)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_category_sunburst(
+            conn, month=month, macro_group=macro_group, convert_to=convert_to
+        )
+
 
