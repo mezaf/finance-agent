@@ -10,16 +10,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -473,6 +475,135 @@ def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 2")
 
 
+def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
+    """Add fx_rates, uva_rates, and upcoming_installments snapshot metadata + dedup."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS fx_rates (
+            as_of_date           TEXT PRIMARY KEY,
+            ars_per_usd_mep      REAL NOT NULL CHECK (ars_per_usd_mep > 0),
+            ars_per_usd_official REAL CHECK (ars_per_usd_official IS NULL OR ars_per_usd_official > 0),
+            note                 TEXT,
+            updated_at           TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS uva_rates (
+            as_of_date  TEXT PRIMARY KEY,
+            ars_per_uva REAL NOT NULL CHECK (ars_per_uva > 0),
+            note        TEXT,
+            updated_at  TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    existing_columns = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(upcoming_installments)").fetchall()
+    }
+    if "account_id" not in existing_columns:
+        conn.execute(
+            "ALTER TABLE upcoming_installments ADD COLUMN account_id INTEGER REFERENCES accounts(id)"
+        )
+    if "statement_close_date" not in existing_columns:
+        conn.execute(
+            "ALTER TABLE upcoming_installments ADD COLUMN statement_close_date TEXT"
+        )
+    if "currency" not in existing_columns:
+        conn.execute(
+            "ALTER TABLE upcoming_installments ADD COLUMN currency TEXT NOT NULL DEFAULT 'ARS'"
+        )
+
+    # Backfill existing upcoming_installments once during v2 -> v3 migration
+    conn.execute("""
+        UPDATE upcoming_installments
+        SET currency = 'ARS'
+        WHERE currency IS NULL OR TRIM(currency) = ''
+    """)
+
+    conn.execute("""
+        UPDATE upcoming_installments
+        SET statement_close_date = COALESCE(
+            (
+                SELECT t.close_date
+                FROM transactions t
+                WHERE t.source_file_id = upcoming_installments.source_file_id
+                  AND t.close_date IS NOT NULL
+                  AND TRIM(t.close_date) != ''
+                ORDER BY CASE WHEN LOWER(t.account_type) = 'tdc' THEN 0 ELSE 1 END, t.id ASC
+                LIMIT 1
+            ),
+            date(created_at),
+            ''
+        )
+        WHERE statement_close_date IS NULL
+    """)
+
+    conn.execute("""
+        UPDATE upcoming_installments
+        SET account_id = (
+            SELECT t.account_id
+            FROM transactions t
+            WHERE t.source_file_id = upcoming_installments.source_file_id
+              AND t.account_id IS NOT NULL
+            ORDER BY CASE WHEN LOWER(t.account_type) = 'tdc' THEN 0 ELSE 1 END, t.id ASC
+            LIMIT 1
+        )
+        WHERE account_id IS NULL
+    """)
+
+    orphan_installments = conn.execute("""
+        SELECT DISTINCT bank, COALESCE(NULLIF(TRIM(currency), ''), 'ARS') AS currency
+        FROM upcoming_installments
+        WHERE account_id IS NULL
+    """).fetchall()
+    for row in orphan_installments:
+        acct_id = get_or_create_account(
+            conn,
+            bank=row["bank"],
+            account_type="tdc",
+            card_network=None,
+            currency=row["currency"],
+        )
+        conn.execute(
+            """
+            UPDATE upcoming_installments
+            SET account_id = ?
+            WHERE account_id IS NULL
+              AND bank = ?
+              AND COALESCE(NULLIF(TRIM(currency), ''), 'ARS') = ?
+            """,
+            (acct_id, row["bank"], row["currency"]),
+        )
+
+    # Deduplicate pre-existing snapshot rows keeping latest id
+    conn.execute("""
+        DELETE FROM upcoming_installments
+        WHERE id NOT IN (
+            SELECT MAX(id)
+            FROM upcoming_installments
+            GROUP BY bank, COALESCE(account_id, 0), COALESCE(statement_close_date, ''), month, currency
+        )
+    """)
+
+    conn.execute("""
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_upcoming_installments_snapshot
+        ON upcoming_installments(
+            bank,
+            COALESCE(account_id, 0),
+            COALESCE(statement_close_date, ''),
+            month,
+            currency
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_upcoming_installments_card_snapshot
+        ON upcoming_installments(bank, account_id, statement_close_date)
+    """)
+
+    conn.execute("PRAGMA user_version = 3")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -488,6 +619,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v0_to_v1(conn)
     if current_version < 2:
         _migrate_v1_to_v2(conn)
+    if current_version < 3:
+        _migrate_v2_to_v3(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -662,6 +795,187 @@ def delete_category_rule(conn: sqlite3.Connection, rule_id: int) -> bool:
     """Delete a category rule by ID. Returns True if a row was deleted."""
     already_in_tx = conn.in_transaction
     cur = conn.execute("DELETE FROM category_rules WHERE id = ?", (rule_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Manual FX & UVA Rates CRUD (INV-01, INV-09)
+# ---------------------------------------------------------------------------
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_iso_date(date_str: str, field_name: str = "as_of_date") -> str:
+    """Validate a strict ISO calendar date (YYYY-MM-DD)."""
+    if not isinstance(date_str, str):
+        raise ValueError(f"{field_name} must be an ISO YYYY-MM-DD string")
+    cleaned = date_str.strip()
+    if not _ISO_DATE_RE.match(cleaned):
+        raise ValueError(f"{field_name} must be in YYYY-MM-DD format, got '{date_str}'")
+    try:
+        datetime.strptime(cleaned, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(f"{field_name} is not a valid calendar date: '{date_str}'") from exc
+    return cleaned
+
+
+def _validate_positive_rate(value: float, field_name: str) -> float:
+    """Validate that a rate value is a finite number strictly greater than 0."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{field_name} must be a positive number")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a positive number") from exc
+    if not math.isfinite(numeric) or numeric <= 0:
+        raise ValueError(f"{field_name} must be > 0")
+    return numeric
+
+
+def list_fx_rates(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
+    """Return manual FX rates ordered by as_of_date DESC."""
+    if limit < 0:
+        raise ValueError("limit must be >= 0")
+    rows = conn.execute(
+        "SELECT * FROM fx_rates ORDER BY as_of_date DESC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_latest_fx_rate(
+    conn: sqlite3.Connection, on_or_before: str | None = None
+) -> dict | None:
+    """Return the latest manual FX rate overall or on/before an ISO YYYY-MM-DD date."""
+    if on_or_before is not None:
+        target_date = _validate_iso_date(on_or_before, "on_or_before")
+        row = conn.execute(
+            "SELECT * FROM fx_rates WHERE as_of_date <= ? ORDER BY as_of_date DESC LIMIT 1",
+            (target_date,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT * FROM fx_rates ORDER BY as_of_date DESC LIMIT 1"
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def upsert_fx_rate(
+    conn: sqlite3.Connection,
+    as_of_date: str,
+    ars_per_usd_mep: float,
+    ars_per_usd_official: float | None = None,
+    note: str | None = None,
+) -> dict:
+    """Insert or update a manual FX rate row keyed by strict ISO as_of_date."""
+    clean_date = _validate_iso_date(as_of_date)
+    mep = _validate_positive_rate(ars_per_usd_mep, "ars_per_usd_mep")
+    official = (
+        _validate_positive_rate(ars_per_usd_official, "ars_per_usd_official")
+        if ars_per_usd_official is not None
+        else None
+    )
+    clean_note = note.strip() if isinstance(note, str) else note
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        """
+        INSERT INTO fx_rates (as_of_date, ars_per_usd_mep, ars_per_usd_official, note, updated_at)
+        VALUES (?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(as_of_date) DO UPDATE SET
+            ars_per_usd_mep = excluded.ars_per_usd_mep,
+            ars_per_usd_official = excluded.ars_per_usd_official,
+            note = excluded.note,
+            updated_at = datetime('now')
+        """,
+        (clean_date, mep, official, clean_note),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        "SELECT * FROM fx_rates WHERE as_of_date = ?", (clean_date,)
+    ).fetchone()
+    return dict(row)
+
+
+def delete_fx_rate(conn: sqlite3.Connection, as_of_date: str) -> bool:
+    """Delete a manual FX rate by strict ISO as_of_date. Returns True if deleted."""
+    clean_date = _validate_iso_date(as_of_date)
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM fx_rates WHERE as_of_date = ?", (clean_date,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+def list_uva_rates(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
+    """Return manual UVA rates ordered by as_of_date DESC."""
+    if limit < 0:
+        raise ValueError("limit must be >= 0")
+    rows = conn.execute(
+        "SELECT * FROM uva_rates ORDER BY as_of_date DESC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_latest_uva_rate(
+    conn: sqlite3.Connection, on_or_before: str | None = None
+) -> dict | None:
+    """Return the latest manual UVA rate overall or on/before an ISO YYYY-MM-DD date."""
+    if on_or_before is not None:
+        target_date = _validate_iso_date(on_or_before, "on_or_before")
+        row = conn.execute(
+            "SELECT * FROM uva_rates WHERE as_of_date <= ? ORDER BY as_of_date DESC LIMIT 1",
+            (target_date,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT * FROM uva_rates ORDER BY as_of_date DESC LIMIT 1"
+        ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def upsert_uva_rate(
+    conn: sqlite3.Connection,
+    as_of_date: str,
+    ars_per_uva: float,
+    note: str | None = None,
+) -> dict:
+    """Insert or update a manual UVA rate row keyed by strict ISO as_of_date."""
+    clean_date = _validate_iso_date(as_of_date)
+    uva = _validate_positive_rate(ars_per_uva, "ars_per_uva")
+    clean_note = note.strip() if isinstance(note, str) else note
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        """
+        INSERT INTO uva_rates (as_of_date, ars_per_uva, note, updated_at)
+        VALUES (?, ?, ?, datetime('now'))
+        ON CONFLICT(as_of_date) DO UPDATE SET
+            ars_per_uva = excluded.ars_per_uva,
+            note = excluded.note,
+            updated_at = datetime('now')
+        """,
+        (clean_date, uva, clean_note),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        "SELECT * FROM uva_rates WHERE as_of_date = ?", (clean_date,)
+    ).fetchone()
+    return dict(row)
+
+
+def delete_uva_rate(conn: sqlite3.Connection, as_of_date: str) -> bool:
+    """Delete a manual UVA rate by strict ISO as_of_date. Returns True if deleted."""
+    clean_date = _validate_iso_date(as_of_date)
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM uva_rates WHERE as_of_date = ?", (clean_date,))
     if not already_in_tx:
         conn.commit()
     return cur.rowcount > 0
@@ -916,6 +1230,7 @@ def write_intake_payload(
     upcoming_installments: list[dict] | None = None,
     file_id: str | None = None,
     db_path: str | None = None,
+    close_date: str | None = None,
 ) -> dict:
     """
     Task 4: Database Write.
@@ -948,6 +1263,10 @@ def write_intake_payload(
 
             written_count = 0
             occurrence_counts: dict[tuple[str, str, str, str], int] = {}
+            tdc_account_by_network: dict[str | None, int] = {}
+            default_tdc_account_id: int | None = None
+            first_tdc_close_date: str | None = None
+            first_any_close_date: str | None = None
 
             for txn in transactions:
                 base_tuple = (
@@ -971,6 +1290,21 @@ def write_intake_payload(
                         card_network=txn.get("card_network"),
                         currency=txn.get("currency", "ARS"),
                     )
+
+                txn_close_date = str(txn.get("close_date") or "").strip() or None
+                if txn_close_date and first_any_close_date is None:
+                    first_any_close_date = txn_close_date
+                if (txn.get("account_type") or "").strip().lower() == "tdc":
+                    net_key = (
+                        txn["card_network"].strip().lower()
+                        if txn.get("card_network")
+                        else None
+                    )
+                    tdc_account_by_network.setdefault(net_key, account_id)
+                    if default_tdc_account_id is None:
+                        default_tdc_account_id = account_id
+                    if txn_close_date and first_tdc_close_date is None:
+                        first_tdc_close_date = txn_close_date
 
                 flow_type = _resolve_flow_type(txn)
                 excluded = 1 if (txn.get("excluded_from_budget") or flow_type == "transfer") else 0
@@ -1022,13 +1356,59 @@ def write_intake_payload(
                 written_count += 1
 
             for inst in upcoming:
+                inst_currency = str(inst.get("currency") or "ARS").strip().upper() or "ARS"
+                inst_close_date = str(
+                    inst.get("statement_close_date")
+                    or close_date
+                    or first_tdc_close_date
+                    or first_any_close_date
+                    or ""
+                ).strip()
+
+                inst_account_id = inst.get("account_id")
+                if inst_account_id is None:
+                    inst_network = inst.get("card_network")
+                    inst_network_norm = (
+                        inst_network.strip().lower() if inst_network else None
+                    )
+                    if inst_network_norm is not None:
+                        inst_account_id = tdc_account_by_network.get(inst_network_norm)
+                        if inst_account_id is None:
+                            inst_account_id = get_or_create_account(
+                                conn,
+                                bank=bank,
+                                account_type="tdc",
+                                card_network=inst_network_norm,
+                                currency=inst_currency,
+                            )
+                    elif default_tdc_account_id is not None:
+                        inst_account_id = default_tdc_account_id
+                    else:
+                        inst_account_id = get_or_create_account(
+                            conn,
+                            bank=bank,
+                            account_type="tdc",
+                            card_network=None,
+                            currency=inst_currency,
+                        )
+
                 conn.execute(
                     """
-                    INSERT INTO upcoming_installments (
-                        source_file_id, file_name, bank, month, amount
-                    ) VALUES (?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO upcoming_installments (
+                        source_file_id, file_name, bank, account_id,
+                        statement_close_date, month, amount, currency
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (target_file_id, file_name, bank, inst["month"], inst["amount"]),
+                    (
+                        target_file_id,
+                        file_name,
+                        bank,
+                        inst_account_id,
+                        inst_close_date,
+                        inst["month"],
+                        inst["amount"],
+                        inst_currency,
+                    ),
                 )
 
             # Mark source file as processed inside the same transaction
