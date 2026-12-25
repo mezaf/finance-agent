@@ -2847,11 +2847,16 @@ def suggest_category_for_transaction(
     else:
         raise ValueError("txn must be a transaction dict or integer id")
 
-    vec = _safe_get_transaction_vector(conn, txn_id) if txn_id is not None else None
-    if vec is None:
-        vec = encode_transaction(txn_dict)
+    # Encode clean merchant/description/notes context only so placeholder
+    # category/macro_group labels never create spurious baseline similarity.
+    clean_context = {
+        "normalized_merchant": txn_dict.get("normalized_merchant"),
+        "description": txn_dict.get("description"),
+        "notes": txn_dict.get("notes"),
+    }
+    vec = encode_transaction(clean_context)
 
-    knn_hits = _safe_search_vectors(conn, vec, top_k=max(top_k * 5, 30))
+    knn_hits = _safe_search_vectors(conn, vec, top_k=max(top_k * 12, 100))
     candidate_hits = [
         hit
         for hit in knn_hits
@@ -2880,44 +2885,59 @@ def suggest_category_for_transaction(
     ).fetchall()
     meta_by_id = {int(r["id"]): dict(r) for r in meta_rows}
 
-    labeled_neighbors: list[tuple[float, dict[str, Any]]] = []
+    # Deduplicate labeled neighbors by (merchant_key, category) keeping highest similarity
+    # so repeated transactions from one merchant cannot flood votes.
+    best_by_merchant_cat: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
     for hit in candidate_hits:
         hit_id = int(hit["id"])
-        if hit_id in meta_by_id:
-            labeled_neighbors.append((float(hit["similarity"]), meta_by_id[hit_id]))
-            if len(labeled_neighbors) >= top_k:
-                break
+        meta = meta_by_id.get(hit_id)
+        if meta is None:
+            continue
+        sim = float(hit["similarity"])
+        cat = str(meta["category"])
+        m_key = _slugify_key(meta.get("normalized_merchant"))
+        dedup_key = (m_key, cat)
+        existing = best_by_merchant_cat.get(dedup_key)
+        if existing is None or sim > existing[0]:
+            best_by_merchant_cat[dedup_key] = (sim, meta)
+
+    labeled_neighbors = sorted(
+        best_by_merchant_cat.values(),
+        key=lambda pair: (-pair[0], str(pair[1].get("normalized_merchant") or "")),
+    )[:top_k]
 
     if not labeled_neighbors:
         return None
 
     cat_weight: dict[str, float] = {}
-    cat_count: dict[str, int] = {}
+    cat_top_sim: dict[str, float] = {}
     cat_macro_weights: dict[str, dict[str, float]] = {}
     cat_merchants: dict[str, list[str]] = {}
     total_weight = 0.0
 
     for sim, meta in labeled_neighbors:
         cat = str(meta["category"])
-        macro = str(meta.get("macro_group") or DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others"))
+        macro = str(
+            meta.get("macro_group") or DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+        )
         merchant = str(meta.get("normalized_merchant") or "").strip()
-        cat_weight[cat] = cat_weight.get(cat, 0.0) + sim
-        cat_count[cat] = cat_count.get(cat, 0) + 1
+        weight = sim * sim
+        cat_weight[cat] = cat_weight.get(cat, 0.0) + weight
+        if sim > cat_top_sim.get(cat, 0.0):
+            cat_top_sim[cat] = sim
         macro_bucket = cat_macro_weights.setdefault(cat, {})
-        macro_bucket[macro] = macro_bucket.get(macro, 0.0) + sim
+        macro_bucket[macro] = macro_bucket.get(macro, 0.0) + weight
         if merchant and merchant not in cat_merchants.setdefault(cat, []):
             cat_merchants[cat].append(merchant)
-        total_weight += sim
+        total_weight += weight
 
     best_cat = sorted(cat_weight.keys(), key=lambda c: (-cat_weight[c], c))[0]
     best_macro = sorted(
         cat_macro_weights[best_cat].keys(),
         key=lambda m: (-cat_macro_weights[best_cat][m], m),
     )[0]
-    win_weight = cat_weight[best_cat]
-    vote_share = win_weight / total_weight if total_weight > 0 else 0.0
-    avg_sim = win_weight / cat_count[best_cat]
-    confidence = round(min(1.0, max(0.0, avg_sim * vote_share)), 3)
+    vote_share = cat_weight[best_cat] / total_weight if total_weight > 0 else 0.0
+    confidence = round(min(1.0, max(0.0, vote_share * cat_top_sim[best_cat])), 3)
 
     return {
         "category": best_cat,
