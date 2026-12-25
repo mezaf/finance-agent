@@ -756,10 +756,12 @@ class TestFxUvaCrudAndV3Migration(unittest.TestCase, _IsolatedFlaskMixin):
                 )
                 conn.commit()
 
-                # Run init_db -> upgrades v2 -> v3
+                # Run init_db -> upgrades v2 -> latest schema (>= v3)
                 db.init_db(conn)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 3)
-                self.assertEqual(db.SCHEMA_VERSION, 3)
+                self.assertEqual(
+                    conn.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION
+                )
+                self.assertGreaterEqual(db.SCHEMA_VERSION, 3)
 
                 # Existing transaction preserved
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0], 1)
