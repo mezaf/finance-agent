@@ -7504,6 +7504,12 @@
       document.getElementById('acctTypeSelect').value = 'checking';
       document.getElementById('acctAssetClassSelect').value = 'liquid';
       document.getElementById('acctCurrencySelect').value = 'ARS';
+      const feedbackEl = document.getElementById('accountFormFeedback');
+      if (feedbackEl) {
+        clearTimeout(feedbackEl._hideTimer);
+        feedbackEl.textContent = '';
+        feedbackEl.classList.remove('visible', 'error');
+      }
       modal.classList.add('open');
     }
 
