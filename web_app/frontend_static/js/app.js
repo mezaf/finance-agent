@@ -1,0 +1,106 @@
+// js/app.js — Primary 4-tab view router, global modal Escape bindings & page bootstrap (INT-007)
+
+function switchView(view) {
+  if (view === 'triage' || view === 'debt' || view === 'leakage') {
+    activeView = view;
+  } else {
+    activeView = 'dashboard';
+  }
+
+  const dashboardEl = document.getElementById('dashboardView');
+  const leakageEl = document.getElementById('leakageView');
+  const debtEl = document.getElementById('debtView');
+  const triageEl = document.getElementById('triageView');
+  const dashBtn = document.getElementById('navDashboardBtn');
+  const leakageBtn = document.getElementById('navLeakageBtn');
+  const debtBtn = document.getElementById('navDebtBtn');
+  const triageBtn = document.getElementById('navTriageBtn');
+
+  const panels = [
+    [dashboardEl, dashBtn, activeView === 'dashboard', 'grid'],
+    [leakageEl, leakageBtn, activeView === 'leakage', 'flex'],
+    [debtEl, debtBtn, activeView === 'debt', 'flex'],
+    [triageEl, triageBtn, activeView === 'triage', 'flex']
+  ];
+
+  panels.forEach(([el, btn, isActive, displayMode]) => {
+    if (el) el.style.display = isActive ? displayMode : 'none';
+    if (btn) {
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    }
+  });
+
+  if (activeView === 'triage') {
+    loadTriageAndRules();
+  } else if (activeView === 'leakage') {
+    fetchAndRenderLeakage();
+  } else if (activeView === 'debt') {
+    fetchAndRenderNetWorth();
+    fetchAndRenderDebt({ silent: true });
+    setTimeout(resizeDashboardCharts, 60);
+  } else {
+    setTimeout(resizeDashboardCharts, 50);
+  }
+  updateFilterUI();
+}
+
+function refreshAllViewsAfterIntake(chartsPayload = null) {
+  if (chartsPayload) {
+    applyChartsPayload(chartsPayload);
+  }
+  fetchAndRenderLiveCharts();
+  fetchAndRenderBudget({ silent: true });
+  fetchAndRenderLeakage({ silent: true });
+  loadTriageAndRules({ silent: true });
+  if (activeView === 'debt' || debtSummaryData || netWorthData) {
+    fetchAndRenderDebt({ silent: true });
+    fetchAndRenderNetWorth({ silent: true });
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  try {
+    const rawJsonEl = document.getElementById('initial-data');
+    if (rawJsonEl) {
+      rawDataset = JSON.parse(rawJsonEl.textContent);
+    }
+  } catch (e) {
+    console.error('Failed to parse initial JSON dataset:', e);
+  }
+
+  resetRateDateInputsToToday();
+  restoreChatMessagesUI();
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+
+    const modalClosers = [
+      ['ratesModal', closeRatesModal],
+      ['budgetTargetModal', closeBudgetTargetModal],
+      ['manualEntryModal', closeManualEntryModal],
+      ['debtModal', closeDebtModal],
+      ['debtPaymentModal', closeDebtPaymentModal],
+      ['accountModal', closeAccountModal],
+      ['checkinModal', closeCheckinModal]
+    ];
+
+    modalClosers.forEach(([id, closeFn]) => {
+      const modal = document.getElementById(id);
+      if (modal && modal.classList.contains('open')) {
+        closeFn();
+      }
+    });
+  });
+
+  // Fetch live data from backend SQL queries, budget overview, leakage count, triage badge count, and manual rates
+  setAppStatus('loading', 'Loading charts...');
+  updateCurrencyToggleUI();
+  updateAccountScopeUI();
+  fetchAndRenderLiveCharts();
+  fetchAndRenderBudget({ silent: true });
+  fetchAndRenderLeakage({ silent: true });
+  loadTriageAndRules({ silent: true });
+  loadRatesData({ silent: true });
+  setupDragAndDrop();
+});
