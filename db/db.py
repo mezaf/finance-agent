@@ -14,6 +14,7 @@ import math
 import os
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -21,11 +22,13 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
 VALID_ASSET_CLASSES = ("liquid", "investment", "liability")
+VALID_BUDGET_SCOPE_TYPES = {"macro_group", "category"}
+VALID_CURRENCIES = {"ARS", "USD"}
 
 DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
     # (pattern, match_type, category, macro_group, flow_type, priority)
@@ -604,6 +607,29 @@ def _migrate_v2_to_v3(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 3")
 
 
+def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
+    """Add budget_targets table and index for INT-003 20/70/10 budgeting."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS budget_targets (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            month         TEXT NOT NULL DEFAULT 'default',
+            scope_type    TEXT NOT NULL CHECK (scope_type IN ('macro_group', 'category')),
+            scope_name    TEXT NOT NULL,
+            target_amount REAL NOT NULL CHECK (target_amount > 0),
+            currency      TEXT NOT NULL DEFAULT 'ARS',
+            updated_at    TEXT DEFAULT (datetime('now')),
+            UNIQUE(month, scope_type, scope_name, currency)
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_budget_targets_month_scope
+        ON budget_targets(month, scope_type, scope_name)
+    """)
+
+    conn.execute("PRAGMA user_version = 4")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -621,6 +647,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v1_to_v2(conn)
     if current_version < 3:
         _migrate_v2_to_v3(conn)
+    if current_version < 4:
+        _migrate_v3_to_v4(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -976,6 +1004,142 @@ def delete_uva_rate(conn: sqlite3.Connection, as_of_date: str) -> bool:
     clean_date = _validate_iso_date(as_of_date)
     already_in_tx = conn.in_transaction
     cur = conn.execute("DELETE FROM uva_rates WHERE as_of_date = ?", (clean_date,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Budget Targets CRUD (INT-003)
+# ---------------------------------------------------------------------------
+
+_ISO_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
+
+
+def _validate_budget_month(month: str, *, allow_default: bool = True) -> str:
+    """Validate a strict ISO YYYY-MM month string (or 'default' when permitted)."""
+    if not isinstance(month, str):
+        raise ValueError("month must be a string in YYYY-MM format" + (" or 'default'" if allow_default else ""))
+    cleaned = month.strip()
+    if allow_default and cleaned == "default":
+        return "default"
+    if not _ISO_MONTH_RE.match(cleaned):
+        raise ValueError(f"month must be in YYYY-MM format" + (" or 'default'" if allow_default else "") + f", got '{month}'")
+    try:
+        datetime.strptime(cleaned, "%Y-%m")
+    except ValueError as exc:
+        raise ValueError(f"month is not a valid calendar month: '{month}'") from exc
+    return cleaned
+
+
+def _validate_currency(currency: str) -> str:
+    """Validate currency against VALID_CURRENCIES ('ARS', 'USD')."""
+    if not isinstance(currency, str):
+        raise ValueError(f"currency must be one of {sorted(VALID_CURRENCIES)}")
+    cleaned = currency.strip().upper()
+    if cleaned not in VALID_CURRENCIES:
+        raise ValueError(f"Invalid currency '{currency}'; expected one of {sorted(VALID_CURRENCIES)}")
+    return cleaned
+
+
+def _validate_nonzero_amount(value: float, field_name: str = "amount") -> float:
+    """Validate that an amount is a finite non-zero number (rejects bool/NaN/inf/0)."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{field_name} must be a non-zero number")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a non-zero number") from exc
+    if not math.isfinite(numeric) or numeric == 0:
+        raise ValueError(f"{field_name} must be finite and non-zero")
+    return numeric
+
+
+def list_budget_targets(
+    conn: sqlite3.Connection, month: str | None = None
+) -> list[dict]:
+    """
+    List budget targets.
+
+    When month is provided ('YYYY-MM' or 'default'), returns rows for that month
+    plus 'default' fallbacks with explicit month entries sorted before 'default'.
+    When month is None, returns all targets ordered by month DESC, scope_type ASC,
+    scope_name ASC, currency ASC.
+    """
+    if month is not None:
+        clean_month = _validate_budget_month(month, allow_default=True)
+        rows = conn.execute(
+            """
+            SELECT * FROM budget_targets
+            WHERE month IN (?, 'default')
+            ORDER BY
+                scope_type ASC,
+                scope_name ASC,
+                CASE WHEN month = 'default' THEN 1 ELSE 0 END ASC,
+                currency ASC
+            """,
+            (clean_month,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT * FROM budget_targets
+            ORDER BY month DESC, scope_type ASC, scope_name ASC, currency ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def upsert_budget_target(
+    conn: sqlite3.Connection,
+    *,
+    scope_type: str,
+    scope_name: str,
+    target_amount: float,
+    currency: str = "ARS",
+    month: str = "default",
+) -> dict:
+    """Insert or update a monthly or default budget target keyed by (month, scope_type, scope_name, currency)."""
+    clean_month = _validate_budget_month(month, allow_default=True)
+    clean_scope_type = scope_type.strip() if isinstance(scope_type, str) else ""
+    if clean_scope_type not in VALID_BUDGET_SCOPE_TYPES:
+        raise ValueError(
+            f"Invalid scope_type '{scope_type}'; expected one of {sorted(VALID_BUDGET_SCOPE_TYPES)}"
+        )
+    clean_scope_name = scope_name.strip() if isinstance(scope_name, str) else ""
+    if not clean_scope_name:
+        raise ValueError("scope_name must be non-empty")
+    amount = _validate_positive_rate(target_amount, "target_amount")
+    clean_currency = _validate_currency(currency)
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        """
+        INSERT INTO budget_targets (month, scope_type, scope_name, target_amount, currency, updated_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(month, scope_type, scope_name, currency) DO UPDATE SET
+            target_amount = excluded.target_amount,
+            updated_at = datetime('now')
+        """,
+        (clean_month, clean_scope_type, clean_scope_name, amount, clean_currency),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        """
+        SELECT * FROM budget_targets
+        WHERE month = ? AND scope_type = ? AND scope_name = ? AND currency = ?
+        """,
+        (clean_month, clean_scope_type, clean_scope_name, clean_currency),
+    ).fetchone()
+    return dict(row)
+
+
+def delete_budget_target(conn: sqlite3.Connection, target_id: int) -> bool:
+    """Delete a budget target by ID. Returns True if a row was deleted."""
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM budget_targets WHERE id = ?", (target_id,))
     if not already_in_tx:
         conn.commit()
     return cur.rowcount > 0
@@ -1429,6 +1593,180 @@ def write_intake_payload(
             conn.rollback()
             log_error(conn, file_name, "Task 4 Database Write", str(e))
             raise RuntimeError(f"Database write failed for file '{file_name}': {e}") from e
+
+
+# ---------------------------------------------------------------------------
+# Manual Cash-Flow Transactions CRUD (INT-003, INV-03, INV-05)
+# ---------------------------------------------------------------------------
+
+def create_manual_transaction(
+    conn: sqlite3.Connection,
+    *,
+    date: str,
+    description: str,
+    amount: float,
+    currency: str = "ARS",
+    flow_type: str = "income",
+    category: str = "Other/Uncategorized",
+    macro_group: str = "10% Leisure & Others",
+    account_type: str = "checking",
+    bank: str = "manual",
+    notes: str | None = None,
+    normalized_merchant: str | None = None,
+    embedding: list[float] | None = None,
+) -> dict:
+    """
+    Insert a manual cash-flow entry (source_file_id='manual', file_name='manual_entry').
+
+    Enforces canonical sign convention from intent/domain.md:
+      - expense -> -abs(amount)
+      - income, refund -> +abs(amount)
+      - transfer, investment_move -> caller sign preserved
+    Sets excluded_from_budget=1 for transfers (INV-03) and manual_override=1.
+    """
+    clean_date = _validate_iso_date(date, "date")
+    clean_description = description.strip() if isinstance(description, str) else ""
+    if not clean_description:
+        raise ValueError("description must be non-empty")
+    numeric_amount = _validate_nonzero_amount(amount, "amount")
+    clean_currency = _validate_currency(currency)
+
+    clean_flow_type = flow_type.strip() if isinstance(flow_type, str) else ""
+    if clean_flow_type not in VALID_FLOW_TYPES:
+        raise ValueError(f"Invalid flow_type: {flow_type}")
+
+    clean_category = category.strip() if isinstance(category, str) else ""
+    if not clean_category:
+        raise ValueError("category must be non-empty")
+    clean_macro_group = macro_group.strip() if isinstance(macro_group, str) else ""
+    if not clean_macro_group:
+        raise ValueError("macro_group must be non-empty")
+    clean_account_type = account_type.strip().lower() if isinstance(account_type, str) else ""
+    if not clean_account_type:
+        raise ValueError("account_type must be non-empty")
+    clean_bank = bank.strip().lower() if isinstance(bank, str) else ""
+    if not clean_bank:
+        raise ValueError("bank must be non-empty")
+
+    clean_notes = notes.strip() if isinstance(notes, str) else notes
+    clean_merchant = (
+        normalized_merchant.strip()
+        if isinstance(normalized_merchant, str) and normalized_merchant.strip()
+        else clean_description
+    )
+
+    if clean_flow_type == "expense":
+        signed_amount = -abs(numeric_amount)
+    elif clean_flow_type in ("income", "refund"):
+        signed_amount = abs(numeric_amount)
+    else:
+        signed_amount = numeric_amount
+
+    excluded_int = 1 if clean_flow_type == "transfer" else 0
+    duplicate_key = f"manual:{uuid.uuid4().hex}"
+
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        account_id = get_or_create_account(
+            conn,
+            bank=clean_bank,
+            account_type=clean_account_type,
+            card_network=None,
+            currency=clean_currency,
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO transactions (
+                source_file_id, file_name, bank, account_type, card_network,
+                account_id, close_date, date, description, normalized_merchant,
+                amount, currency, installment, category, macro_group,
+                flow_type, excluded_from_budget, notes, manual_override, duplicate_key
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "manual",
+                "manual_entry",
+                clean_bank,
+                clean_account_type,
+                None,
+                account_id,
+                None,
+                clean_date,
+                clean_description,
+                clean_merchant,
+                signed_amount,
+                clean_currency,
+                None,
+                clean_category,
+                clean_macro_group,
+                clean_flow_type,
+                excluded_int,
+                clean_notes,
+                1,
+                duplicate_key,
+            ),
+        )
+        txn_id = int(cur.lastrowid)
+        if embedding:
+            upsert_transaction_vector(conn, txn_id, embedding)
+        if not already_in_tx:
+            conn.commit()
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
+
+    return get_transaction_by_id(conn, txn_id)
+
+
+def list_manual_transactions(
+    conn: sqlite3.Connection,
+    *,
+    month: str | None = None,
+    limit: int = 100,
+) -> list[dict]:
+    """List manual cash-flow transactions (source_file_id='manual'), optionally filtered by YYYY-MM."""
+    if limit < 0:
+        raise ValueError("limit must be >= 0")
+
+    query = "SELECT * FROM transactions WHERE source_file_id = 'manual'"
+    params: list[object] = []
+    if month is not None:
+        clean_month = _validate_budget_month(month, allow_default=False)
+        query += " AND strftime('%Y-%m', date) = ?"
+        params.append(clean_month)
+    query += " ORDER BY date DESC, id DESC LIMIT ?"
+    params.append(int(limit))
+    return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def delete_manual_transaction(conn: sqlite3.Connection, txn_id: int) -> bool:
+    """
+    Delete a manual cash-flow transaction and its vector row atomically.
+
+    Refuses to delete statement-ingested rows (enforces source_file_id = 'manual', INV-05).
+    Returns True if deleted, False if missing or not a manual entry.
+    """
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        cur = conn.execute(
+            "DELETE FROM transactions WHERE id = ? AND source_file_id = 'manual'",
+            (txn_id,),
+        )
+        deleted = cur.rowcount > 0
+        if deleted:
+            conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (txn_id,))
+        if not already_in_tx:
+            conn.commit()
+        return deleted
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
 
 
 def get_all_transactions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
