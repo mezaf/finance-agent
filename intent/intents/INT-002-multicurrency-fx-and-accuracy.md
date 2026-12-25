@@ -1,6 +1,6 @@
 # INT-002: Multi-Currency Native Storage, Manual FX Toggle & Accounting Accuracy
 
-- **Status**: `approved`
+- **Status**: `in_progress`
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-01`, `INV-02`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
