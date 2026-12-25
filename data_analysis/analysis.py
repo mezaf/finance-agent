@@ -2250,16 +2250,9 @@ def get_net_worth(
         conn, cutoff_date
     )
 
-    debt_summary = get_debt_summary(conn, convert_to=convert_to)
-    native_debt_summary = (
-        debt_summary if fx_ctx["mode"] == "native" else get_debt_summary(conn, convert_to=None)
-    )
-    debt_by_curr: dict[str, float] = {
-        curr: float(val)
-        for curr, val in native_debt_summary["total_debt"].get("by_currency", {}).items()
-    }
+    native_debt_summary = get_debt_summary(conn, convert_to=None)
 
-    # Pre-split non-UVA vs UVA debt for historical timeline UVA valuation
+    # Pre-split non-UVA vs UVA debt for consistent cutoff_date & timeline UVA valuation
     non_uva_debt_by_curr: dict[str, float] = {}
     for comp_key in ("card_balances", "upcoming_installments"):
         for curr, val in native_debt_summary[comp_key].get("by_currency", {}).items():
@@ -2276,6 +2269,18 @@ def get_net_worth(
             non_uva_debt_by_curr[unit] = non_uva_debt_by_curr.get(unit, 0.0) + round(
                 float(debt["principal_remaining"]), 2
             )
+
+    fallback_uva_row = _safe_get_latest_uva_rate(conn)
+    cutoff_uva_row = (
+        _safe_get_latest_uva_rate(conn, on_or_before=cutoff_date) or fallback_uva_row
+    )
+    cutoff_uva_val = (
+        float(cutoff_uva_row["ars_per_uva"]) if cutoff_uva_row is not None else None
+    )
+    debt_by_curr = _native_debt_by_currency_at_uva(
+        non_uva_debt_by_curr, active_uva_debts, cutoff_uva_val
+    )
+    uva_missing = bool(active_uva_debts and cutoff_uva_row is None)
 
     active_currencies = sorted(
         set(liquid_by_curr.keys()) | set(inv_by_curr.keys()) | set(debt_by_curr.keys())
@@ -2327,7 +2332,6 @@ def get_net_worth(
     if len(snapshot_months) > 12:
         snapshot_months = snapshot_months[-12:]
 
-    fallback_uva_row = _safe_get_latest_uva_rate(conn)
     timeline: list[dict[str, Any]] = []
     prev_entry: dict[str, Any] | None = None
 
@@ -2452,8 +2456,8 @@ def get_net_worth(
         "currency": fx_ctx["currency"],
         "fx_applied": fx_ctx["fx_applied"],
         "fx_missing": fx_ctx["fx_missing"],
-        "uva_missing": debt_summary["uva_missing"],
-        "latest_uva": debt_summary["latest_uva"],
+        "uva_missing": uva_missing,
+        "latest_uva": cutoff_uva_row,
         "liquid_assets": liquid_assets,
         "investment_assets": investment_assets,
         "total_assets": total_assets,
