@@ -879,6 +879,288 @@ def remove_manual_transaction(
         return db.delete_manual_transaction(conn, txn_id)
 
 
+def _blank_to_none(value: object) -> object:
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+def _parse_optional_int(value: object, field_name: str) -> int | None:
+    cleaned = _blank_to_none(value)
+    if cleaned is None:
+        return None
+    if isinstance(cleaned, bool):
+        raise ValueError(f"{field_name} must be a non-negative integer.")
+    if isinstance(cleaned, int):
+        return cleaned
+    if isinstance(cleaned, str):
+        try:
+            return int(cleaned.strip())
+        except ValueError as exc:
+            raise ValueError(f"{field_name} must be a non-negative integer.") from exc
+    raise ValueError(f"{field_name} must be a non-negative integer.")
+
+
+def get_debt_summary_data(
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_debt_summary
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_debt_summary(conn, convert_to=convert_to)
+
+
+def get_debt_installments_data(
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_active_installment_ledger
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_active_installment_ledger(conn, convert_to=convert_to)
+
+
+def get_debt_cost_data(
+    month: str | None = None,
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_cost_of_debt
+
+    clean_month = (month.strip() or None) if isinstance(month, str) else month
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_cost_of_debt(conn, month=clean_month, convert_to=convert_to)
+
+
+def get_debts_list(
+    *,
+    active_only: bool = True,
+    db_path: str | None = None,
+) -> dict:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        debts = db.list_debts(conn, active_only=bool(active_only))
+    return {
+        "debts": debts,
+        "debt_types": sorted(db.VALID_DEBT_TYPES),
+        "principal_units": sorted(db.VALID_PRINCIPAL_UNITS),
+    }
+
+
+def create_debt_entry(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_debt_summary
+
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    name = payload.get("name")
+    if name is None or (isinstance(name, str) and not name.strip()):
+        raise ValueError("name is required.")
+
+    lender = payload.get("lender")
+    if lender is None or (isinstance(lender, str) and not lender.strip()):
+        raise ValueError("lender is required.")
+
+    original_principal = _blank_to_none(payload.get("original_principal"))
+    if original_principal is None:
+        raise ValueError("original_principal is required.")
+
+    debt_type = _blank_to_none(payload.get("debt_type")) or "personal_loan"
+    raw_uva = payload.get("is_uva_indexed", False)
+    is_uva_indexed = (
+        False
+        if raw_uva is None
+        else _parse_bool_flag(raw_uva, "is_uva_indexed")
+    )
+
+    principal_remaining = _blank_to_none(payload.get("principal_remaining"))
+    principal_unit = _blank_to_none(payload.get("principal_unit"))
+    interest_rate_tna = _blank_to_none(payload.get("interest_rate_tna"))
+    if interest_rate_tna is None:
+        interest_rate_tna = 0.0
+    monthly_payment_units = _blank_to_none(payload.get("monthly_payment_units"))
+    remaining_installments = _parse_optional_int(
+        payload.get("remaining_installments"), "remaining_installments"
+    )
+    start_date = _blank_to_none(payload.get("start_date"))
+    notes = _blank_to_none(payload.get("notes"))
+    if notes is not None and not isinstance(notes, str):
+        raise ValueError("notes must be a string or null.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        created = db.create_debt(
+            conn,
+            name=name,
+            lender=lender,
+            debt_type=debt_type,
+            is_uva_indexed=is_uva_indexed,
+            original_principal=original_principal,
+            principal_remaining=principal_remaining,
+            principal_unit=principal_unit,
+            interest_rate_tna=interest_rate_tna,
+            monthly_payment_units=monthly_payment_units,
+            remaining_installments=remaining_installments,
+            start_date=start_date,
+            notes=notes,
+        )
+        return {
+            "debt": created,
+            "summary": get_debt_summary(conn),
+        }
+
+
+def update_debt_entry(
+    debt_id: int,
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis import get_debt_summary
+
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("Payload must be a non-empty JSON object.")
+
+    fields = dict(payload)
+    for nullable_field in ("monthly_payment_units", "start_date", "notes"):
+        if nullable_field in fields:
+            fields[nullable_field] = _blank_to_none(fields[nullable_field])
+
+    if "notes" in fields and fields["notes"] is not None and not isinstance(fields["notes"], str):
+        raise ValueError("notes must be a string or null.")
+
+    if "remaining_installments" in fields:
+        fields["remaining_installments"] = _parse_optional_int(
+            fields["remaining_installments"], "remaining_installments"
+        )
+
+    if "is_uva_indexed" in fields:
+        fields["is_uva_indexed"] = _parse_bool_flag(
+            fields["is_uva_indexed"], "is_uva_indexed"
+        )
+
+    if "is_active" in fields:
+        fields["is_active"] = _parse_bool_flag(fields["is_active"], "is_active")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        updated = db.update_debt(conn, debt_id, **fields)
+        if updated is None:
+            return None
+        return {
+            "debt": updated,
+            "summary": get_debt_summary(conn),
+        }
+
+
+def remove_debt_entry(
+    debt_id: int,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis import get_debt_summary
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        deleted = db.delete_debt(conn, debt_id)
+        if not deleted:
+            return None
+        return {
+            "deleted": True,
+            "id": debt_id,
+            "summary": get_debt_summary(conn),
+        }
+
+
+def get_debt_payments(
+    debt_id: int,
+    *,
+    limit: int = 100,
+    db_path: str | None = None,
+) -> dict | None:
+    clamped_limit = max(1, min(int(limit), 500))
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        debt = db.get_debt_by_id(conn, debt_id)
+        if debt is None:
+            return None
+        payments = db.list_debt_payments(conn, debt_id, limit=clamped_limit)
+        return {
+            "debt": debt,
+            "payments": payments,
+        }
+
+
+def create_debt_payment_entry(
+    debt_id: int,
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis import get_debt_summary
+
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    payment_date = _blank_to_none(payload.get("payment_date"))
+    if payment_date is None:
+        raise ValueError("payment_date is required.")
+
+    amount_units = _blank_to_none(payload.get("amount_units"))
+    if amount_units is None:
+        raise ValueError("amount_units is required.")
+
+    amount_currency = _blank_to_none(payload.get("amount_currency")) or "ARS"
+    principal_reduced_units = _blank_to_none(payload.get("principal_reduced_units"))
+    interest_paid_ars = _blank_to_none(payload.get("interest_paid_ars"))
+    uva_rate_used = _blank_to_none(payload.get("uva_rate_used"))
+    note = _blank_to_none(payload.get("note"))
+    if note is not None and not isinstance(note, str):
+        raise ValueError("note must be a string or null.")
+
+    raw_decrement = payload.get("decrement_remaining", True)
+    decrement_remaining = (
+        True
+        if raw_decrement is None
+        else _parse_bool_flag(raw_decrement, "decrement_remaining")
+    )
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        res = db.record_debt_payment(
+            conn,
+            debt_id,
+            payment_date=payment_date,
+            amount_units=amount_units,
+            amount_currency=amount_currency,
+            principal_reduced_units=principal_reduced_units,
+            interest_paid_ars=interest_paid_ars,
+            uva_rate_used=uva_rate_used,
+            note=note,
+            decrement_remaining=decrement_remaining,
+        )
+        if res is None:
+            return None
+        return {
+            "payment": res["payment"],
+            "debt": res["debt"],
+            "summary": get_debt_summary(conn),
+        }
+
+
 def get_analysis_data(
     month: str | None = None,
     macro_group: str | None = None,

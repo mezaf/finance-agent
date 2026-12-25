@@ -11,6 +11,10 @@ TIER 1: Layout & Budgeting Queries (100% deterministic SQL, no LLM reasoning)
   - get_installments()
   - get_cash_flow_summary()
   - get_budget_status()
+  - get_active_installment_ledger()
+  - get_cost_of_debt()
+  - get_uva_loan_monitor()
+  - get_debt_summary()
 
 TIER 2: Natural-Language Insight Queries (Hybrid SQL + vector + LLM judgment)
   - query_insights()
@@ -23,10 +27,16 @@ import os
 import re
 import sqlite3
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from db.db import get_latest_fx_rate, list_budget_targets
+from db.db import (
+    get_latest_fx_rate,
+    list_budget_targets,
+    list_debts,
+    list_fx_rates,
+    list_uva_rates,
+)
 
 try:
     from google import genai
@@ -1297,6 +1307,710 @@ def get_budget_status(
         "cash_flow": cash_flow,
         "macro_groups": macro_results,
         "categories": category_results,
+    }
+
+
+# =====================================================================
+# Debt Aggregation, Active Installment Ledger & UVA Monitoring (INT-004)
+# =====================================================================
+
+_INSTALLMENT_COL_RE = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})\s*$")
+_INSTALLMENT_DESC_RE = re.compile(
+    r"(?:C\.|CUOTA|CTA\.?)\s*(\d{1,2})\s*/\s*(\d{1,2})",
+    re.IGNORECASE,
+)
+_COST_OF_DEBT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "financing_interest",
+        re.compile(
+            r"intereses?\s*(de\s*)?(financiaci[oó]n|punitorios|compensatorios|por\s*mora)|int\.?\s*(financ|punit)|iva\s*s/?\s*int",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "stamp_tax",
+        re.compile(r"imp(uesto)?\.?\s*(de\s*)?sellos|sellados", re.IGNORECASE),
+    ),
+    (
+        "card_maintenance",
+        re.compile(
+            r"mantenimiento\s*(de\s*)?(cuenta|tarjeta)|comisi[oó]n\s*(de\s*)?(mantenimiento|renovaci[oó]n|resumen)|renovaci[oó]n\s*anual|administraci[oó]n\s*de\s*cuenta",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def _add_months(ym: str, delta: int) -> str:
+    year_str, month_str = ym.split("-")
+    total_months = (int(year_str) * 12 + (int(month_str) - 1)) + int(delta)
+    new_year, zero_month = divmod(total_months, 12)
+    return f"{new_year:04d}-{zero_month + 1:02d}"
+
+
+def _parse_installment_cuotas(
+    installment: str | None,
+    description: str | None,
+) -> tuple[int, int] | None:
+    match = None
+    if installment:
+        match = _INSTALLMENT_COL_RE.match(str(installment)) or _INSTALLMENT_DESC_RE.search(str(installment))
+    if match is None and description:
+        match = _INSTALLMENT_DESC_RE.search(str(description))
+    if match is None:
+        return None
+    current_cuota = int(match.group(1))
+    total_cuotas = int(match.group(2))
+    if current_cuota < 1 or total_cuotas < 2 or current_cuota > total_cuotas:
+        return None
+    return current_cuota, total_cuotas
+
+
+def _classify_cost_of_debt(description: str | None) -> str | None:
+    text = str(description or "")
+    if not text:
+        return None
+    for cost_type, pattern in _COST_OF_DEBT_PATTERNS:
+        if pattern.search(text):
+            return cost_type
+    return None
+
+
+def _build_currency_summary(
+    amounts_by_currency: dict[str, float],
+    fx_ctx: dict,
+) -> dict[str, Any]:
+    clean_native = {
+        curr: round(val, 2)
+        for curr, val in sorted(amounts_by_currency.items())
+        if round(val, 2) > 0.0
+    }
+    if fx_ctx["mode"] == "converted" and fx_ctx["currency"] and fx_ctx["fx_applied"]:
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        total_converted = round(
+            sum(convert_amount(val, curr, target, rate) for curr, val in clean_native.items()),
+            2,
+        )
+        return {
+            "currency": target,
+            "total": total_converted,
+            "by_currency": {target: total_converted} if total_converted > 0.0 else {},
+        }
+    return {
+        "by_currency": clean_native,
+    }
+
+
+def get_active_installment_ledger(
+    conn,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Build the Active Installment Ledger from each credit card's latest statement cycle
+    (INV-01, INV-04, INV-07), tracking remaining cuotas, payoff month, remaining principal,
+    and cash flow freed next month from finishing plans.
+    """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+    rows = conn.execute(
+        """
+        WITH latest_card_cycles AS (
+            SELECT bank,
+                   COALESCE(account_id, 0) AS account_key,
+                   COALESCE(card_network, '') AS network_key,
+                   MAX(COALESCE(close_date, date)) AS latest_cycle_date
+            FROM transactions
+            WHERE account_type = 'tdc'
+            GROUP BY bank, COALESCE(account_id, 0), COALESCE(card_network, '')
+        )
+        SELECT t.id,
+               t.bank,
+               t.account_id,
+               t.card_network,
+               t.close_date,
+               t.date,
+               t.description,
+               COALESCE(NULLIF(TRIM(t.normalized_merchant), ''), t.description) AS normalized_merchant,
+               UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS')) AS currency,
+               t.amount,
+               t.installment,
+               t.file_name
+        FROM transactions t
+        JOIN latest_card_cycles lc
+          ON t.bank = lc.bank
+         AND COALESCE(t.account_id, 0) = lc.account_key
+         AND COALESCE(t.card_network, '') = lc.network_key
+         AND COALESCE(t.close_date, t.date) = lc.latest_cycle_date
+        WHERE t.account_type = 'tdc'
+          AND t.excluded_from_budget = 0
+          AND COALESCE(t.flow_type, 'expense') = 'expense'
+          AND t.amount < 0
+        ORDER BY t.id ASC
+        """
+    ).fetchall()
+
+    plans: list[dict[str, Any]] = []
+    freed_by_curr: dict[str, float] = {}
+    monthly_by_curr: dict[str, float] = {}
+    remaining_by_curr: dict[str, float] = {}
+
+    is_converted = (
+        fx_ctx["mode"] == "converted"
+        and fx_ctx["currency"] is not None
+        and fx_ctx["fx_applied"] is not None
+    )
+    target_curr = fx_ctx["currency"]
+    fx_rate = fx_ctx["fx_applied"]["rate"] if is_converted else None
+
+    for r in rows:
+        parsed = _parse_installment_cuotas(r["installment"], r["description"])
+        if parsed is None:
+            continue
+        current_cuota, total_cuotas = parsed
+        remaining_cuotas = total_cuotas - current_cuota
+        finishing_this_cycle = remaining_cuotas == 0
+        cycle_date = str(r["close_date"] or r["date"] or "")
+        if len(cycle_date) < 7:
+            continue
+        statement_month = cycle_date[:7]
+        payoff_month = _add_months(statement_month, remaining_cuotas)
+        monthly_amount = round(abs(float(r["amount"])), 2)
+        remaining_principal = round(monthly_amount * remaining_cuotas, 2)
+        curr = r["currency"]
+
+        plan: dict[str, Any] = {
+            "id": int(r["id"]),
+            "bank": r["bank"],
+            "account_id": r["account_id"],
+            "card_network": r["card_network"],
+            "normalized_merchant": r["normalized_merchant"],
+            "description": r["description"],
+            "currency": curr,
+            "file_name": r["file_name"],
+            "statement_month": statement_month,
+            "current_cuota": current_cuota,
+            "total_cuotas": total_cuotas,
+            "remaining_cuotas": remaining_cuotas,
+            "finishing_this_cycle": finishing_this_cycle,
+            "payoff_month": payoff_month,
+            "monthly_amount": monthly_amount,
+            "remaining_principal": remaining_principal,
+        }
+        if is_converted and target_curr and fx_rate:
+            plan["converted_monthly_amount"] = round(
+                convert_amount(monthly_amount, curr, target_curr, fx_rate), 2
+            )
+            plan["converted_remaining_principal"] = round(
+                convert_amount(remaining_principal, curr, target_curr, fx_rate), 2
+            )
+        plans.append(plan)
+
+        monthly_by_curr[curr] = monthly_by_curr.get(curr, 0.0) + monthly_amount
+        remaining_by_curr[curr] = remaining_by_curr.get(curr, 0.0) + remaining_principal
+        if finishing_this_cycle:
+            freed_by_curr[curr] = freed_by_curr.get(curr, 0.0) + monthly_amount
+
+    plans.sort(
+        key=lambda p: (
+            not p["finishing_this_cycle"],
+            p["remaining_cuotas"],
+            -p["monthly_amount"],
+            p["normalized_merchant"],
+        )
+    )
+
+    return {
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "plans": plans,
+        "freed_next_month": _build_currency_summary(freed_by_curr, fx_ctx),
+        "total_monthly_cuotas": _build_currency_summary(monthly_by_curr, fx_ctx),
+        "total_remaining_principal": _build_currency_summary(remaining_by_curr, fx_ctx),
+    }
+
+
+def get_cost_of_debt(
+    conn,
+    month: str | None = None,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Aggregate financing interest, stamp taxes (impuesto de sellos), and card/account
+    maintenance fees per month (INV-01, INV-02, INV-04, INV-05).
+    """
+    clean_month = _validate_month_filter(month)
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    query = f"""
+        SELECT {BUDGET_MONTH_EXPR} AS month_key,
+               description,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               amount,
+               file_name
+        FROM transactions
+        WHERE excluded_from_budget = 0
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+          AND COALESCE(category, '') != 'Payment'
+    """
+    params: list[Any] = []
+    if clean_month:
+        query += f" AND {BUDGET_MONTH_EXPR} = ?"
+        params.append(clean_month)
+
+    rows = conn.execute(query, params).fetchall()
+
+    raw_net: dict[tuple[str, str, str], float] = {}
+    bucket_sources: dict[tuple[str, str, str], set[str]] = {}
+    for r in rows:
+        cost_type = _classify_cost_of_debt(r["description"])
+        if cost_type is None or not r["month_key"]:
+            continue
+        key = (r["month_key"], cost_type, r["currency"])
+        raw_net[key] = raw_net.get(key, 0.0) + (-float(r["amount"] or 0.0))
+        if r["file_name"]:
+            bucket_sources.setdefault(key, set()).add(str(r["file_name"]))
+
+    native_buckets: list[tuple[str, str, str, float]] = []
+    source_files: set[str] = set()
+    totals_by_curr: dict[str, float] = {}
+    for (m_key, c_type, curr), signed_total in sorted(raw_net.items()):
+        net_val = max(0.0, round(signed_total, 2))
+        if net_val <= 0.0:
+            continue
+        native_buckets.append((m_key, c_type, curr, net_val))
+        totals_by_curr[curr] = totals_by_curr.get(curr, 0.0) + net_val
+        source_files.update(bucket_sources.get((m_key, c_type, curr), set()))
+
+    if fx_ctx["mode"] == "converted" and fx_ctx["currency"] and fx_ctx["fx_applied"]:
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        conv_monthly: dict[tuple[str, str], float] = {}
+        conv_by_type: dict[str, float] = {}
+        for m_key, c_type, curr, val in native_buckets:
+            conv_val = convert_amount(val, curr, target, rate)
+            conv_monthly[(m_key, c_type)] = conv_monthly.get((m_key, c_type), 0.0) + conv_val
+            conv_by_type[c_type] = conv_by_type.get(c_type, 0.0) + conv_val
+
+        monthly = [
+            {
+                "month": m_key,
+                "cost_type": c_type,
+                "currency": target,
+                "total": round(val, 2),
+            }
+            for (m_key, c_type), val in sorted(conv_monthly.items())
+            if round(val, 2) > 0.0
+        ]
+        by_type = [
+            {
+                "cost_type": c_type,
+                "currency": target,
+                "total": round(val, 2),
+            }
+            for c_type, val in sorted(conv_by_type.items(), key=lambda item: (-item[1], item[0]))
+            if round(val, 2) > 0.0
+        ]
+    else:
+        monthly = [
+            {
+                "month": m_key,
+                "cost_type": c_type,
+                "currency": curr,
+                "total": val,
+            }
+            for m_key, c_type, curr, val in native_buckets
+        ]
+        type_curr_map: dict[tuple[str, str], float] = {}
+        for _m_key, c_type, curr, val in native_buckets:
+            type_curr_map[(c_type, curr)] = type_curr_map.get((c_type, curr), 0.0) + val
+        by_type = [
+            {
+                "cost_type": c_type,
+                "currency": curr,
+                "total": round(val, 2),
+            }
+            for (c_type, curr), val in sorted(
+                type_curr_map.items(),
+                key=lambda item: (item[0][1], -item[1], item[0][0]),
+            )
+            if round(val, 2) > 0.0
+        ]
+
+    return {
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "filter_applied": {"month": clean_month, "convert_to": convert_to},
+        "monthly": monthly,
+        "by_type": by_type,
+        "totals": _build_currency_summary(totals_by_curr, fx_ctx),
+        "source_files": sorted(source_files),
+    }
+
+
+def _safe_list_debts(conn, active_only: bool = True) -> list[dict]:
+    try:
+        return list_debts(conn, active_only=active_only)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
+
+
+def _safe_list_uva_rates(conn, limit: int = 500) -> list[dict]:
+    try:
+        return list_uva_rates(conn, limit=limit)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
+
+
+def _safe_list_fx_rates(conn, limit: int = 500) -> list[dict]:
+    try:
+        return list_fx_rates(conn, limit=limit)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
+
+
+def _safe_get_latest_fx_rate(conn, on_or_before: str | None = None) -> dict | None:
+    try:
+        return get_latest_fx_rate(conn, on_or_before=on_or_before)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return None
+        raise
+
+
+def get_uva_loan_monitor(
+    conn,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Monitor UVA-indexed loans: computes ARS principal, projected next payment,
+    TNA monthly interest, ARS UVA indexation growth, and real-terms USD change
+    versus USD MEP movement to flag UVA leakage (INV-01, INV-04).
+    """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+    active_debts = _safe_list_debts(conn, active_only=True)
+    uva_debts = [
+        d
+        for d in active_debts
+        if bool(d.get("is_uva_indexed"))
+        or (d.get("principal_unit") or "").strip().upper() == "UVA"
+    ]
+
+    uva_rows = _safe_list_uva_rates(conn, limit=500)
+    fx_rows = _safe_list_fx_rates(conn, limit=500)
+
+    latest_uva = uva_rows[0] if uva_rows else None
+    uva_missing = latest_uva is None
+
+    base_uva: dict | None = None
+    if latest_uva is not None and len(uva_rows) >= 2:
+        latest_dt = datetime.strptime(latest_uva["as_of_date"], "%Y-%m-%d")
+        cutoff_str = (latest_dt - timedelta(days=90)).strftime("%Y-%m-%d")
+        for row in uva_rows[1:]:
+            if row["as_of_date"] <= cutoff_str:
+                base_uva = row
+                break
+        if base_uva is None:
+            base_uva = uva_rows[-1]
+
+    latest_mep_row: dict | None = None
+    base_mep_row: dict | None = None
+    if latest_uva is not None:
+        latest_mep_row = _safe_get_latest_fx_rate(
+            conn, on_or_before=latest_uva["as_of_date"]
+        ) or _safe_get_latest_fx_rate(conn)
+    if base_uva is not None:
+        base_mep_row = _safe_get_latest_fx_rate(conn, on_or_before=base_uva["as_of_date"])
+        if base_mep_row is None and fx_rows:
+            base_mep_row = fx_rows[-1]
+
+    latest_uva_val = float(latest_uva["ars_per_uva"]) if latest_uva is not None else None
+    base_uva_val = float(base_uva["ars_per_uva"]) if base_uva is not None else None
+    latest_mep = (
+        float(latest_mep_row["ars_per_usd_mep"])
+        if latest_mep_row is not None and latest_mep_row.get("ars_per_usd_mep")
+        else None
+    )
+    base_mep = (
+        float(base_mep_row["ars_per_usd_mep"])
+        if base_mep_row is not None and base_mep_row.get("ars_per_usd_mep")
+        else None
+    )
+
+    loans: list[dict[str, Any]] = []
+    for debt in uva_debts:
+        principal_uva = float(debt["principal_remaining"])
+        original_uva = float(debt["original_principal"])
+        tna = float(debt.get("interest_rate_tna") or 0.0)
+        monthly_units = (
+            float(debt["monthly_payment_units"])
+            if debt.get("monthly_payment_units") is not None
+            else None
+        )
+
+        entry: dict[str, Any] = {
+            "id": int(debt["id"]),
+            "name": debt["name"],
+            "lender": debt["lender"],
+            "debt_type": debt["debt_type"],
+            "principal_remaining_uva": round(principal_uva, 4),
+            "original_principal_uva": round(original_uva, 4),
+            "interest_rate_tna": tna,
+            "monthly_payment_units": monthly_units,
+            "remaining_installments": debt.get("remaining_installments"),
+            "start_date": debt.get("start_date"),
+            "notes": debt.get("notes"),
+            "latest_uva_rate": latest_uva_val,
+            "latest_uva_as_of_date": latest_uva["as_of_date"] if latest_uva else None,
+            "current_ars_principal": None,
+            "estimated_next_payment_ars": None,
+            "monthly_tna_interest_ars": None,
+            "baseline_as_of_date": None,
+            "baseline_uva_rate": None,
+            "baseline_ars_principal": None,
+            "ars_indexation_growth": None,
+            "uva_growth_pct": None,
+            "base_mep_rate": None,
+            "latest_mep_rate": latest_mep,
+            "base_usd_principal": None,
+            "current_usd_principal": None,
+            "real_usd_change": None,
+            "real_usd_change_pct": None,
+            "mep_growth_pct": None,
+            "uva_leakage_alert": False,
+        }
+
+        if latest_uva_val is not None:
+            current_ars = round(principal_uva * latest_uva_val, 2)
+            entry["current_ars_principal"] = current_ars
+            if monthly_units is not None:
+                entry["estimated_next_payment_ars"] = round(monthly_units * latest_uva_val, 2)
+            entry["monthly_tna_interest_ars"] = round(
+                current_ars * (tna / 100.0) / 12.0, 2
+            )
+            if latest_mep is not None and latest_mep > 0:
+                entry["current_usd_principal"] = round(current_ars / latest_mep, 2)
+
+            if base_uva is not None and base_uva_val is not None and base_uva_val > 0:
+                baseline_ars = round(principal_uva * base_uva_val, 2)
+                entry["baseline_as_of_date"] = base_uva["as_of_date"]
+                entry["baseline_uva_rate"] = base_uva_val
+                entry["baseline_ars_principal"] = baseline_ars
+                entry["ars_indexation_growth"] = round(current_ars - baseline_ars, 2)
+                entry["uva_growth_pct"] = round(
+                    ((latest_uva_val - base_uva_val) / base_uva_val) * 100.0, 2
+                )
+
+                if (
+                    latest_mep is not None
+                    and latest_mep > 0
+                    and base_mep is not None
+                    and base_mep > 0
+                ):
+                    base_usd = round(baseline_ars / base_mep, 2)
+                    current_usd = round(current_ars / latest_mep, 2)
+                    real_usd_change = round(current_usd - base_usd, 2)
+                    entry["base_mep_rate"] = base_mep
+                    entry["base_usd_principal"] = base_usd
+                    entry["current_usd_principal"] = current_usd
+                    entry["real_usd_change"] = real_usd_change
+                    entry["real_usd_change_pct"] = (
+                        round((real_usd_change / base_usd) * 100.0, 2)
+                        if base_usd > 0
+                        else None
+                    )
+                    entry["mep_growth_pct"] = round(
+                        ((latest_mep - base_mep) / base_mep) * 100.0, 2
+                    )
+                    entry["uva_leakage_alert"] = real_usd_change > 0
+
+        loans.append(entry)
+
+    return {
+        "latest_uva": latest_uva,
+        "uva_missing": uva_missing,
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "loans": loans,
+    }
+
+
+def get_debt_summary(
+    conn,
+    convert_to: str | None = None,
+) -> dict:
+    """
+    Unified Debt Summary combining:
+      (a) latest statement cycle unpaid credit card balances,
+      (b) latest-snapshot remaining upcoming credit card installments (INV-07), and
+      (c) active manually tracked loans (standard ARS/USD + UVA-indexed loans).
+    Embeds enriched debts, uva_monitor, installment_ledger, and cost_of_debt (INT-004).
+    """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    # (a) Card balances: latest statement cycle net spend per TDC card
+    card_rows = conn.execute(
+        """
+        WITH latest_card_cycles AS (
+            SELECT bank,
+                   COALESCE(account_id, 0) AS account_key,
+                   COALESCE(card_network, '') AS network_key,
+                   MAX(COALESCE(close_date, date)) AS latest_cycle_date
+            FROM transactions
+            WHERE account_type = 'tdc'
+            GROUP BY bank, COALESCE(account_id, 0), COALESCE(card_network, '')
+        )
+        SELECT t.bank,
+               COALESCE(t.account_id, 0) AS account_key,
+               COALESCE(t.card_network, '') AS network_key,
+               UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS')) AS currency,
+               MAX(0.0, ROUND(-SUM(t.amount), 2)) AS balance
+        FROM transactions t
+        JOIN latest_card_cycles lc
+          ON t.bank = lc.bank
+         AND COALESCE(t.account_id, 0) = lc.account_key
+         AND COALESCE(t.card_network, '') = lc.network_key
+         AND COALESCE(t.close_date, t.date) = lc.latest_cycle_date
+        WHERE t.account_type = 'tdc'
+          AND t.excluded_from_budget = 0
+          AND COALESCE(t.category, '') != 'Payment'
+          AND COALESCE(t.flow_type, 'expense') IN ('expense', 'refund')
+        GROUP BY t.bank, COALESCE(t.account_id, 0), COALESCE(t.card_network, ''),
+                 UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS'))
+        """
+    ).fetchall()
+    card_bal_by_curr: dict[str, float] = {}
+    for r in card_rows:
+        bal = float(r["balance"] or 0.0)
+        if bal > 0.0:
+            curr = r["currency"]
+            card_bal_by_curr[curr] = card_bal_by_curr.get(curr, 0.0) + bal
+
+    # (b) Upcoming installments: latest statement snapshot per card (INV-07)
+    upcoming_by_curr: dict[str, float] = {}
+    try:
+        upcoming_rows = conn.execute(
+            """
+            WITH latest_snapshots AS (
+                SELECT bank,
+                       COALESCE(account_id, 0) AS account_key,
+                       MAX(COALESCE(statement_close_date, '')) AS latest_close_date
+                FROM upcoming_installments
+                GROUP BY bank, COALESCE(account_id, 0)
+            )
+            SELECT UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS')) AS currency,
+                   ROUND(SUM(ABS(u.amount)), 2) AS total
+            FROM upcoming_installments u
+            JOIN latest_snapshots ls
+              ON u.bank = ls.bank
+             AND COALESCE(u.account_id, 0) = ls.account_key
+             AND COALESCE(u.statement_close_date, '') = ls.latest_close_date
+            GROUP BY UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS'))
+            """
+        ).fetchall()
+        for r in upcoming_rows:
+            tot = float(r["total"] or 0.0)
+            if tot > 0.0:
+                curr = r["currency"]
+                upcoming_by_curr[curr] = upcoming_by_curr.get(curr, 0.0) + tot
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    # (c) Manual loans (ARS, USD, and UVA valued at latest_uva)
+    uva_monitor = get_uva_loan_monitor(conn, convert_to=convert_to)
+    uva_by_id = {loan["id"]: loan for loan in uva_monitor["loans"]}
+    latest_uva = uva_monitor["latest_uva"]
+    latest_uva_val = float(latest_uva["ars_per_uva"]) if latest_uva is not None else None
+    latest_fx_row = _safe_get_latest_fx_rate(conn)
+    latest_mep = (
+        float(latest_fx_row["ars_per_usd_mep"])
+        if latest_fx_row is not None and latest_fx_row.get("ars_per_usd_mep")
+        else None
+    )
+
+    active_debts = _safe_list_debts(conn, active_only=True)
+    manual_by_curr: dict[str, float] = {}
+    enriched_debts: list[dict[str, Any]] = []
+    has_active_uva = False
+
+    for debt in active_debts:
+        unit = (debt.get("principal_unit") or "ARS").strip().upper()
+        is_uva = bool(debt.get("is_uva_indexed")) or unit == "UVA"
+        principal = float(debt["principal_remaining"])
+        current_ars_value: float | None = None
+        current_usd_value: float | None = None
+
+        if is_uva:
+            has_active_uva = True
+            if latest_uva_val is not None:
+                current_ars_value = round(principal * latest_uva_val, 2)
+                manual_by_curr["ARS"] = manual_by_curr.get("ARS", 0.0) + current_ars_value
+                if latest_mep is not None and latest_mep > 0:
+                    current_usd_value = round(current_ars_value / latest_mep, 2)
+        elif unit == "ARS":
+            current_ars_value = round(principal, 2)
+            manual_by_curr["ARS"] = manual_by_curr.get("ARS", 0.0) + current_ars_value
+            if latest_mep is not None and latest_mep > 0:
+                current_usd_value = round(current_ars_value / latest_mep, 2)
+        elif unit == "USD":
+            current_usd_value = round(principal, 2)
+            manual_by_curr["USD"] = manual_by_curr.get("USD", 0.0) + current_usd_value
+            if latest_mep is not None and latest_mep > 0:
+                current_ars_value = round(current_usd_value * latest_mep, 2)
+
+        enriched = dict(debt)
+        enriched["current_ars_value"] = current_ars_value
+        enriched["current_usd_value"] = current_usd_value
+        enriched["uva_metrics"] = uva_by_id.get(debt["id"]) if is_uva else None
+        enriched_debts.append(enriched)
+
+    uva_missing = bool(has_active_uva and latest_uva is None)
+
+    total_by_curr: dict[str, float] = {}
+    for source_map in (card_bal_by_curr, upcoming_by_curr, manual_by_curr):
+        for curr, val in source_map.items():
+            total_by_curr[curr] = total_by_curr.get(curr, 0.0) + val
+
+    card_balances = _build_currency_summary(card_bal_by_curr, fx_ctx)
+    upcoming_installments = _build_currency_summary(upcoming_by_curr, fx_ctx)
+    manual_loans = _build_currency_summary(manual_by_curr, fx_ctx)
+    total_debt = _build_currency_summary(total_by_curr, fx_ctx)
+
+    installment_ledger = get_active_installment_ledger(conn, convert_to=convert_to)
+    cost_of_debt = get_cost_of_debt(conn, convert_to=convert_to)
+
+    return {
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "uva_missing": uva_missing,
+        "latest_uva": latest_uva,
+        "total_debt": total_debt,
+        "components": {
+            "card_balances": card_balances,
+            "upcoming_installments": upcoming_installments,
+            "manual_loans": manual_loans,
+        },
+        "card_balances": card_balances,
+        "upcoming_installments": upcoming_installments,
+        "manual_loans": manual_loans,
+        "debts": enriched_debts,
+        "uva_monitor": uva_monitor,
+        "installment_ledger": installment_ledger,
+        "cost_of_debt": cost_of_debt,
     }
 
 

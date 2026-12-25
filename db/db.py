@@ -22,13 +22,15 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
 VALID_ASSET_CLASSES = ("liquid", "investment", "liability")
 VALID_BUDGET_SCOPE_TYPES = {"macro_group", "category"}
 VALID_CURRENCIES = {"ARS", "USD"}
+VALID_DEBT_TYPES = {"uva_loan", "personal_loan", "other"}
+VALID_PRINCIPAL_UNITS = {"ARS", "USD", "UVA"}
 
 DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
     # (pattern, match_type, category, macro_group, flow_type, priority)
@@ -630,6 +632,59 @@ def _migrate_v3_to_v4(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 4")
 
 
+def _migrate_v4_to_v5(conn: sqlite3.Connection) -> None:
+    """Add debts and debt_payments tables and indexes for INT-004 debt & UVA monitoring."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS debts (
+            id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+            name                   TEXT NOT NULL,
+            lender                 TEXT NOT NULL,
+            debt_type              TEXT NOT NULL DEFAULT 'personal_loan'
+                                   CHECK (debt_type IN ('uva_loan', 'personal_loan', 'other')),
+            is_uva_indexed         INTEGER NOT NULL DEFAULT 0,
+            original_principal     REAL NOT NULL CHECK (original_principal > 0),
+            principal_remaining    REAL NOT NULL CHECK (principal_remaining >= 0),
+            principal_unit         TEXT NOT NULL DEFAULT 'ARS'
+                                   CHECK (principal_unit IN ('ARS', 'USD', 'UVA')),
+            interest_rate_tna      REAL NOT NULL DEFAULT 0 CHECK (interest_rate_tna >= 0),
+            monthly_payment_units  REAL CHECK (monthly_payment_units IS NULL OR monthly_payment_units >= 0),
+            remaining_installments INTEGER CHECK (remaining_installments IS NULL OR remaining_installments >= 0),
+            start_date             TEXT,
+            notes                  TEXT,
+            is_active              INTEGER NOT NULL DEFAULT 1,
+            updated_at             TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS debt_payments (
+            id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+            debt_id                 INTEGER NOT NULL REFERENCES debts(id) ON DELETE CASCADE,
+            payment_date            TEXT NOT NULL,
+            amount_units            REAL NOT NULL CHECK (amount_units > 0),
+            amount_currency         TEXT NOT NULL DEFAULT 'ARS'
+                                    CHECK (amount_currency IN ('ARS', 'USD', 'UVA')),
+            principal_reduced_units REAL CHECK (principal_reduced_units IS NULL OR principal_reduced_units >= 0),
+            interest_paid_ars       REAL CHECK (interest_paid_ars IS NULL OR interest_paid_ars >= 0),
+            uva_rate_used           REAL CHECK (uva_rate_used IS NULL OR uva_rate_used > 0),
+            note                    TEXT,
+            created_at              TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_debts_active_type
+        ON debts(is_active, debt_type)
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_debt_payments_debt_date
+        ON debt_payments(debt_id, payment_date DESC)
+    """)
+
+    conn.execute("PRAGMA user_version = 5")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -649,6 +704,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v2_to_v3(conn)
     if current_version < 4:
         _migrate_v3_to_v4(conn)
+    if current_version < 5:
+        _migrate_v4_to_v5(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -1143,6 +1200,433 @@ def delete_budget_target(conn: sqlite3.Connection, target_id: int) -> bool:
     if not already_in_tx:
         conn.commit()
     return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Debts & Debt Payments CRUD (INT-004, INV-01, INV-04)
+# ---------------------------------------------------------------------------
+
+_DEBT_UPDATABLE_FIELDS = frozenset({
+    "name",
+    "lender",
+    "debt_type",
+    "is_uva_indexed",
+    "original_principal",
+    "principal_remaining",
+    "principal_unit",
+    "interest_rate_tna",
+    "monthly_payment_units",
+    "remaining_installments",
+    "start_date",
+    "notes",
+    "is_active",
+})
+
+
+def _validate_nonnegative_number(value: float, field_name: str) -> float:
+    """Validate that a number is finite and >= 0 (rejects bool/None/NaN/inf/<0)."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError(f"{field_name} must be a non-negative number")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be a non-negative number") from exc
+    if not math.isfinite(numeric) or numeric < 0:
+        raise ValueError(f"{field_name} must be finite and >= 0")
+    return numeric
+
+
+def _validate_nonnegative_int(value: int, field_name: str) -> int:
+    """Validate that a value is a non-negative integer (rejects bool/float/None/<0)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_name} must be a non-negative integer")
+    if value < 0:
+        raise ValueError(f"{field_name} must be >= 0")
+    return value
+
+
+def _validate_principal_unit(unit: str, field_name: str = "principal_unit") -> str:
+    """Validate unit against VALID_PRINCIPAL_UNITS ('ARS', 'USD', 'UVA')."""
+    if not isinstance(unit, str):
+        raise ValueError(f"{field_name} must be one of {sorted(VALID_PRINCIPAL_UNITS)}")
+    cleaned = unit.strip().upper()
+    if cleaned not in VALID_PRINCIPAL_UNITS:
+        raise ValueError(
+            f"Invalid {field_name} '{unit}'; expected one of {sorted(VALID_PRINCIPAL_UNITS)}"
+        )
+    return cleaned
+
+
+def _validate_debt_type(debt_type: str) -> str:
+    """Validate debt_type against VALID_DEBT_TYPES."""
+    cleaned = debt_type.strip() if isinstance(debt_type, str) else ""
+    if cleaned not in VALID_DEBT_TYPES:
+        raise ValueError(
+            f"Invalid debt_type '{debt_type}'; expected one of {sorted(VALID_DEBT_TYPES)}"
+        )
+    return cleaned
+
+
+def _resolve_uva_consistency(
+    debt_type: str, principal_unit: str, is_uva_indexed: bool
+) -> tuple[str, str, int]:
+    """Enforce UVA loan consistency: uva_loan or UVA unit => is_uva_indexed=1 & unit='UVA'."""
+    uva_flag = bool(is_uva_indexed)
+    if debt_type == "uva_loan":
+        if principal_unit != "UVA":
+            raise ValueError("UVA loans (debt_type='uva_loan') must have principal_unit='UVA'")
+        uva_flag = True
+    if principal_unit == "UVA":
+        uva_flag = True
+    if uva_flag and principal_unit != "UVA":
+        raise ValueError("UVA-indexed debts (is_uva_indexed=True) must have principal_unit='UVA'")
+    return debt_type, principal_unit, 1 if uva_flag else 0
+
+
+def list_debts(conn: sqlite3.Connection, active_only: bool = True) -> list[dict]:
+    """Return tracked debts ordered by is_active DESC, is_uva_indexed DESC, id ASC."""
+    query = "SELECT * FROM debts"
+    if active_only:
+        query += " WHERE is_active = 1"
+    query += " ORDER BY is_active DESC, is_uva_indexed DESC, id ASC"
+    return [dict(row) for row in conn.execute(query).fetchall()]
+
+
+def get_debt_by_id(conn: sqlite3.Connection, debt_id: int) -> dict | None:
+    """Fetch a single debt by primary key as a dict, or None if not found."""
+    row = conn.execute("SELECT * FROM debts WHERE id = ?", (debt_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def create_debt(
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    lender: str,
+    debt_type: str = "personal_loan",
+    is_uva_indexed: bool = False,
+    original_principal: float,
+    principal_remaining: float | None = None,
+    principal_unit: str | None = None,
+    interest_rate_tna: float = 0.0,
+    monthly_payment_units: float | None = None,
+    remaining_installments: int | None = None,
+    start_date: str | None = None,
+    notes: str | None = None,
+) -> dict:
+    """Create a manually tracked loan/debt (standard ARS/USD or UVA-indexed)."""
+    clean_name = name.strip() if isinstance(name, str) else ""
+    if not clean_name:
+        raise ValueError("name must be non-empty")
+    clean_lender = lender.strip() if isinstance(lender, str) else ""
+    if not clean_lender:
+        raise ValueError("lender must be non-empty")
+
+    clean_debt_type = _validate_debt_type(debt_type)
+    if principal_unit is None:
+        clean_unit = "UVA" if clean_debt_type == "uva_loan" else "ARS"
+    else:
+        clean_unit = _validate_principal_unit(principal_unit, "principal_unit")
+
+    clean_debt_type, clean_unit, uva_int = _resolve_uva_consistency(
+        clean_debt_type, clean_unit, bool(is_uva_indexed)
+    )
+
+    clean_original = _validate_positive_rate(original_principal, "original_principal")
+    clean_remaining = (
+        clean_original
+        if principal_remaining is None
+        else _validate_nonnegative_number(principal_remaining, "principal_remaining")
+    )
+    clean_tna = _validate_nonnegative_number(interest_rate_tna, "interest_rate_tna")
+    clean_monthly = (
+        None
+        if monthly_payment_units is None
+        else _validate_nonnegative_number(monthly_payment_units, "monthly_payment_units")
+    )
+    clean_installments = (
+        None
+        if remaining_installments is None
+        else _validate_nonnegative_int(remaining_installments, "remaining_installments")
+    )
+    clean_start_date = (
+        None if start_date is None else _validate_iso_date(start_date, "start_date")
+    )
+    clean_notes = notes.strip() if isinstance(notes, str) else notes
+
+    already_in_tx = conn.in_transaction
+    cur = conn.execute(
+        """
+        INSERT INTO debts (
+            name, lender, debt_type, is_uva_indexed,
+            original_principal, principal_remaining, principal_unit,
+            interest_rate_tna, monthly_payment_units, remaining_installments,
+            start_date, notes, is_active, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'))
+        """,
+        (
+            clean_name,
+            clean_lender,
+            clean_debt_type,
+            uva_int,
+            clean_original,
+            clean_remaining,
+            clean_unit,
+            clean_tna,
+            clean_monthly,
+            clean_installments,
+            clean_start_date,
+            clean_notes,
+        ),
+    )
+    if not already_in_tx:
+        conn.commit()
+    return get_debt_by_id(conn, int(cur.lastrowid))
+
+
+def update_debt(conn: sqlite3.Connection, debt_id: int, **fields) -> dict | None:
+    """Update fields on an existing debt after validating values & UVA consistency."""
+    unknown = set(fields) - _DEBT_UPDATABLE_FIELDS
+    if unknown:
+        raise ValueError(f"Unsupported debt field(s): {sorted(unknown)}")
+
+    existing = get_debt_by_id(conn, debt_id)
+    if existing is None:
+        return None
+
+    validated: dict[str, object] = {}
+
+    if "name" in fields:
+        val = fields["name"]
+        clean = val.strip() if isinstance(val, str) else ""
+        if not clean:
+            raise ValueError("name must be non-empty")
+        validated["name"] = clean
+
+    if "lender" in fields:
+        val = fields["lender"]
+        clean = val.strip() if isinstance(val, str) else ""
+        if not clean:
+            raise ValueError("lender must be non-empty")
+        validated["lender"] = clean
+
+    if "debt_type" in fields:
+        validated["debt_type"] = _validate_debt_type(fields["debt_type"])
+
+    if "principal_unit" in fields:
+        validated["principal_unit"] = _validate_principal_unit(
+            fields["principal_unit"], "principal_unit"
+        )
+
+    if "is_uva_indexed" in fields:
+        val = fields["is_uva_indexed"]
+        if val is None:
+            raise ValueError("is_uva_indexed must be a boolean")
+        validated["is_uva_indexed"] = bool(val)
+
+    if "original_principal" in fields:
+        validated["original_principal"] = _validate_positive_rate(
+            fields["original_principal"], "original_principal"
+        )
+
+    if "principal_remaining" in fields:
+        validated["principal_remaining"] = _validate_nonnegative_number(
+            fields["principal_remaining"], "principal_remaining"
+        )
+
+    if "interest_rate_tna" in fields:
+        validated["interest_rate_tna"] = _validate_nonnegative_number(
+            fields["interest_rate_tna"], "interest_rate_tna"
+        )
+
+    if "monthly_payment_units" in fields:
+        val = fields["monthly_payment_units"]
+        validated["monthly_payment_units"] = (
+            None
+            if val is None
+            else _validate_nonnegative_number(val, "monthly_payment_units")
+        )
+
+    if "remaining_installments" in fields:
+        val = fields["remaining_installments"]
+        validated["remaining_installments"] = (
+            None
+            if val is None
+            else _validate_nonnegative_int(val, "remaining_installments")
+        )
+
+    if "start_date" in fields:
+        val = fields["start_date"]
+        validated["start_date"] = (
+            None if val is None else _validate_iso_date(val, "start_date")
+        )
+
+    if "notes" in fields:
+        val = fields["notes"]
+        validated["notes"] = val.strip() if isinstance(val, str) else val
+
+    if "is_active" in fields:
+        val = fields["is_active"]
+        if val is None:
+            raise ValueError("is_active must be a boolean")
+        validated["is_active"] = 1 if bool(val) else 0
+
+    eff_debt_type = str(validated.get("debt_type", existing["debt_type"]))
+    eff_unit = str(validated.get("principal_unit", existing["principal_unit"]))
+    eff_uva = bool(validated.get("is_uva_indexed", bool(existing["is_uva_indexed"])))
+    _, _, uva_int = _resolve_uva_consistency(eff_debt_type, eff_unit, eff_uva)
+    if (
+        "debt_type" in validated
+        or "principal_unit" in validated
+        or "is_uva_indexed" in validated
+    ):
+        validated["is_uva_indexed"] = uva_int
+
+    if not validated:
+        return existing
+
+    assignments = [f"{col} = ?" for col in validated]
+    assignments.append("updated_at = datetime('now')")
+    params = list(validated.values()) + [debt_id]
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        f"UPDATE debts SET {', '.join(assignments)} WHERE id = ?",
+        params,
+    )
+    if not already_in_tx:
+        conn.commit()
+    return get_debt_by_id(conn, debt_id)
+
+
+def delete_debt(conn: sqlite3.Connection, debt_id: int) -> bool:
+    """Delete a debt by ID (cascades to debt_payments). Returns True if deleted."""
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM debts WHERE id = ?", (debt_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+def record_debt_payment(
+    conn: sqlite3.Connection,
+    debt_id: int,
+    *,
+    payment_date: str,
+    amount_units: float,
+    amount_currency: str = "ARS",
+    principal_reduced_units: float | None = None,
+    interest_paid_ars: float | None = None,
+    uva_rate_used: float | None = None,
+    note: str | None = None,
+    decrement_remaining: bool = True,
+) -> dict | None:
+    """
+    Atomically record a debt payment and optionally decrement debt balances.
+
+    Returns {"payment": payment_dict, "debt": updated_debt_dict}, or None if
+    debt_id does not exist.
+    """
+    debt = get_debt_by_id(conn, debt_id)
+    if debt is None:
+        return None
+
+    clean_date = _validate_iso_date(payment_date, "payment_date")
+    clean_amount = _validate_positive_rate(amount_units, "amount_units")
+    clean_currency = _validate_principal_unit(amount_currency, "amount_currency")
+    clean_reduced = (
+        None
+        if principal_reduced_units is None
+        else _validate_nonnegative_number(principal_reduced_units, "principal_reduced_units")
+    )
+    clean_interest = (
+        None
+        if interest_paid_ars is None
+        else _validate_nonnegative_number(interest_paid_ars, "interest_paid_ars")
+    )
+    clean_uva = (
+        None
+        if uva_rate_used is None
+        else _validate_positive_rate(uva_rate_used, "uva_rate_used")
+    )
+    clean_note = note.strip() if isinstance(note, str) else note
+
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO debt_payments (
+                debt_id, payment_date, amount_units, amount_currency,
+                principal_reduced_units, interest_paid_ars, uva_rate_used, note
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                debt_id,
+                clean_date,
+                clean_amount,
+                clean_currency,
+                clean_reduced,
+                clean_interest,
+                clean_uva,
+                clean_note,
+            ),
+        )
+        payment_id = int(cur.lastrowid)
+
+        if decrement_remaining:
+            new_principal = float(debt["principal_remaining"])
+            if clean_reduced is not None:
+                new_principal = max(0.0, round(new_principal - clean_reduced, 4))
+
+            new_installments = debt["remaining_installments"]
+            if new_installments is not None and int(new_installments) > 0:
+                new_installments = int(new_installments) - 1
+
+            conn.execute(
+                """
+                UPDATE debts
+                SET principal_remaining = ?,
+                    remaining_installments = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (new_principal, new_installments, debt_id),
+            )
+
+        if not already_in_tx:
+            conn.commit()
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
+
+    payment_row = conn.execute(
+        "SELECT * FROM debt_payments WHERE id = ?", (payment_id,)
+    ).fetchone()
+    return {
+        "payment": dict(payment_row),
+        "debt": get_debt_by_id(conn, debt_id),
+    }
+
+
+def list_debt_payments(
+    conn: sqlite3.Connection, debt_id: int, limit: int = 100
+) -> list[dict]:
+    """Return payment history for a debt ordered by payment_date DESC, id DESC."""
+    if limit < 0:
+        raise ValueError("limit must be >= 0")
+    rows = conn.execute(
+        """
+        SELECT * FROM debt_payments
+        WHERE debt_id = ?
+        ORDER BY payment_date DESC, id DESC
+        LIMIT ?
+        """,
+        (debt_id, int(limit)),
+    ).fetchall()
+    return [dict(row) for row in rows]
 
 
 # ---------------------------------------------------------------------------

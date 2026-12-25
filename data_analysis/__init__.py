@@ -9,6 +9,10 @@ from .analysis import (
     get_installments,
     get_cash_flow_summary,
     get_budget_status,
+    get_active_installment_ledger,
+    get_cost_of_debt,
+    get_uva_loan_monitor,
+    get_debt_summary,
     query_insights,
     analyze_prompt,
 )
@@ -22,6 +26,10 @@ __all__ = [
     "get_installments",
     "get_cash_flow_summary",
     "get_budget_status",
+    "get_active_installment_ledger",
+    "get_cost_of_debt",
+    "get_uva_loan_monitor",
+    "get_debt_summary",
     "query_insights",
     "analyze_prompt",
 ]

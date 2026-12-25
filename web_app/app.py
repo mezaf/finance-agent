@@ -31,6 +31,8 @@ if __package__:
         UPLOAD_FOLDER,
         apply_category_rules,
         create_category_rule_entry,
+        create_debt_entry,
+        create_debt_payment_entry,
         create_manual_transaction_entry,
         get_all_chart_data,
         get_analysis_data,
@@ -38,6 +40,11 @@ if __package__:
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
+        get_debt_cost_data,
+        get_debt_installments_data,
+        get_debt_payments,
+        get_debt_summary_data,
+        get_debts_list,
         get_fx_rates,
         get_manual_transactions,
         get_recent_transactions,
@@ -49,6 +56,7 @@ if __package__:
         process_uploaded_pdf,
         remove_budget_target,
         remove_category_rule,
+        remove_debt_entry,
         remove_fx_rate,
         remove_manual_transaction,
         remove_uva_rate,
@@ -56,6 +64,7 @@ if __package__:
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
+        update_debt_entry,
     )
     from .chat import simple_intent_matches
 else:
@@ -64,6 +73,8 @@ else:
         UPLOAD_FOLDER,
         apply_category_rules,
         create_category_rule_entry,
+        create_debt_entry,
+        create_debt_payment_entry,
         create_manual_transaction_entry,
         get_all_chart_data,
         get_analysis_data,
@@ -71,6 +82,11 @@ else:
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
+        get_debt_cost_data,
+        get_debt_installments_data,
+        get_debt_payments,
+        get_debt_summary_data,
+        get_debts_list,
         get_fx_rates,
         get_manual_transactions,
         get_recent_transactions,
@@ -82,6 +98,7 @@ else:
         process_uploaded_pdf,
         remove_budget_target,
         remove_category_rule,
+        remove_debt_entry,
         remove_fx_rate,
         remove_manual_transaction,
         remove_uva_rate,
@@ -89,6 +106,7 @@ else:
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
+        update_debt_entry,
     )
     from chat import simple_intent_matches
 
@@ -520,6 +538,137 @@ def delete_manual_transaction_route(txn_id):
         "id": txn_id,
         "charts": get_all_chart_data(),
     }), 200
+
+
+@app.route("/api/debt/summary", methods=["GET"])
+def debt_summary_route():
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(get_debt_summary_data(convert_to=convert_to)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/debt/summary: {exc}")
+        return jsonify({"error": f"Failed to load debt summary: {str(exc)}"}), 500
+
+
+@app.route("/api/debt/installments", methods=["GET"])
+def debt_installments_route():
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(get_debt_installments_data(convert_to=convert_to)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/debt/installments: {exc}")
+        return jsonify({"error": f"Failed to load installment ledger: {str(exc)}"}), 500
+
+
+@app.route("/api/debt/cost", methods=["GET"])
+def debt_cost_route():
+    month = (request.args.get("month") or "").strip() or None
+    convert_to = request.args.get("convert_to")
+    try:
+        return jsonify(get_debt_cost_data(month=month, convert_to=convert_to)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/debt/cost: {exc}")
+        return jsonify({"error": f"Failed to load cost of debt: {str(exc)}"}), 500
+
+
+@app.route("/api/debts", methods=["GET"])
+def list_debts_route():
+    raw_active = request.args.get("active_only")
+    if raw_active is None:
+        active_only = True
+    else:
+        norm = raw_active.strip().lower()
+        if norm in ("1", "true", "yes"):
+            active_only = True
+        elif norm in ("0", "false", "no"):
+            active_only = False
+        else:
+            return jsonify({"error": "active_only must be 'true' or 'false'."}), 400
+    return jsonify(get_debts_list(active_only=active_only)), 200
+
+
+@app.route("/api/debts", methods=["POST"])
+def create_debt_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = create_debt_entry(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/debts: {exc}")
+        return jsonify({"error": f"Failed to create debt: {str(exc)}"}), 500
+    return jsonify(result), 201
+
+
+@app.route("/api/debts/<int:debt_id>", methods=["PUT", "PATCH"])
+def update_debt_route(debt_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = update_debt_entry(debt_id, data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during {request.method} /api/debts/{debt_id}: {exc}")
+        return jsonify({"error": f"Failed to update debt: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Debt {debt_id} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/debts/<int:debt_id>", methods=["DELETE"])
+def delete_debt_route(debt_id):
+    try:
+        result = remove_debt_entry(debt_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/debts/{debt_id}: {exc}")
+        return jsonify({"error": f"Failed to delete debt: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Debt {debt_id} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/debts/<int:debt_id>/payments", methods=["GET"])
+def list_debt_payments_route(debt_id):
+    raw_limit = request.args.get("limit", "100")
+    try:
+        limit = max(1, min(int(raw_limit), 500))
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be a valid integer."}), 400
+
+    result = get_debt_payments(debt_id, limit=limit)
+    if result is None:
+        return jsonify({"error": f"Debt {debt_id} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/debts/<int:debt_id>/payments", methods=["POST"])
+def create_debt_payment_route(debt_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = create_debt_payment_entry(debt_id, data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/debts/{debt_id}/payments: {exc}")
+        return jsonify({"error": f"Failed to record debt payment: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Debt {debt_id} not found."}), 404
+    return jsonify(result), 201
 
 
 @app.route("/api/analysis", methods=["GET"])

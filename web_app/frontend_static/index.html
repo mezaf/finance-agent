@@ -230,7 +230,8 @@
     }
 
     .app-container.panel-expanded .chart-area,
-    .app-container.panel-expanded .triage-area {
+    .app-container.panel-expanded .triage-area,
+    .app-container.panel-expanded .debt-area {
       margin-right: var(--panel-width);
     }
 
@@ -1849,6 +1850,296 @@
       }
     }
 
+    /* ==========================================================================
+       DEBT & UVA LOAN MONITOR WORKSPACE (INT-004)
+       ========================================================================== */
+    .debt-area {
+      flex: 1;
+      height: 100%;
+      overflow-y: auto;
+      padding: 18px 20px 28px;
+      margin-right: var(--tab-width);
+      transition: margin-right var(--transition-speed) ease;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .kpi-card.total-debt-card {
+      border-color: var(--color-primary);
+      border-width: 1.5px;
+      background-color: #FAFBFD;
+    }
+
+    .debt-section {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .debt-section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--color-bg);
+    }
+
+    .debt-section-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .debt-section-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .freed-callout-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      border: 1px solid rgba(62, 124, 116, 0.28);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .uva-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 14px;
+    }
+
+    .uva-loan-card {
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .uva-loan-card.leakage-alert {
+      border-color: rgba(197, 139, 46, 0.6);
+      background-color: #FFFDF8;
+    }
+
+    .uva-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .uva-loan-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--color-primary);
+    }
+
+    .uva-loan-lender {
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      margin-top: 2px;
+    }
+
+    .uva-badges-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .uva-alert-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background-color: #FFF4E0;
+      color: #8A5A12;
+      border: 1px solid rgba(197, 139, 46, 0.45);
+    }
+
+    .uva-metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .uva-metric-tile {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 9px 11px;
+    }
+
+    .uva-metric-label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+      color: var(--color-text-secondary);
+      margin-bottom: 3px;
+    }
+
+    .uva-metric-val {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--color-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .uva-metric-sub {
+      font-size: 10px;
+      color: var(--color-text-secondary);
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .uva-indexation-box {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-left: 3px solid var(--color-secondary);
+      border-radius: var(--border-radius-sm);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .uva-loan-card.leakage-alert .uva-indexation-box {
+      border-left-color: var(--color-warning);
+    }
+
+    .uva-indexation-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--color-primary);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .uva-indexation-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 12px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .uva-stat-delta.warn {
+      color: var(--color-danger);
+      font-weight: 700;
+    }
+
+    .uva-stat-delta.ok {
+      color: var(--color-secondary);
+      font-weight: 700;
+    }
+
+    .loan-actions-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 6px;
+      border-top: 1px solid var(--color-border);
+    }
+
+    .standard-loans-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .standard-loan-row {
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .finishing-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      margin-left: 5px;
+    }
+
+    .cost-debt-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .cost-debt-card {
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-md);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .cost-sources-strip {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--color-text-secondary);
+      padding-top: 4px;
+    }
+
+    .debt-form-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      align-items: end;
+    }
+
+    .debt-form-grid .span-2 {
+      grid-column: span 2;
+    }
+
+    .debt-form-grid .span-3 {
+      grid-column: 1 / -1;
+    }
+
     /* Mobile Overlay Breakpoint (<900px) */
     @media (max-width: 900px) {
       .header-bar {
@@ -1863,7 +2154,8 @@
       }
 
       .app-container.panel-expanded .chart-area,
-      .app-container.panel-expanded .triage-area {
+      .app-container.panel-expanded .triage-area,
+      .app-container.panel-expanded .debt-area {
         margin-right: var(--tab-width);
       }
 
@@ -1877,7 +2169,11 @@
         grid-template-columns: 1fr;
       }
 
-      .kpi-strip {
+      .kpi-strip,
+      .cost-debt-grid,
+      .uva-cards-grid,
+      .uva-metrics-grid,
+      .uva-indexation-stats {
         grid-template-columns: 1fr;
       }
 
@@ -1893,12 +2189,15 @@
       .rates-form-grid-fx,
       .rates-form-grid-uva,
       .budget-form-grid,
-      .manual-form-grid {
+      .manual-form-grid,
+      .debt-form-grid {
         grid-template-columns: 1fr;
       }
 
       .manual-form-grid .span-2,
-      .manual-form-grid .span-3 {
+      .manual-form-grid .span-3,
+      .debt-form-grid .span-2,
+      .debt-form-grid .span-3 {
         grid-column: auto;
       }
     }
@@ -1919,6 +2218,9 @@
       <nav class="nav-tabs" role="tablist" aria-label="Primary Views">
         <button id="navDashboardBtn" class="nav-tab active" role="tab" aria-selected="true" onclick="switchView('dashboard')">
           Overview &amp; Budget
+        </button>
+        <button id="navDebtBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('debt')">
+          Debt &amp; Net Worth
         </button>
         <button id="navTriageBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('triage')">
           Triage &amp; Rules
@@ -2052,6 +2354,122 @@
       <section class="chart-card full-width">
         <div class="chart-title">Installments Over Time (Billed vs. Projected Upcoming)</div>
         <div id="installmentsChart" class="chart-wrapper"></div>
+      </section>
+
+    </main>
+
+    <!-- Debt & Net Worth Workspace (INT-004) -->
+    <main id="debtView" class="debt-area" style="display: none;">
+
+      <!-- Total Debt KPI Strip -->
+      <section id="debtKpiStrip" class="kpi-strip" aria-label="Total Debt Summary">
+        <article class="kpi-card">
+          <div class="kpi-label">Credit Card Balances</div>
+          <div id="debtKpiCardsValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="debtKpiCardsSub" class="kpi-sub">Latest statement cycle balances</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Future Installments (Cuotas)</div>
+          <div id="debtKpiInstallmentsValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="debtKpiInstallmentsSub" class="kpi-sub">Latest snapshot per card (INV-07)</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">
+            <span>Manual &amp; UVA Loans</span>
+            <button id="debtUvaMissingBadge" type="button" class="rates-trigger-btn warning" style="display: none; padding: 2px 8px; font-size: 10px;" onclick="openRatesModal('uva')">Add UVA Rate</button>
+          </div>
+          <div id="debtKpiManualValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="debtKpiManualSub" class="kpi-sub">Active ARS, USD &amp; UVA loans</div>
+        </article>
+
+        <article id="debtKpiTotalCard" class="kpi-card total-debt-card">
+          <div class="kpi-label">Total Debt</div>
+          <div id="debtKpiTotalValue" class="kpi-value-stack">
+            <div class="kpi-value">—</div>
+          </div>
+          <div id="debtKpiTotalSub" class="kpi-sub">Cards + future cuotas + manual loans</div>
+        </article>
+      </section>
+
+      <!-- UVA Loan Monitor & Manual Loans -->
+      <section id="uvaMonitorSection" class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">UVA Loan Monitor &amp; Manual Loans</span>
+            <span id="debtLatestUvaBadge" class="section-count-pill">No UVA rate</span>
+          </div>
+          <div class="debt-section-actions">
+            <button type="button" class="btn-secondary" onclick="fetchAndRenderDebt()">Refresh</button>
+            <button id="openAddDebtBtn" type="button" class="btn-primary" onclick="openDebtModal(null)">+ Add Loan / UVA Debt</button>
+          </div>
+        </div>
+
+        <div id="uvaMonitorCards" class="uva-cards-grid">
+          <div class="budget-empty-note" style="grid-column: 1 / -1;">Loading loans &amp; UVA monitor...</div>
+        </div>
+
+        <div id="standardManualLoansWrap" style="display: none;">
+          <div class="section-title" style="font-size: 13px; margin-bottom: 8px;">Standard Manual Loans</div>
+          <div id="standardManualLoans" class="standard-loans-list"></div>
+        </div>
+      </section>
+
+      <!-- Active Credit Card Installment Ledger -->
+      <section id="installmentLedgerSection" class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">
+              Active Credit Card Installment Ledger
+              <span id="installmentLedgerCount" class="section-count-pill">0 plans</span>
+            </span>
+          </div>
+          <div class="debt-section-actions">
+            <span id="freedNextMonthPill" class="freed-callout-pill">Cash Flow Freed Next Month: ARS 0.00</span>
+          </div>
+        </div>
+
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Merchant &amp; Statement</th>
+                <th>Card</th>
+                <th>Progress</th>
+                <th>Payoff Month</th>
+                <th>Monthly Cuota</th>
+                <th>Remaining Principal</th>
+              </tr>
+            </thead>
+            <tbody id="installmentLedgerBody">
+              <tr>
+                <td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 18px;">Loading active installment ledger...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Cost of Debt Breakdown -->
+      <section id="costOfDebtSection" class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">Cost of Debt Breakdown</span>
+            <span id="costOfDebtTotalPill" class="section-count-pill">ARS 0.00</span>
+          </div>
+        </div>
+
+        <div id="costOfDebtByTypeGrid" class="cost-debt-grid">
+          <div class="budget-empty-note" style="grid-column: 1 / -1;">Loading cost of debt metrics...</div>
+        </div>
+        <div id="costOfDebtSources" class="cost-sources-strip" style="display: none;"></div>
       </section>
 
     </main>
@@ -2489,6 +2907,173 @@
     </div>
   </div>
 
+  <!-- Add / Edit Loan & UVA Debt Modal (INT-004) -->
+  <div id="debtModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="debtModalTitle" onclick="handleDebtModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="debtModalTitle" class="modal-title">Add Loan / UVA Debt</h2>
+          <p class="modal-subtitle">Track Argentine UVA-indexed mortgages/loans or standard ARS/USD personal loans locally.</p>
+        </div>
+        <button id="debtModalCloseBtn" type="button" class="modal-close-btn" onclick="closeDebtModal()" aria-label="Close loan modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="debtForm" class="rates-form" onsubmit="handleSaveDebt(event)">
+          <input id="debtEditIdInput" type="hidden" value="" />
+          <div class="debt-form-grid">
+            <div class="field-group span-2">
+              <label class="field-label" for="debtNameInput">Loan Name</label>
+              <input id="debtNameInput" class="form-input" type="text" placeholder="e.g. Hipotecario UVA, Personal Loan" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtLenderInput">Lender / Bank</label>
+              <input id="debtLenderInput" class="form-input" type="text" placeholder="e.g. BNA, BBVA, Galicia" required />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="debtTypeSelect">Debt Type</label>
+              <select id="debtTypeSelect" class="form-select" onchange="handleDebtTypeChange()">
+                <option value="uva_loan">UVA Loan</option>
+                <option value="personal_loan">Personal Loan</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtUnitSelect">Principal Unit</label>
+              <select id="debtUnitSelect" class="form-select">
+                <option value="UVA">UVA</option>
+                <option value="ARS">ARS</option>
+                <option value="USD">USD</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtTnaInput">Interest Rate (TNA %)</label>
+              <input id="debtTnaInput" class="form-input" type="number" step="0.01" min="0" value="0" placeholder="e.g. 5.5" />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="debtOriginalPrincipalInput">Original Principal</label>
+              <input id="debtOriginalPrincipalInput" class="form-input" type="number" step="0.0001" min="0.0001" placeholder="e.g. 12000" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtRemainingPrincipalInput">Remaining Principal</label>
+              <input id="debtRemainingPrincipalInput" class="form-input" type="number" step="0.0001" min="0" placeholder="Defaults to original" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtMonthlyPaymentInput">Monthly Payment (Units)</label>
+              <input id="debtMonthlyPaymentInput" class="form-input" type="number" step="0.0001" min="0" placeholder="Optional" />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="debtRemainingInstInput">Remaining Installments</label>
+              <input id="debtRemainingInstInput" class="form-input" type="number" step="1" min="0" placeholder="e.g. 36" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtStartDateInput">Start Date (Optional)</label>
+              <input id="debtStartDateInput" class="form-input" type="date" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtNotesInput">Notes (Optional)</label>
+              <input id="debtNotesInput" class="form-input" type="text" placeholder="Loan terms or reference..." />
+            </div>
+          </div>
+
+          <div class="rates-form-actions">
+            <span id="debtFormFeedback" class="triage-status-pill" aria-live="polite"></span>
+            <button id="saveDebtBtn" type="submit" class="btn-primary">Save Loan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Log Loan Payment & History Modal (INT-004) -->
+  <div id="debtPaymentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="debtPaymentModalTitle" onclick="handleDebtPaymentModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="debtPaymentModalTitle" class="modal-title">Log Debt Payment</h2>
+          <p id="debtPaymentModalSubtitle" class="modal-subtitle">Record a payment to track principal reduction and history.</p>
+        </div>
+        <button id="debtPaymentModalCloseBtn" type="button" class="modal-close-btn" onclick="closeDebtPaymentModal()" aria-label="Close payment modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="debtPaymentForm" class="rates-form" onsubmit="handleSaveDebtPayment(event)">
+          <input id="debtPayLoanIdInput" type="hidden" value="" />
+          <div class="debt-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="debtPayDateInput">Payment Date</label>
+              <input id="debtPayDateInput" class="form-input" type="date" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtPayAmountInput">Payment Amount</label>
+              <input id="debtPayAmountInput" class="form-input" type="number" step="0.0001" min="0.0001" placeholder="e.g. 450" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtPayCurrencySelect">Amount Currency / Unit</label>
+              <select id="debtPayCurrencySelect" class="form-select">
+                <option value="ARS">ARS</option>
+                <option value="USD">USD</option>
+                <option value="UVA">UVA</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="debtPayPrincipalReducedInput">Principal Reduced (Units)</label>
+              <input id="debtPayPrincipalReducedInput" class="form-input" type="number" step="0.0001" min="0" placeholder="Optional" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtPayInterestArsInput">Interest Paid (ARS)</label>
+              <input id="debtPayInterestArsInput" class="form-input" type="number" step="0.01" min="0" placeholder="Optional" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="debtPayUvaRateInput">UVA Rate Used (Optional)</label>
+              <input id="debtPayUvaRateInput" class="form-input" type="number" step="0.01" min="0.01" placeholder="ARS per UVA" />
+            </div>
+
+            <div class="field-group span-3">
+              <label class="field-label" for="debtPayNoteInput">Note (Optional)</label>
+              <input id="debtPayNoteInput" class="form-input" type="text" placeholder="e.g. Cuota #12 paid from BNA checking" />
+            </div>
+          </div>
+
+          <div class="rates-form-actions">
+            <label class="checkbox-label">
+              <input id="debtPayDecrementCb" type="checkbox" checked />
+              Decrement remaining installments by 1
+            </label>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span id="debtPaymentFeedback" class="triage-status-pill" aria-live="polite"></span>
+              <button id="saveDebtPaymentBtn" type="submit" class="btn-teal">Record Payment</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="rates-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Paid</th>
+                <th>Principal Reduced</th>
+                <th>Interest (ARS)</th>
+                <th>UVA Rate</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="debtPaymentsTableBody">
+              <tr>
+                <td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 16px;">No payments logged yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Embedded Initial Data Fallback -->
   <script id="initial-data" type="application/json">
   {
@@ -2558,6 +3143,11 @@
       "10% Leisure & Others"
     ];
     let manualTransactionsList = [];
+
+    // Debt & UVA Loan Monitor State (INT-004)
+    let debtSummaryData = null;
+    let activeDebtPaymentsLoan = null;
+    let activeDebtPaymentsList = [];
 
     // Triage & Rules State (INT-001)
     let uncategorizedTransactions = [];
@@ -2659,6 +3249,14 @@
           const manualModal = document.getElementById("manualEntryModal");
           if (manualModal && manualModal.classList.contains("open")) {
             closeManualEntryModal();
+          }
+          const debtModal = document.getElementById("debtModal");
+          if (debtModal && debtModal.classList.contains("open")) {
+            closeDebtModal();
+          }
+          const debtPayModal = document.getElementById("debtPaymentModal");
+          if (debtPayModal && debtPayModal.classList.contains("open")) {
+            closeDebtPaymentModal();
           }
         }
       });
@@ -3247,27 +3845,38 @@
     // CROSS-FILTER & VIEW SWITCHER MANAGEMENT
     // ==========================================================================
     function switchView(view) {
-      activeView = (view === 'triage') ? 'triage' : 'dashboard';
+      if (view === 'triage' || view === 'debt') {
+        activeView = view;
+      } else {
+        activeView = 'dashboard';
+      }
+
       const dashboardEl = document.getElementById('dashboardView');
+      const debtEl = document.getElementById('debtView');
       const triageEl = document.getElementById('triageView');
       const dashBtn = document.getElementById('navDashboardBtn');
+      const debtBtn = document.getElementById('navDebtBtn');
       const triageBtn = document.getElementById('navTriageBtn');
 
+      const panels = [
+        [dashboardEl, dashBtn, activeView === 'dashboard', 'grid'],
+        [debtEl, debtBtn, activeView === 'debt', 'flex'],
+        [triageEl, triageBtn, activeView === 'triage', 'flex']
+      ];
+
+      panels.forEach(([el, btn, isActive, displayMode]) => {
+        if (el) el.style.display = isActive ? displayMode : 'none';
+        if (btn) {
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        }
+      });
+
       if (activeView === 'triage') {
-        dashboardEl.style.display = 'none';
-        triageEl.style.display = 'flex';
-        dashBtn.classList.remove('active');
-        dashBtn.setAttribute('aria-selected', 'false');
-        triageBtn.classList.add('active');
-        triageBtn.setAttribute('aria-selected', 'true');
         loadTriageAndRules();
+      } else if (activeView === 'debt') {
+        fetchAndRenderDebt();
       } else {
-        triageEl.style.display = 'none';
-        dashboardEl.style.display = 'grid';
-        triageBtn.classList.remove('active');
-        triageBtn.setAttribute('aria-selected', 'false');
-        dashBtn.classList.add('active');
-        dashBtn.setAttribute('aria-selected', 'true');
         setTimeout(resizeDashboardCharts, 50);
       }
       updateFilterUI();
@@ -3458,6 +4067,9 @@
           fetchAndRenderLiveCharts();
           fetchAndRenderBudget({ silent: true });
           loadTriageAndRules({ silent: true });
+          if (activeView === 'debt' || debtSummaryData) {
+            fetchAndRenderDebt({ silent: true });
+          }
         } else {
           statusEl.textContent = `Failed: ${fileName}`;
           addChatMessage('assistant', `Intake failed for '${fileName}': ${data.message || data.error || 'Unknown error'}`);
@@ -3517,6 +4129,9 @@
           if (res.action === 'processed') {
             fetchAndRenderBudget({ silent: true });
             loadTriageAndRules({ silent: true });
+            if (activeView === 'debt' || debtSummaryData) {
+              fetchAndRenderDebt({ silent: true });
+            }
           }
           if (res.supporting_data) {
             renderSupportingDataCard(res.supporting_data);
@@ -4194,6 +4809,9 @@
       updateCurrencyToggleUI();
       fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope);
       fetchAndRenderBudget({ silent: true });
+      if (activeView === 'debt' || debtSummaryData) {
+        fetchAndRenderDebt({ silent: true });
+      }
     }
 
     function updateRatesHeaderIndicator() {
@@ -4432,6 +5050,9 @@
             fetchAndRenderBudget({ silent: true })
           ]);
         }
+        if (activeView === 'debt' || debtSummaryData) {
+          await fetchAndRenderDebt({ silent: true });
+        }
       } catch (err) {
         showInlineFeedback('fxRateFeedback', err.message || 'Could not save FX rate.', true);
         setAppStatus('error', 'FX save failed');
@@ -4463,6 +5084,9 @@
             fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope),
             fetchAndRenderBudget({ silent: true })
           ]);
+        }
+        if (activeView === 'debt' || debtSummaryData) {
+          await fetchAndRenderDebt({ silent: true });
         }
       } catch (err) {
         showInlineFeedback('fxRateFeedback', err.message || 'Delete failed.', true);
@@ -4516,6 +5140,9 @@
         showInlineFeedback('uvaRateFeedback', `Saved UVA rate for ${asOfDate}`, false);
         setAppStatus('success', 'UVA rate saved');
         await loadRatesData({ silent: true });
+        if (activeView === 'debt' || debtSummaryData) {
+          await fetchAndRenderDebt({ silent: true });
+        }
       } catch (err) {
         showInlineFeedback('uvaRateFeedback', err.message || 'Could not save UVA rate.', true);
         setAppStatus('error', 'UVA save failed');
@@ -4542,6 +5169,9 @@
         showInlineFeedback('uvaRateFeedback', `Deleted UVA rate for ${asOfDate}`, false);
         setAppStatus('success', 'UVA rate deleted');
         await loadRatesData({ silent: true });
+        if (activeView === 'debt' || debtSummaryData) {
+          await fetchAndRenderDebt({ silent: true });
+        }
       } catch (err) {
         showInlineFeedback('uvaRateFeedback', err.message || 'Delete failed.', true);
         setAppStatus('error', 'Delete failed');
@@ -5232,6 +5862,795 @@
         showInlineFeedback('manualEntryFeedback', err.message || 'Delete failed.', true);
         setAppStatus('error', 'Delete failed');
         if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    // ==========================================================================
+    // DEBT & UVA LOAN MONITOR, INSTALLMENT LEDGER & MODALS (INT-004)
+    // ==========================================================================
+    const COST_OF_DEBT_LABELS = {
+      financing_interest: 'Financing Interest',
+      stamp_tax: 'Stamp Tax (Sellos)',
+      card_maintenance: 'Card Maintenance'
+    };
+
+    const DEBT_TYPE_LABELS = {
+      uva_loan: 'UVA Loan',
+      personal_loan: 'Personal Loan',
+      other: 'Other Loan'
+    };
+
+    function formatSignedPct(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return '—';
+      const sign = num > 0 ? '+' : '';
+      return `${sign}${num.toFixed(2)}%`;
+    }
+
+    function formatSignedCurrency(val, currency) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return '—';
+      const sign = num > 0 ? '+' : (num < 0 ? '-' : '');
+      return `${sign}${formatCurrencyScalar(Math.abs(num), currency)}`;
+    }
+
+    function formatCurrencySummaryInline(summaryObj, fallbackText = 'ARS 0.00') {
+      if (!summaryObj || typeof summaryObj !== 'object') return fallbackText;
+      if (summaryObj.currency && summaryObj.total != null && Number.isFinite(Number(summaryObj.total))) {
+        return formatCurrencyScalar(summaryObj.total, summaryObj.currency);
+      }
+      const byCurr = summaryObj.by_currency || {};
+      const keys = Object.keys(byCurr).sort((a, b) => {
+        const pref = ['ARS', 'USD'];
+        const iA = pref.indexOf(a);
+        const iB = pref.indexOf(b);
+        if (iA !== -1 && iB !== -1) return iA - iB;
+        if (iA !== -1) return -1;
+        if (iB !== -1) return 1;
+        return a.localeCompare(b);
+      });
+      if (!keys.length) return fallbackText;
+      return keys.map(curr => formatCurrencyScalar(byCurr[curr], curr)).join(' + ');
+    }
+
+    function renderCurrencySummaryKpiHtml(summaryObj) {
+      if (!summaryObj || typeof summaryObj !== 'object') {
+        return '<div class="kpi-value">ARS 0.00</div>';
+      }
+      if (summaryObj.currency && summaryObj.total != null && Number.isFinite(Number(summaryObj.total))) {
+        return `<div class="kpi-value">${escapeHtml(formatCurrencyScalar(summaryObj.total, summaryObj.currency))}</div>`;
+      }
+      const byCurr = summaryObj.by_currency || {};
+      const keys = Object.keys(byCurr).sort((a, b) => {
+        const pref = ['ARS', 'USD'];
+        const iA = pref.indexOf(a);
+        const iB = pref.indexOf(b);
+        if (iA !== -1 && iB !== -1) return iA - iB;
+        if (iA !== -1) return -1;
+        if (iB !== -1) return 1;
+        return a.localeCompare(b);
+      });
+      if (!keys.length) {
+        return '<div class="kpi-value">ARS 0.00</div>';
+      }
+      return keys.map((curr, idx) => {
+        const cls = idx === 0 ? 'kpi-value' : 'kpi-value secondary-line';
+        return `<div class="${cls}">${escapeHtml(formatCurrencyScalar(byCurr[curr], curr))}</div>`;
+      }).join('');
+    }
+
+    async function fetchAndRenderDebt(options = {}) {
+      const silent = Boolean(options.silent);
+      if (!silent) {
+        setAppStatus('loading', 'Loading debt & UVA monitor...');
+      }
+
+      let url = '/api/debt/summary';
+      if (activeConvertTo) {
+        url += `?convert_to=${encodeURIComponent(activeConvertTo)}`;
+      }
+
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          debtSummaryData = await res.json();
+          if (debtSummaryData.latest_uva) {
+            latestUvaRate = debtSummaryData.latest_uva;
+          }
+          renderDebtView();
+          if (!silent) {
+            setAppStatus('idle', 'Ready');
+          }
+        } else if (!silent) {
+          setAppStatus('error', 'Failed to load debt summary');
+        }
+      } catch (err) {
+        console.warn('Could not fetch /api/debt/summary:', err);
+        renderDebtView();
+        if (!silent) {
+          setAppStatus('error', 'Debt load failed');
+        }
+      }
+    }
+
+    function renderDebtView() {
+      renderDebtKpiStrip();
+      renderUvaAndManualLoans();
+      renderInstallmentLedger();
+      renderCostOfDebtBreakdown();
+    }
+
+    function renderDebtKpiStrip() {
+      const cardsEl = document.getElementById('debtKpiCardsValue');
+      const instEl = document.getElementById('debtKpiInstallmentsValue');
+      const manualEl = document.getElementById('debtKpiManualValue');
+      const totalEl = document.getElementById('debtKpiTotalValue');
+      const totalSubEl = document.getElementById('debtKpiTotalSub');
+      const uvaMissingBtn = document.getElementById('debtUvaMissingBadge');
+      const latestUvaBadge = document.getElementById('debtLatestUvaBadge');
+
+      if (!debtSummaryData) {
+        if (cardsEl) cardsEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        if (instEl) instEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        if (manualEl) manualEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        if (totalEl) totalEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
+        return;
+      }
+
+      if (cardsEl) cardsEl.innerHTML = renderCurrencySummaryKpiHtml(debtSummaryData.card_balances);
+      if (instEl) instEl.innerHTML = renderCurrencySummaryKpiHtml(debtSummaryData.upcoming_installments);
+      if (manualEl) manualEl.innerHTML = renderCurrencySummaryKpiHtml(debtSummaryData.manual_loans);
+      if (totalEl) totalEl.innerHTML = renderCurrencySummaryKpiHtml(debtSummaryData.total_debt);
+
+      if (totalSubEl) {
+        if (debtSummaryData.mode === 'converted' && debtSummaryData.fx_applied) {
+          totalSubEl.textContent = `Unified ${debtSummaryData.currency} at MEP $${formatRateNumber(debtSummaryData.fx_applied.rate)} (${debtSummaryData.fx_applied.as_of_date})`;
+        } else {
+          totalSubEl.textContent = 'Cards + future cuotas + manual loans (native)';
+        }
+      }
+
+      if (uvaMissingBtn) {
+        uvaMissingBtn.style.display = debtSummaryData.uva_missing ? 'inline-flex' : 'none';
+      }
+
+      if (latestUvaBadge) {
+        const uva = debtSummaryData.latest_uva;
+        if (uva && uva.ars_per_uva != null) {
+          latestUvaBadge.textContent = `UVA ARS ${formatRateNumber(uva.ars_per_uva)} · ${uva.as_of_date || ''}`;
+        } else {
+          latestUvaBadge.textContent = 'No UVA rate entered';
+        }
+      }
+    }
+
+    function renderUvaAndManualLoans() {
+      const uvaContainer = document.getElementById('uvaMonitorCards');
+      const stdWrap = document.getElementById('standardManualLoansWrap');
+      const stdList = document.getElementById('standardManualLoans');
+      if (!uvaContainer) return;
+
+      const uvaMonitor = (debtSummaryData && debtSummaryData.uva_monitor) || { loans: [] };
+      const uvaLoans = Array.isArray(uvaMonitor.loans) ? uvaMonitor.loans : [];
+      const allDebts = (debtSummaryData && Array.isArray(debtSummaryData.debts)) ? debtSummaryData.debts : [];
+      const standardLoans = allDebts.filter(d => !d.is_uva_indexed && String(d.principal_unit || '').toUpperCase() !== 'UVA');
+
+      if (!uvaLoans.length && !standardLoans.length) {
+        uvaContainer.innerHTML = `
+          <div class="budget-empty-note" style="grid-column: 1 / -1;">
+            No manual or UVA-indexed loans tracked yet. Click <b>+ Add Loan / UVA Debt</b> above to monitor UVA indexation drag and principal payoff.
+          </div>`;
+        if (stdWrap) stdWrap.style.display = 'none';
+        return;
+      }
+
+      if (!uvaLoans.length) {
+        uvaContainer.innerHTML = `
+          <div class="budget-empty-note" style="grid-column: 1 / -1;">
+            No UVA-indexed loans tracked. Standard manual loans are listed below.
+          </div>`;
+      } else {
+        uvaContainer.innerHTML = uvaLoans.map(loan => {
+          const loanId = parseInt(loan.id, 10);
+          const isAlert = Boolean(loan.uva_leakage_alert);
+          const remainingUvaText = `${formatRateNumber(loan.principal_remaining_uva)} UVA`;
+          const origUvaText = `of ${formatRateNumber(loan.original_principal_uva)} UVA orig.`;
+          const currentArsText = loan.current_ars_principal != null
+            ? formatCurrencyScalar(loan.current_ars_principal, 'ARS')
+            : 'Add UVA Rate';
+          const currentUsdText = loan.current_usd_principal != null
+            ? formatCurrencyScalar(loan.current_usd_principal, 'USD')
+            : 'Add MEP FX Rate';
+          const nextPayText = loan.estimated_next_payment_ars != null
+            ? formatCurrencyScalar(loan.estimated_next_payment_ars, 'ARS')
+            : (loan.monthly_payment_units != null ? `${formatRateNumber(loan.monthly_payment_units)} UVA` : '—');
+          const monthlyIntText = loan.monthly_tna_interest_ars != null
+            ? `TNA interest: ${formatCurrencyScalar(loan.monthly_tna_interest_ars, 'ARS')}/mo`
+            : `TNA ${Number(loan.interest_rate_tna || 0).toFixed(2)}%`;
+
+          const instBadge = loan.remaining_installments != null
+            ? `<span class="rule-pill">${escapeHtml(loan.remaining_installments)} cuotas left</span>`
+            : '';
+          const tnaBadge = `<span class="rule-pill merchant">TNA ${escapeHtml(Number(loan.interest_rate_tna || 0).toFixed(2))}%</span>`;
+          const alertBadge = isAlert
+            ? `<span class="uva-alert-pill" title="UVA index rose faster than USD MEP, increasing debt in real USD terms">UVA Leakage Alert</span>`
+            : '';
+
+          let indexationBlock = '';
+          if (loan.baseline_as_of_date && loan.uva_growth_pct != null) {
+            const realUsdCls = (loan.real_usd_change != null && Number(loan.real_usd_change) > 0) ? ' warn' : ' ok';
+            const realUsdDisplay = loan.real_usd_change != null
+              ? `${formatSignedCurrency(loan.real_usd_change, 'USD')}${loan.real_usd_change_pct != null ? ` (${formatSignedPct(loan.real_usd_change_pct)})` : ''}`
+              : 'Add FX rates to compare';
+            indexationBlock = `
+              <div class="uva-indexation-box">
+                <div class="uva-indexation-title">
+                  <span>Indexation vs. USD MEP</span>
+                  <span style="color: var(--color-text-secondary); font-weight: 500;">Since ${escapeHtml(loan.baseline_as_of_date)}</span>
+                </div>
+                <div class="uva-indexation-stats">
+                  <div>UVA Growth: <b>${escapeHtml(formatSignedPct(loan.uva_growth_pct))}</b></div>
+                  <div>USD MEP Growth: <b>${escapeHtml(loan.mep_growth_pct != null ? formatSignedPct(loan.mep_growth_pct) : '—')}</b></div>
+                  <div>ARS Indexation Drag: <b>${escapeHtml(formatSignedCurrency(loan.ars_indexation_growth, 'ARS'))}</b></div>
+                  <div>Real USD Change: <span class="uva-stat-delta${realUsdCls}">${escapeHtml(realUsdDisplay)}</span></div>
+                </div>
+              </div>`;
+          } else {
+            indexationBlock = `
+              <div class="uva-indexation-box">
+                <div class="uva-indexation-title">
+                  <span>Indexation Tracking</span>
+                </div>
+                <div style="font-size: 11px; color: var(--color-text-secondary);">
+                  ${loan.latest_uva_rate == null
+                    ? 'Add a manual UVA rate in FX / UVA Rates to value this loan in ARS and monitor indexation drag.'
+                    : 'Add at least two dated UVA &amp; MEP rate snapshots to measure ARS indexation growth vs. real USD drift.'}
+                </div>
+              </div>`;
+          }
+
+          return `
+            <article class="uva-loan-card${isAlert ? ' leakage-alert' : ''}">
+              <div class="uva-card-head">
+                <div>
+                  <div class="uva-loan-title">${escapeHtml(loan.name)}</div>
+                  <div class="uva-loan-lender">${escapeHtml(loan.lender)}${loan.start_date ? ` · Started ${escapeHtml(loan.start_date)}` : ''}</div>
+                </div>
+                <div class="uva-badges-row">
+                  ${instBadge}
+                  ${tnaBadge}
+                  ${alertBadge}
+                </div>
+              </div>
+
+              <div class="uva-metrics-grid">
+                <div class="uva-metric-tile">
+                  <div class="uva-metric-label">Remaining Principal</div>
+                  <div class="uva-metric-val">${escapeHtml(remainingUvaText)}</div>
+                  <div class="uva-metric-sub">${escapeHtml(origUvaText)}</div>
+                </div>
+                <div class="uva-metric-tile">
+                  <div class="uva-metric-label">Current Valuation</div>
+                  <div class="uva-metric-val">${escapeHtml(currentArsText)}</div>
+                  <div class="uva-metric-sub">${escapeHtml(currentUsdText)}</div>
+                </div>
+                <div class="uva-metric-tile" style="grid-column: 1 / -1;">
+                  <div class="uva-metric-label">Est. Next Payment &amp; Monthly Interest</div>
+                  <div class="uva-metric-val">${escapeHtml(nextPayText)}</div>
+                  <div class="uva-metric-sub">${escapeHtml(monthlyIntText)}</div>
+                </div>
+              </div>
+
+              ${indexationBlock}
+
+              <div class="loan-actions-bar">
+                <button type="button" class="btn-teal" onclick="openDebtPaymentModal(${loanId})">Log Payment</button>
+                <button type="button" class="btn-secondary" onclick="openDebtModal(${loanId})">Edit</button>
+                <button type="button" class="btn-danger-ghost" onclick="deleteDebtItem(${loanId}, this)">Delete</button>
+              </div>
+            </article>`;
+        }).join('');
+      }
+
+      if (stdWrap && stdList) {
+        if (!standardLoans.length) {
+          stdWrap.style.display = 'none';
+        } else {
+          stdWrap.style.display = 'block';
+          stdList.innerHTML = standardLoans.map(d => {
+            const loanId = parseInt(d.id, 10);
+            const unit = String(d.principal_unit || 'ARS').toUpperCase();
+            const typeLabel = DEBT_TYPE_LABELS[d.debt_type] || d.debt_type || 'Loan';
+            const instText = d.remaining_installments != null ? ` · ${d.remaining_installments} cuotas left` : '';
+            const tnaText = `TNA ${Number(d.interest_rate_tna || 0).toFixed(2)}%`;
+            const secondaryVal = (unit === 'ARS' && d.current_usd_value != null)
+              ? `≈ ${formatCurrencyScalar(d.current_usd_value, 'USD')}`
+              : ((unit === 'USD' && d.current_ars_value != null) ? `≈ ${formatCurrencyScalar(d.current_ars_value, 'ARS')}` : '');
+
+            return `
+              <div class="standard-loan-row">
+                <div>
+                  <div style="font-size: 13px; font-weight: 700; color: var(--color-primary);">${escapeHtml(d.name)}</div>
+                  <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px;">
+                    <span class="rule-pill" style="margin-right: 6px;">${escapeHtml(typeLabel)}</span>
+                    ${escapeHtml(d.lender)} · ${escapeHtml(tnaText)}${escapeHtml(instText)}
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+                  <div style="text-align: right; font-variant-numeric: tabular-nums;">
+                    <div style="font-size: 14px; font-weight: 700; color: var(--color-primary);">${escapeHtml(formatCurrencyScalar(d.principal_remaining, unit))}</div>
+                    ${secondaryVal ? `<div style="font-size: 11px; color: var(--color-text-secondary);">${escapeHtml(secondaryVal)}</div>` : ''}
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <button type="button" class="btn-teal" onclick="openDebtPaymentModal(${loanId})">Log Payment</button>
+                    <button type="button" class="btn-secondary" onclick="openDebtModal(${loanId})">Edit</button>
+                    <button type="button" class="btn-danger-ghost" onclick="deleteDebtItem(${loanId}, this)">Delete</button>
+                  </div>
+                </div>
+              </div>`;
+          }).join('');
+        }
+      }
+    }
+
+    function renderInstallmentLedger() {
+      const tbody = document.getElementById('installmentLedgerBody');
+      const countEl = document.getElementById('installmentLedgerCount');
+      const freedPill = document.getElementById('freedNextMonthPill');
+      if (!tbody) return;
+
+      const ledger = (debtSummaryData && debtSummaryData.installment_ledger) || {};
+      const plans = Array.isArray(ledger.plans) ? ledger.plans : [];
+      const ledgerCurrency = ledger.currency || null;
+
+      if (countEl) {
+        countEl.textContent = `${plans.length} ${plans.length === 1 ? 'plan' : 'plans'}`;
+      }
+      if (freedPill) {
+        const freedText = formatCurrencySummaryInline(ledger.freed_next_month, 'ARS 0.00');
+        freedPill.textContent = `Cash Flow Freed Next Month: ${freedText}`;
+      }
+
+      if (!plans.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 18px;">
+              No active credit card installment plans found in the latest card statements.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = plans.map(plan => {
+        const cardLabel = [plan.bank, plan.card_network].filter(Boolean).join(' · ').toUpperCase() || 'TDC';
+        const progressLabel = `${plan.current_cuota}/${plan.total_cuotas}`;
+        const finishingTag = plan.finishing_this_cycle
+          ? '<span class="finishing-badge">Finishing</span>'
+          : '';
+        const pdfMarkup = plan.file_name
+          ? `<div style="margin-top: 2px;"><a class="triage-pdf-link" style="font-size: 10px;" href="/api/source_pdf?name=${encodeURIComponent(plan.file_name)}" target="_blank" rel="noopener">${escapeHtml(plan.file_name)}</a></div>`
+          : '';
+        const showConvertedMonthly = ledgerCurrency && plan.converted_monthly_amount != null && ledgerCurrency !== plan.currency;
+        const showConvertedRem = ledgerCurrency && plan.converted_remaining_principal != null && ledgerCurrency !== plan.currency;
+
+        return `
+          <tr>
+            <td>
+              <div style="font-weight: 700; color: var(--color-text-primary);">${escapeHtml(plan.normalized_merchant || plan.description)}</div>
+              <div class="triage-raw-desc" style="font-size: 10px;">${escapeHtml(plan.description || '')}</div>
+              ${pdfMarkup}
+            </td>
+            <td><span class="triage-bank-pill">${escapeHtml(cardLabel)}</span></td>
+            <td style="white-space: nowrap;">
+              <span class="rule-pill">${escapeHtml(progressLabel)}</span>${finishingTag}
+            </td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600;">${escapeHtml(plan.payoff_month || '—')}</td>
+            <td style="font-variant-numeric: tabular-nums; white-space: nowrap;">
+              <div style="font-weight: 700; color: var(--color-primary);">${escapeHtml(formatCurrencyScalar(plan.monthly_amount, plan.currency))}</div>
+              ${showConvertedMonthly ? `<div style="font-size: 10px; color: var(--color-secondary);">≈ ${escapeHtml(formatCurrencyScalar(plan.converted_monthly_amount, ledgerCurrency))}</div>` : ''}
+            </td>
+            <td style="font-variant-numeric: tabular-nums; white-space: nowrap;">
+              <div style="font-weight: 600;">${escapeHtml(formatCurrencyScalar(plan.remaining_principal, plan.currency))}</div>
+              ${showConvertedRem ? `<div style="font-size: 10px; color: var(--color-secondary);">≈ ${escapeHtml(formatCurrencyScalar(plan.converted_remaining_principal, ledgerCurrency))}</div>` : ''}
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderCostOfDebtBreakdown() {
+      const grid = document.getElementById('costOfDebtByTypeGrid');
+      const totalPill = document.getElementById('costOfDebtTotalPill');
+      const sourcesEl = document.getElementById('costOfDebtSources');
+      if (!grid) return;
+
+      const cod = (debtSummaryData && debtSummaryData.cost_of_debt) || {};
+      const byType = Array.isArray(cod.by_type) ? cod.by_type : [];
+      const sources = Array.isArray(cod.source_files) ? cod.source_files : [];
+
+      if (totalPill) {
+        totalPill.textContent = formatCurrencySummaryInline(cod.totals, 'ARS 0.00');
+      }
+
+      const canonicalTypes = ['financing_interest', 'stamp_tax', 'card_maintenance'];
+      const grouped = {};
+      canonicalTypes.forEach(t => { grouped[t] = []; });
+      byType.forEach(item => {
+        const key = item.cost_type || 'other';
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(item);
+      });
+
+      grid.innerHTML = canonicalTypes.map(typeKey => {
+        const label = COST_OF_DEBT_LABELS[typeKey] || typeKey;
+        const entries = grouped[typeKey] || [];
+        const linesMarkup = entries.length
+          ? entries.map((entry, idx) => {
+              const cls = idx === 0 ? 'kpi-value' : 'kpi-value secondary-line';
+              return `<div class="${cls}" style="font-size: ${idx === 0 ? '16px' : '12px'};">${escapeHtml(formatCurrencyScalar(entry.total, entry.currency))}</div>`;
+            }).join('')
+          : '<div class="kpi-value" style="font-size: 15px; color: var(--color-text-secondary);">ARS 0.00</div>';
+
+        return `
+          <article class="cost-debt-card">
+            <div class="kpi-label">${escapeHtml(label)}</div>
+            <div class="kpi-value-stack">${linesMarkup}</div>
+          </article>`;
+      }).join('');
+
+      if (sourcesEl) {
+        if (!sources.length) {
+          sourcesEl.style.display = 'none';
+          sourcesEl.innerHTML = '';
+        } else {
+          sourcesEl.style.display = 'flex';
+          const links = sources.slice(0, 8).map(name =>
+            `<a class="triage-pdf-link" href="/api/source_pdf?name=${encodeURIComponent(name)}" target="_blank" rel="noopener">${escapeHtml(name)}</a>`
+          ).join(' · ');
+          sourcesEl.innerHTML = `<span><b>Source Statements:</b></span> ${links}`;
+        }
+      }
+    }
+
+    // ---- Add / Edit Debt Modal ----
+    function handleDebtTypeChange() {
+      const typeSelect = document.getElementById('debtTypeSelect');
+      const unitSelect = document.getElementById('debtUnitSelect');
+      if (!typeSelect || !unitSelect) return;
+      if (typeSelect.value === 'uva_loan') {
+        unitSelect.value = 'UVA';
+      } else if (unitSelect.value === 'UVA') {
+        unitSelect.value = 'ARS';
+      }
+    }
+
+    function openDebtModal(debtId = null) {
+      const modal = document.getElementById('debtModal');
+      if (!modal) return;
+
+      const titleEl = document.getElementById('debtModalTitle');
+      const saveBtn = document.getElementById('saveDebtBtn');
+      const editIdInput = document.getElementById('debtEditIdInput');
+      const nameInput = document.getElementById('debtNameInput');
+      const lenderInput = document.getElementById('debtLenderInput');
+      const typeSelect = document.getElementById('debtTypeSelect');
+      const unitSelect = document.getElementById('debtUnitSelect');
+      const tnaInput = document.getElementById('debtTnaInput');
+      const origInput = document.getElementById('debtOriginalPrincipalInput');
+      const remInput = document.getElementById('debtRemainingPrincipalInput');
+      const monthlyInput = document.getElementById('debtMonthlyPaymentInput');
+      const instInput = document.getElementById('debtRemainingInstInput');
+      const startInput = document.getElementById('debtStartDateInput');
+      const notesInput = document.getElementById('debtNotesInput');
+
+      const existing = debtId != null && debtSummaryData && Array.isArray(debtSummaryData.debts)
+        ? debtSummaryData.debts.find(d => Number(d.id) === Number(debtId))
+        : null;
+
+      if (existing) {
+        if (titleEl) titleEl.textContent = `Edit Loan — ${existing.name}`;
+        if (saveBtn) saveBtn.textContent = 'Update Loan';
+        editIdInput.value = String(existing.id);
+        nameInput.value = existing.name || '';
+        lenderInput.value = existing.lender || '';
+        typeSelect.value = existing.debt_type || (existing.is_uva_indexed ? 'uva_loan' : 'personal_loan');
+        unitSelect.value = String(existing.principal_unit || 'ARS').toUpperCase();
+        tnaInput.value = existing.interest_rate_tna != null ? String(existing.interest_rate_tna) : '0';
+        origInput.value = existing.original_principal != null ? String(existing.original_principal) : '';
+        remInput.value = existing.principal_remaining != null ? String(existing.principal_remaining) : '';
+        monthlyInput.value = existing.monthly_payment_units != null ? String(existing.monthly_payment_units) : '';
+        instInput.value = existing.remaining_installments != null ? String(existing.remaining_installments) : '';
+        startInput.value = existing.start_date || '';
+        notesInput.value = existing.notes || '';
+      } else {
+        if (titleEl) titleEl.textContent = 'Add Loan / UVA Debt';
+        if (saveBtn) saveBtn.textContent = 'Save Loan';
+        editIdInput.value = '';
+        nameInput.value = '';
+        lenderInput.value = '';
+        typeSelect.value = 'uva_loan';
+        unitSelect.value = 'UVA';
+        tnaInput.value = '0';
+        origInput.value = '';
+        remInput.value = '';
+        monthlyInput.value = '';
+        instInput.value = '';
+        startInput.value = '';
+        notesInput.value = '';
+      }
+
+      modal.classList.add('open');
+    }
+
+    function closeDebtModal() {
+      const modal = document.getElementById('debtModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function handleDebtModalBackdropClick(event) {
+      if (event.target && event.target.id === 'debtModal') {
+        closeDebtModal();
+      }
+    }
+
+    async function handleSaveDebt(event) {
+      event.preventDefault();
+      const editId = (document.getElementById('debtEditIdInput').value || '').trim();
+      const name = (document.getElementById('debtNameInput').value || '').trim();
+      const lender = (document.getElementById('debtLenderInput').value || '').trim();
+      const debtType = document.getElementById('debtTypeSelect').value || 'personal_loan';
+      const principalUnit = document.getElementById('debtUnitSelect').value || 'ARS';
+      const isUva = debtType === 'uva_loan' || principalUnit === 'UVA';
+      const origPrincipal = parseFloat(document.getElementById('debtOriginalPrincipalInput').value);
+      const remRaw = (document.getElementById('debtRemainingPrincipalInput').value || '').trim();
+      const tnaRaw = (document.getElementById('debtTnaInput').value || '').trim();
+      const monthlyRaw = (document.getElementById('debtMonthlyPaymentInput').value || '').trim();
+      const instRaw = (document.getElementById('debtRemainingInstInput').value || '').trim();
+      const startDate = (document.getElementById('debtStartDateInput').value || '').trim();
+      const notes = (document.getElementById('debtNotesInput').value || '').trim();
+      const submitBtn = document.getElementById('saveDebtBtn');
+
+      if (!name || !lender || !Number.isFinite(origPrincipal) || origPrincipal <= 0) {
+        showInlineFeedback('debtFormFeedback', 'Name, lender, and positive original principal are required.', true);
+        return;
+      }
+
+      const payload = {
+        name: name,
+        lender: lender,
+        debt_type: debtType,
+        is_uva_indexed: isUva,
+        original_principal: origPrincipal,
+        principal_unit: principalUnit,
+        interest_rate_tna: tnaRaw !== '' && Number.isFinite(parseFloat(tnaRaw)) ? parseFloat(tnaRaw) : 0,
+        principal_remaining: remRaw !== '' ? parseFloat(remRaw) : origPrincipal,
+        monthly_payment_units: monthlyRaw !== '' ? parseFloat(monthlyRaw) : null,
+        remaining_installments: instRaw !== '' ? parseInt(instRaw, 10) : null,
+        start_date: startDate || null,
+        notes: notes || null
+      };
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', editId ? 'Updating loan...' : 'Saving loan...');
+
+      try {
+        const url = editId ? `/api/debts/${encodeURIComponent(editId)}` : '/api/debts';
+        const method = editId ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method: method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to save loan.');
+        }
+
+        showInlineFeedback('debtFormFeedback', editId ? 'Loan updated' : 'Loan added', false);
+        setAppStatus('success', editId ? 'Loan updated' : 'Loan added');
+        await fetchAndRenderDebt({ silent: true });
+        closeDebtModal();
+      } catch (err) {
+        showInlineFeedback('debtFormFeedback', err.message || 'Could not save loan.', true);
+        setAppStatus('error', 'Save loan failed');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    }
+
+    async function deleteDebtItem(debtId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Deleting loan...');
+
+      try {
+        const res = await fetch(`/api/debts/${debtId}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to delete loan.');
+        }
+        setAppStatus('success', 'Loan deleted');
+        await fetchAndRenderDebt({ silent: true });
+      } catch (err) {
+        setAppStatus('error', err.message || 'Delete loan failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    // ---- Log Debt Payment Modal ----
+    async function openDebtPaymentModal(debtId) {
+      const modal = document.getElementById('debtPaymentModal');
+      if (!modal) return;
+
+      const loan = debtSummaryData && Array.isArray(debtSummaryData.debts)
+        ? debtSummaryData.debts.find(d => Number(d.id) === Number(debtId))
+        : null;
+      activeDebtPaymentsLoan = loan || { id: debtId, name: `Loan #${debtId}`, principal_unit: 'ARS' };
+
+      const subtitleEl = document.getElementById('debtPaymentModalSubtitle');
+      const loanIdInput = document.getElementById('debtPayLoanIdInput');
+      const dateInput = document.getElementById('debtPayDateInput');
+      const amountInput = document.getElementById('debtPayAmountInput');
+      const currSelect = document.getElementById('debtPayCurrencySelect');
+      const prinInput = document.getElementById('debtPayPrincipalReducedInput');
+      const intInput = document.getElementById('debtPayInterestArsInput');
+      const uvaInput = document.getElementById('debtPayUvaRateInput');
+      const noteInput = document.getElementById('debtPayNoteInput');
+      const decCb = document.getElementById('debtPayDecrementCb');
+
+      const unit = String(activeDebtPaymentsLoan.principal_unit || 'ARS').toUpperCase();
+      const isUva = Boolean(activeDebtPaymentsLoan.is_uva_indexed) || unit === 'UVA';
+
+      if (subtitleEl) {
+        const remText = activeDebtPaymentsLoan.principal_remaining != null
+          ? `${formatRateNumber(activeDebtPaymentsLoan.principal_remaining)} ${unit} remaining`
+          : '';
+        subtitleEl.textContent = `${activeDebtPaymentsLoan.name}${remText ? ' · ' + remText : ''}`;
+      }
+      loanIdInput.value = String(debtId);
+      dateInput.value = getTodayIsoDate();
+      amountInput.value = activeDebtPaymentsLoan.monthly_payment_units != null
+        ? String(activeDebtPaymentsLoan.monthly_payment_units)
+        : '';
+      currSelect.value = unit;
+      prinInput.value = '';
+      intInput.value = '';
+      uvaInput.value = (isUva && latestUvaRate && latestUvaRate.ars_per_uva != null)
+        ? String(latestUvaRate.ars_per_uva)
+        : '';
+      noteInput.value = '';
+      decCb.checked = true;
+
+      modal.classList.add('open');
+      await loadDebtPaymentsHistory(debtId);
+    }
+
+    function closeDebtPaymentModal() {
+      const modal = document.getElementById('debtPaymentModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function handleDebtPaymentModalBackdropClick(event) {
+      if (event.target && event.target.id === 'debtPaymentModal') {
+        closeDebtPaymentModal();
+      }
+    }
+
+    async function loadDebtPaymentsHistory(debtId) {
+      const tbody = document.getElementById('debtPaymentsTableBody');
+      if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 14px;">Loading payment history...</td></tr>';
+      }
+
+      try {
+        const res = await fetch(`/api/debts/${debtId}/payments`);
+        if (res.ok) {
+          const data = await res.json();
+          activeDebtPaymentsList = Array.isArray(data.payments) ? data.payments : [];
+          if (data.debt) activeDebtPaymentsLoan = data.debt;
+        } else {
+          activeDebtPaymentsList = [];
+        }
+      } catch (err) {
+        console.warn('Could not load debt payments:', err);
+        activeDebtPaymentsList = [];
+      }
+
+      renderDebtPaymentsTable();
+    }
+
+    function renderDebtPaymentsTable() {
+      const tbody = document.getElementById('debtPaymentsTableBody');
+      if (!tbody) return;
+
+      if (!activeDebtPaymentsList.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--color-text-secondary); padding: 14px;">No payments logged for this loan yet.</td></tr>';
+        return;
+      }
+
+      const unit = String((activeDebtPaymentsLoan && activeDebtPaymentsLoan.principal_unit) || 'ARS').toUpperCase();
+      tbody.innerHTML = activeDebtPaymentsList.map(p => {
+        const paidText = `${formatRateNumber(p.amount_units)} ${String(p.amount_currency || 'ARS').toUpperCase()}`;
+        const prinText = p.principal_reduced_units != null ? `${formatRateNumber(p.principal_reduced_units)} ${unit}` : '—';
+        const intText = p.interest_paid_ars != null ? formatCurrencyScalar(p.interest_paid_ars, 'ARS') : '—';
+        const uvaText = p.uva_rate_used != null ? `ARS ${formatRateNumber(p.uva_rate_used)}` : '—';
+        return `
+          <tr>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap;">${escapeHtml(p.payment_date || '—')}</td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: var(--color-primary); white-space: nowrap;">${escapeHtml(paidText)}</td>
+            <td style="font-variant-numeric: tabular-nums; color: var(--color-secondary);">${escapeHtml(prinText)}</td>
+            <td style="font-variant-numeric: tabular-nums;">${escapeHtml(intText)}</td>
+            <td style="font-variant-numeric: tabular-nums;">${escapeHtml(uvaText)}</td>
+            <td style="color: var(--color-text-secondary);">${escapeHtml(p.note || '—')}</td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function handleSaveDebtPayment(event) {
+      event.preventDefault();
+      const debtId = (document.getElementById('debtPayLoanIdInput').value || '').trim();
+      const paymentDate = (document.getElementById('debtPayDateInput').value || '').trim();
+      const amountInput = document.getElementById('debtPayAmountInput');
+      const amountCurrency = document.getElementById('debtPayCurrencySelect').value || 'ARS';
+      const prinInput = document.getElementById('debtPayPrincipalReducedInput');
+      const intInput = document.getElementById('debtPayInterestArsInput');
+      const uvaInput = document.getElementById('debtPayUvaRateInput');
+      const noteInput = document.getElementById('debtPayNoteInput');
+      const decrementRemaining = Boolean(document.getElementById('debtPayDecrementCb').checked);
+      const submitBtn = document.getElementById('saveDebtPaymentBtn');
+
+      const amountUnits = parseFloat(amountInput.value);
+      if (!debtId || !paymentDate || !Number.isFinite(amountUnits) || amountUnits <= 0) {
+        showInlineFeedback('debtPaymentFeedback', 'Payment date and positive amount are required.', true);
+        return;
+      }
+
+      const payload = {
+        payment_date: paymentDate,
+        amount_units: amountUnits,
+        amount_currency: amountCurrency,
+        decrement_remaining: decrementRemaining
+      };
+      if ((prinInput.value || '').trim() !== '') {
+        payload.principal_reduced_units = parseFloat(prinInput.value);
+      }
+      if ((intInput.value || '').trim() !== '') {
+        payload.interest_paid_ars = parseFloat(intInput.value);
+      }
+      if ((uvaInput.value || '').trim() !== '') {
+        payload.uva_rate_used = parseFloat(uvaInput.value);
+      }
+      if ((noteInput.value || '').trim() !== '') {
+        payload.note = noteInput.value.trim();
+      }
+
+      submitBtn.disabled = true;
+      setAppStatus('loading', 'Recording loan payment...');
+
+      try {
+        const res = await fetch(`/api/debts/${encodeURIComponent(debtId)}/payments`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to record payment.');
+        }
+
+        prinInput.value = '';
+        intInput.value = '';
+        noteInput.value = '';
+
+        showInlineFeedback('debtPaymentFeedback', 'Payment recorded', false);
+        setAppStatus('success', 'Payment recorded');
+        await Promise.all([
+          loadDebtPaymentsHistory(debtId),
+          fetchAndRenderDebt({ silent: true })
+        ]);
+      } catch (err) {
+        showInlineFeedback('debtPaymentFeedback', err.message || 'Could not record payment.', true);
+        setAppStatus('error', 'Payment failed');
+      } finally {
+        submitBtn.disabled = false;
       }
     }
 
