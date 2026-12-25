@@ -1161,6 +1161,266 @@ def create_debt_payment_entry(
         }
 
 
+def get_net_worth_data(
+    as_of_date: str | None = None,
+    convert_to: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_net_worth
+
+    clean_date = _blank_to_none(as_of_date)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_net_worth(conn, as_of_date=clean_date, convert_to=convert_to)
+
+
+def get_accounts_list(
+    *,
+    active_only: bool = True,
+    db_path: str | None = None,
+) -> dict:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        accounts = db.list_accounts(conn, active_only=bool(active_only))
+    return {
+        "accounts": accounts,
+        "account_types": sorted(db.VALID_ACCOUNT_TYPES),
+        "asset_classes": sorted(db.VALID_ASSET_CLASSES),
+        "currencies": sorted(db.VALID_ACCOUNT_CURRENCIES),
+    }
+
+
+def create_account_entry(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_net_worth
+
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    name = payload.get("name")
+    if name is None or (isinstance(name, str) and not name.strip()):
+        raise ValueError("name is required.")
+
+    bank = payload.get("bank")
+    if bank is None or (isinstance(bank, str) and not bank.strip()):
+        raise ValueError("bank is required.")
+
+    account_type = payload.get("account_type")
+    if account_type is None or (isinstance(account_type, str) and not account_type.strip()):
+        raise ValueError("account_type is required.")
+
+    asset_class = _blank_to_none(payload.get("asset_class"))
+    card_network = _blank_to_none(payload.get("card_network"))
+    currency = _blank_to_none(payload.get("currency")) or "ARS"
+
+    raw_active = payload.get("is_active", True)
+    is_active = (
+        True
+        if raw_active is None
+        else _parse_bool_flag(raw_active, "is_active")
+    )
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        created = db.create_account(
+            conn,
+            name=name,
+            bank=bank,
+            account_type=account_type,
+            asset_class=asset_class,
+            card_network=card_network,
+            currency=currency,
+            is_active=is_active,
+        )
+        return {
+            "account": created,
+            "net_worth": get_net_worth(conn),
+        }
+
+
+def update_account_entry(
+    account_id: int,
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis import get_net_worth
+
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("Payload must be a non-empty JSON object.")
+
+    fields = dict(payload)
+    if "card_network" in fields:
+        fields["card_network"] = _blank_to_none(fields["card_network"])
+    if "is_active" in fields:
+        fields["is_active"] = _parse_bool_flag(fields["is_active"], "is_active")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        updated = db.update_account(conn, account_id, **fields)
+        if updated is None:
+            return None
+        return {
+            "account": updated,
+            "net_worth": get_net_worth(conn),
+        }
+
+
+def remove_account_entry(
+    account_id: int,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis import get_net_worth
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        deleted = db.delete_account(conn, account_id)
+        if not deleted:
+            return None
+        return {
+            "deleted": True,
+            "id": account_id,
+            "net_worth": get_net_worth(conn),
+        }
+
+
+def get_balance_snapshots(
+    *,
+    account_id: int | None = None,
+    month: str | None = None,
+    limit: int = 200,
+    db_path: str | None = None,
+) -> dict:
+    clamped_limit = max(1, min(int(limit), 500))
+    clean_month = _blank_to_none(month)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        snapshots = db.list_balance_snapshots(
+            conn,
+            account_id=account_id,
+            month=clean_month,
+            limit=clamped_limit,
+        )
+    return {"snapshots": snapshots}
+
+
+def save_balance_snapshots(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis import get_net_worth
+
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    if "snapshots" in payload:
+        as_of_date = _blank_to_none(payload.get("as_of_date"))
+        if as_of_date is None:
+            raise ValueError("as_of_date is required.")
+
+        raw_snapshots = payload.get("snapshots")
+        if not isinstance(raw_snapshots, list) or not raw_snapshots:
+            raise ValueError("snapshots must be a non-empty list.")
+
+        batch_source = _blank_to_none(payload.get("source")) or "manual"
+        normalized_items: list[dict] = []
+        for idx, item in enumerate(raw_snapshots):
+            if not isinstance(item, dict):
+                raise ValueError(f"snapshots[{idx}] must be a JSON object.")
+            acct_id = _parse_optional_int(
+                item.get("account_id"), f"snapshots[{idx}].account_id"
+            )
+            if acct_id is None:
+                raise ValueError(f"snapshots[{idx}].account_id is required.")
+            balance = _blank_to_none(item.get("balance"))
+            if balance is None:
+                raise ValueError(f"snapshots[{idx}].balance is required.")
+            currency = _blank_to_none(item.get("currency")) or "ARS"
+            item_source = _blank_to_none(item.get("source")) or batch_source
+            note = _blank_to_none(item.get("note"))
+            if note is not None and not isinstance(note, str):
+                raise ValueError(f"snapshots[{idx}].note must be a string or null.")
+            normalized_items.append({
+                "account_id": acct_id,
+                "balance": balance,
+                "currency": currency,
+                "source": item_source,
+                "note": note,
+            })
+
+        with db.fresh_connection(db_path) as conn:
+            db.init_db(conn)
+            saved_list = db.upsert_balance_snapshots_batch(
+                conn,
+                as_of_date=as_of_date,
+                snapshots=normalized_items,
+                source=batch_source,
+            )
+            return {
+                "snapshots": saved_list,
+                "net_worth": get_net_worth(conn),
+            }
+
+    account_id = _parse_optional_int(payload.get("account_id"), "account_id")
+    if account_id is None:
+        raise ValueError("account_id is required.")
+
+    as_of_date = _blank_to_none(payload.get("as_of_date"))
+    if as_of_date is None:
+        raise ValueError("as_of_date is required.")
+
+    balance = _blank_to_none(payload.get("balance"))
+    if balance is None:
+        raise ValueError("balance is required.")
+
+    currency = _blank_to_none(payload.get("currency")) or "ARS"
+    source = _blank_to_none(payload.get("source")) or "manual"
+    note = _blank_to_none(payload.get("note"))
+    if note is not None and not isinstance(note, str):
+        raise ValueError("note must be a string or null.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        saved = db.upsert_balance_snapshot(
+            conn,
+            account_id=account_id,
+            as_of_date=as_of_date,
+            balance=balance,
+            currency=currency,
+            source=source,
+            note=note,
+        )
+        return {
+            "snapshot": saved,
+            "net_worth": get_net_worth(conn),
+        }
+
+
+def remove_balance_snapshot(
+    snapshot_id: int,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis import get_net_worth
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        deleted = db.delete_balance_snapshot(conn, snapshot_id)
+        if not deleted:
+            return None
+        return {
+            "deleted": True,
+            "id": snapshot_id,
+            "net_worth": get_net_worth(conn),
+        }
+
+
 def get_analysis_data(
     month: str | None = None,
     macro_group: str | None = None,
