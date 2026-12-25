@@ -30,7 +30,7 @@ No code change is valid unless it maps to an approved intent in `intent/intents/
 | [`INT-003`](intent/intents/INT-003-cashflow-and-budgeting.md) | Unified Cash Flow & 20/70/10 Budgeting | Phase 2 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-004`](intent/intents/INT-004-debt-installments-and-uva-monitoring.md) | Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-005`](intent/intents/INT-005-net-worth-and-savings.md) | Liquid + Investments − Debt Net Worth & Savings Rate | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
-| [`INT-006`](intent/intents/INT-006-money-leakage-and-semantic-search.md) | Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`) | Phase 4 | `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `proposed` |
+| [`INT-006`](intent/intents/INT-006-money-leakage-and-semantic-search.md) | Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`) | Phase 4 | `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-007`](intent/intents/INT-007-dashboard-ux-and-workspace-hygiene.md) | Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene | Phase 4 | `backend-api-engineer`, `ui-ux-expert`, `qa-verifier` | `proposed` |
 
 > Status lifecycle: `proposed` → `approved` → `in_progress` → `verified` (only `qa-verifier` evidence can promote an intent to `verified`).

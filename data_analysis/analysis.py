@@ -16,6 +16,9 @@ TIER 1: Layout & Budgeting Queries (100% deterministic SQL, no LLM reasoning)
   - get_uva_loan_monitor()
   - get_debt_summary()
   - get_net_worth()
+  - semantic_search_transactions()
+  - suggest_category_for_transaction()
+  - get_money_leakage()
 
 TIER 2: Natural-Language Insight Queries (Hybrid SQL + vector + LLM judgment)
   - query_insights()
@@ -31,14 +34,23 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
+from data_load.embeddings import (
+    encode_text,
+    encode_transaction,
+    get_embedding_backend,
+)
 from db.db import (
     get_latest_fx_rate,
     get_latest_uva_rate,
+    get_transaction_vector,
+    is_vec0_enabled,
     list_accounts,
     list_budget_targets,
     list_debts,
     list_fx_rates,
+    list_leakage_acknowledgments,
     list_uva_rates,
+    search_transaction_vectors,
 )
 
 try:
@@ -2467,6 +2479,1201 @@ def get_net_worth(
         "latest_savings_rate": latest_savings_rate,
         "accounts_latest": accounts_latest,
         "timeline": timeline,
+    }
+
+
+# =====================================================================
+# Proactive Money Leakage & Local Semantic Search (INT-006, INV-05, INV-09)
+# =====================================================================
+
+_LEAKAGE_INSTALLMENT_RE = re.compile(
+    r"\b(?:C\.\d{1,2}/\d{1,2}|CUOTA\s+\d{1,2}\s*/\s*\d{1,2})\b",
+    re.IGNORECASE,
+)
+_FX_TAX_PERCEPTION_RE = re.compile(
+    r"DB\.?\s*RG\s*4815|RG\s*4815|RG\s*5617|IMP\.?\s*PAIS|IMPUESTO\s+PAIS|PERCEP\.?\s*RG|PERCEPCION",
+    re.IGNORECASE,
+)
+_FEES_INTEREST_FX_RE = re.compile(
+    r"DB\.?\s*RG\s*4815|RG\s*4815|RG\s*5617|IMP\.?\s*PAIS|IMPUESTO\s+PAIS|PERCEP\.?\s*RG|PERCEPCION"
+    r"|IMPUESTO\s+DE\s+SELLOS|SELLOS|COMISION\s+MANTENIMIENTO|MANTENIMIENTO\s+DE\s+CUENTA"
+    r"|MANTENIMIENTO\s+DE\s+TARJETA|INTERESES\s+FINANCIACION|INTERESES\s+PUNITORIOS"
+    r"|RECARGO\s+FINANCIERO|GESTION\s+DE\s+MORA",
+    re.IGNORECASE,
+)
+_GASTOS_HORMIGA_RE = re.compile(
+    r"starbucks|caf[eé]|cafeter[ií]a|kiosco|havanna|mart[ií]nez|rappi|pedidos\s*ya|uber\s*eats|helader[ií]a",
+    re.IGNORECASE,
+)
+_GASTOS_HORMIGA_THRESHOLDS: dict[str, float] = {
+    "ARS": 35000.0,
+    "USD": 25.0,
+}
+_SEVERITY_RANK: dict[str, int] = {
+    "high": 0,
+    "medium": 1,
+    "low": 2,
+}
+
+
+def _resolve_source_file(row: dict | sqlite3.Row) -> str:
+    keys = row.keys() if hasattr(row, "keys") else ()
+    src_id = str(row["source_file_id"] or "").strip() if "source_file_id" in keys else ""
+    fname = str(row["file_name"] or "").strip() if "file_name" in keys else ""
+    if src_id == "manual" or fname == "manual_entry":
+        return "manual"
+    return fname or src_id or "manual"
+
+
+def _slugify_key(value: str | None) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    ascii_only = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    slug = re.sub(r"[^a-z0-9]+", "_", ascii_only.lower()).strip("_")
+    return slug or "unknown"
+
+
+def _fold_search_text(value: str | None) -> str:
+    normalized = unicodedata.normalize("NFKD", str(value or ""))
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch)).lower().strip()
+
+
+def _cosine_similarity_and_distance(
+    vec_a: list[float],
+    vec_b: list[float],
+) -> tuple[float, float]:
+    dot = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0, math.sqrt(2.0)
+    sim = max(-1.0, min(1.0, dot / (norm_a * norm_b)))
+    dist = math.sqrt(max(0.0, 2.0 - 2.0 * sim))
+    return sim, dist
+
+
+def _month_diff(m_later: str, m_earlier: str) -> int:
+    y1, mo1 = map(int, m_later.split("-"))
+    y2, mo2 = map(int, m_earlier.split("-"))
+    return (y1 * 12 + mo1) - (y2 * 12 + mo2)
+
+
+def _safe_search_vectors(
+    conn,
+    query_vec: list[float],
+    top_k: int = 50,
+) -> list[dict]:
+    try:
+        return search_transaction_vectors(conn, query_vec, top_k=top_k)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
+
+
+def _safe_get_transaction_vector(conn, txn_id: int) -> list[float] | None:
+    try:
+        return get_transaction_vector(conn, txn_id)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return None
+        raise
+
+
+def _safe_list_leakage_acks(conn) -> dict[str, dict[str, Any]]:
+    ack_map: dict[str, dict[str, Any]] = {}
+    try:
+        for row in list_leakage_acknowledgments(conn):
+            ack_map[row["fingerprint"]] = {
+                "status": row["status"],
+                "note": row.get("note"),
+                "updated_at": row.get("updated_at"),
+            }
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+    return ack_map
+
+
+def semantic_search_transactions(
+    conn,
+    query: str,
+    month: str | None = None,
+    currency: str | None = None,
+    account_type: str | None = None,
+    category: str | None = None,
+    limit: int = 50,
+    min_similarity: float = 0.15,
+) -> dict:
+    """
+    Hybrid local vector KNN (sqlite-vec) + SQL metadata semantic search over transactions
+    with zero external API calls (INV-01, INV-02, INV-03, INV-04, INV-05, INV-09).
+    """
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("query must be a non-empty string")
+    clean_query = query.strip()
+
+    clean_month = _validate_month_filter(month)
+
+    clean_currency: str | None = None
+    if currency is not None:
+        if not isinstance(currency, str):
+            raise ValueError(f"Unsupported currency: {currency!r}")
+        stripped_curr = currency.strip().upper()
+        if stripped_curr != "":
+            if stripped_curr not in SUPPORTED_CURRENCIES:
+                raise ValueError(
+                    f"Unsupported currency '{currency}'. Supported currencies: {', '.join(SUPPORTED_CURRENCIES)}."
+                )
+            clean_currency = stripped_curr
+
+    clean_account_type: str | None = None
+    if account_type is not None:
+        if not isinstance(account_type, str):
+            raise ValueError(f"account_type must be a string, got {account_type!r}")
+        stripped_acct = account_type.strip().lower()
+        clean_account_type = stripped_acct or None
+
+    clean_category: str | None = None
+    if category is not None:
+        if not isinstance(category, str):
+            raise ValueError(f"category must be a string, got {category!r}")
+        stripped_cat = category.strip()
+        clean_category = stripped_cat or None
+
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 500:
+        raise ValueError("limit must be an integer between 1 and 500")
+
+    query_vec = encode_text(clean_query)
+    knn_hits = _safe_search_vectors(conn, query_vec, top_k=max(limit * 6, 200))
+    score_by_id: dict[int, tuple[float, float]] = {
+        int(hit["id"]): (float(hit["similarity"]), float(hit["distance"]))
+        for hit in knn_hits
+    }
+
+    existing_vec_ids: set[int] = set()
+    try:
+        existing_vec_ids = {
+            int(r[0]) for r in conn.execute("SELECT id FROM transaction_vectors").fetchall()
+        }
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    sql_query = f"""
+        SELECT id,
+               source_file_id,
+               file_name,
+               bank,
+               account_type,
+               close_date,
+               date,
+               description,
+               COALESCE(NULLIF(TRIM(normalized_merchant), ''), description) AS normalized_merchant,
+               amount,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
+               COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
+               COALESCE(flow_type, 'expense') AS flow_type,
+               COALESCE(excluded_from_budget, 0) AS excluded_from_budget,
+               notes
+        FROM transactions
+        WHERE 1=1
+    """
+    params: list[Any] = []
+    if clean_month is not None:
+        sql_query += f" AND {BUDGET_MONTH_EXPR} = ?"
+        params.append(clean_month)
+    if clean_currency is not None:
+        sql_query += " AND UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) = ?"
+        params.append(clean_currency)
+    if clean_account_type is not None:
+        sql_query += " AND LOWER(account_type) = ?"
+        params.append(clean_account_type)
+    if clean_category is not None:
+        sql_query += " AND COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') = ?"
+        params.append(clean_category)
+
+    rows = conn.execute(sql_query, params).fetchall()
+    folded_query = _fold_search_text(clean_query)
+
+    matched: list[tuple[dict[str, Any], int]] = []
+    for r in rows:
+        txn_id = int(r["id"])
+        norm_merchant = r["normalized_merchant"] or r["description"]
+        searchable = " ".join(
+            part
+            for part in (
+                norm_merchant,
+                r["description"],
+                r["category"],
+                r["notes"] or "",
+            )
+            if part
+        )
+        is_exact_substring = bool(folded_query and folded_query in _fold_search_text(searchable))
+
+        if txn_id in score_by_id:
+            sim, dist = score_by_id[txn_id]
+        elif txn_id not in existing_vec_ids:
+            # Read-only fallback for legacy rows missing from transaction_vectors
+            row_vec = encode_transaction(dict(r))
+            sim, dist = _cosine_similarity_and_distance(query_vec, row_vec)
+        elif is_exact_substring:
+            stored_vec = _safe_get_transaction_vector(conn, txn_id)
+            if stored_vec is not None and len(stored_vec) == len(query_vec):
+                sim, dist = _cosine_similarity_and_distance(query_vec, stored_vec)
+            else:
+                row_vec = encode_transaction(dict(r))
+                sim, dist = _cosine_similarity_and_distance(query_vec, row_vec)
+        else:
+            continue
+
+        if sim < min_similarity and not is_exact_substring:
+            continue
+
+        item = {
+            "id": txn_id,
+            "date": r["date"],
+            "close_date": r["close_date"],
+            "description": r["description"],
+            "normalized_merchant": norm_merchant,
+            "amount": float(r["amount"]),
+            "currency": r["currency"],
+            "category": r["category"],
+            "macro_group": r["macro_group"],
+            "flow_type": r["flow_type"],
+            "account_type": r["account_type"],
+            "bank": r["bank"],
+            "source_file": _resolve_source_file(r),
+            "notes": r["notes"],
+            "similarity": round(sim, 4),
+            "distance": round(dist, 4),
+        }
+        matched.append((item, int(r["excluded_from_budget"] or 0)))
+
+    # Stable descending sort: similarity DESC, date DESC, id DESC
+    matched.sort(key=lambda pair: (pair[0]["date"] or "", pair[0]["id"]), reverse=True)
+    matched.sort(key=lambda pair: pair[0]["similarity"], reverse=True)
+    top_matched = matched[:limit]
+
+    results = [pair[0] for pair in top_matched]
+
+    net_signed_by_curr: dict[str, float] = {}
+    gross_exp_by_curr: dict[str, float] = {}
+    income_by_curr: dict[str, float] = {}
+    source_files: set[str] = set()
+
+    for item, excluded_flag in top_matched:
+        curr = item["currency"]
+        amt = float(item["amount"])
+        flow = item["flow_type"]
+        cat = item["category"]
+        if item["source_file"]:
+            source_files.add(item["source_file"])
+
+        if excluded_flag == 0 and cat != "Payment":
+            if flow in ("expense", "refund"):
+                net_signed_by_curr[curr] = net_signed_by_curr.get(curr, 0.0) + (-amt)
+            if flow == "expense" and amt < 0:
+                gross_exp_by_curr[curr] = gross_exp_by_curr.get(curr, 0.0) + abs(amt)
+            if flow == "income" and amt > 0:
+                income_by_curr[curr] = income_by_curr.get(curr, 0.0) + amt
+
+    net_spend_by_currency = {
+        curr: max(0.0, round(val, 2))
+        for curr, val in sorted(net_signed_by_curr.items())
+        if max(0.0, round(val, 2)) > 0.0
+    }
+    gross_expense_by_currency = {
+        curr: round(val, 2)
+        for curr, val in sorted(gross_exp_by_curr.items())
+        if round(val, 2) > 0.0
+    }
+    total_income_by_currency = {
+        curr: round(val, 2)
+        for curr, val in sorted(income_by_curr.items())
+        if round(val, 2) > 0.0
+    }
+
+    return {
+        "query": clean_query,
+        "filters": {
+            "month": clean_month,
+            "currency": clean_currency,
+            "account_type": clean_account_type,
+            "category": clean_category,
+        },
+        "engine": {
+            "vector_store": "sqlite_vec_vec0" if is_vec0_enabled(conn) else "sqlite_table_fallback",
+            "embedding_backend": get_embedding_backend(),
+            "zero_external_api_calls": True,
+        },
+        "count": len(results),
+        "totals": {
+            "net_spend_by_currency": net_spend_by_currency,
+            "gross_expense_by_currency": gross_expense_by_currency,
+            "total_income_by_currency": total_income_by_currency,
+        },
+        "source_files": sorted(source_files),
+        "results": results,
+    }
+
+
+def suggest_category_for_transaction(
+    conn,
+    txn: dict | int,
+    top_k: int = 5,
+    min_similarity: float = 0.20,
+) -> dict | None:
+    """
+    Local nearest-neighbor category suggestion from previously labeled transactions
+    using transaction_vectors (INV-09). Returns None if no similar labeled neighbors exist.
+    """
+    if isinstance(txn, bool):
+        raise ValueError("txn must be a transaction dict or integer id")
+
+    txn_id: int | None = None
+    if isinstance(txn, int):
+        txn_id = txn
+        row = conn.execute("SELECT * FROM transactions WHERE id = ?", (txn_id,)).fetchone()
+        if row is None:
+            return None
+        txn_dict = dict(row)
+    elif isinstance(txn, dict):
+        txn_dict = txn
+        raw_id = txn.get("id")
+        if raw_id is not None and not isinstance(raw_id, bool):
+            txn_id = int(raw_id)
+    else:
+        raise ValueError("txn must be a transaction dict or integer id")
+
+    # Encode clean merchant/description/notes context only so placeholder
+    # category/macro_group labels never create spurious baseline similarity.
+    clean_context = {
+        "normalized_merchant": txn_dict.get("normalized_merchant"),
+        "description": txn_dict.get("description"),
+        "notes": txn_dict.get("notes"),
+    }
+    vec = encode_transaction(clean_context)
+
+    knn_hits = _safe_search_vectors(conn, vec, top_k=max(top_k * 12, 100))
+    candidate_hits = [
+        hit
+        for hit in knn_hits
+        if int(hit["id"]) != txn_id and float(hit["similarity"]) >= min_similarity
+    ]
+    if not candidate_hits:
+        return None
+
+    candidate_ids = [int(hit["id"]) for hit in candidate_hits]
+    placeholders = ", ".join("?" for _ in candidate_ids)
+    meta_rows = conn.execute(
+        f"""
+        SELECT id,
+               category,
+               macro_group,
+               COALESCE(flow_type, 'expense') AS flow_type,
+               COALESCE(NULLIF(TRIM(normalized_merchant), ''), description) AS normalized_merchant
+        FROM transactions
+        WHERE id IN ({placeholders})
+          AND category IS NOT NULL
+          AND TRIM(category) != ''
+          AND category != 'Other/Uncategorized'
+          AND COALESCE(flow_type, 'expense') != 'transfer'
+        """,
+        candidate_ids,
+    ).fetchall()
+    meta_by_id = {int(r["id"]): dict(r) for r in meta_rows}
+
+    # Deduplicate labeled neighbors by (merchant_key, category) keeping highest similarity
+    # so repeated transactions from one merchant cannot flood votes.
+    best_by_merchant_cat: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+    for hit in candidate_hits:
+        hit_id = int(hit["id"])
+        meta = meta_by_id.get(hit_id)
+        if meta is None:
+            continue
+        sim = float(hit["similarity"])
+        cat = str(meta["category"])
+        m_key = _slugify_key(meta.get("normalized_merchant"))
+        dedup_key = (m_key, cat)
+        existing = best_by_merchant_cat.get(dedup_key)
+        if existing is None or sim > existing[0]:
+            best_by_merchant_cat[dedup_key] = (sim, meta)
+
+    labeled_neighbors = sorted(
+        best_by_merchant_cat.values(),
+        key=lambda pair: (-pair[0], str(pair[1].get("normalized_merchant") or "")),
+    )[:top_k]
+
+    if not labeled_neighbors:
+        return None
+
+    cat_weight: dict[str, float] = {}
+    cat_top_sim: dict[str, float] = {}
+    cat_macro_weights: dict[str, dict[str, float]] = {}
+    cat_merchants: dict[str, list[str]] = {}
+    total_weight = 0.0
+
+    for sim, meta in labeled_neighbors:
+        cat = str(meta["category"])
+        macro = str(
+            meta.get("macro_group") or DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+        )
+        merchant = str(meta.get("normalized_merchant") or "").strip()
+        weight = sim * sim
+        cat_weight[cat] = cat_weight.get(cat, 0.0) + weight
+        if sim > cat_top_sim.get(cat, 0.0):
+            cat_top_sim[cat] = sim
+        macro_bucket = cat_macro_weights.setdefault(cat, {})
+        macro_bucket[macro] = macro_bucket.get(macro, 0.0) + weight
+        if merchant and merchant not in cat_merchants.setdefault(cat, []):
+            cat_merchants[cat].append(merchant)
+        total_weight += weight
+
+    best_cat = sorted(cat_weight.keys(), key=lambda c: (-cat_weight[c], c))[0]
+    best_macro = sorted(
+        cat_macro_weights[best_cat].keys(),
+        key=lambda m: (-cat_macro_weights[best_cat][m], m),
+    )[0]
+    vote_share = cat_weight[best_cat] / total_weight if total_weight > 0 else 0.0
+    confidence = round(min(1.0, max(0.0, vote_share * cat_top_sim[best_cat])), 3)
+
+    return {
+        "category": best_cat,
+        "macro_group": best_macro,
+        "confidence": confidence,
+        "sample_merchants": cat_merchants.get(best_cat, [])[:3],
+    }
+
+
+def _make_leakage_signal(
+    *,
+    signal_type: str,
+    fingerprint: str,
+    severity: str,
+    title: str,
+    summary: str,
+    monthly_impact: float,
+    annualized_impact: float,
+    currency: str,
+    evidence: dict | list,
+    source_files: list[str] | set[str],
+    ack_map: dict[str, dict[str, Any]],
+    fx_ctx: dict,
+) -> dict[str, Any]:
+    curr = (currency or "ARS").strip().upper()
+    monthly_val = round(float(monthly_impact), 2)
+    annualized_val = round(float(annualized_impact), 2)
+
+    conv_monthly: float | None = None
+    conv_annualized: float | None = None
+    conv_currency: str | None = None
+    if fx_ctx["mode"] == "converted" and fx_ctx["currency"] and fx_ctx["fx_applied"]:
+        conv_currency = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        conv_monthly = round(convert_amount(monthly_val, curr, conv_currency, rate), 2)
+        conv_annualized = round(convert_amount(annualized_val, curr, conv_currency, rate), 2)
+
+    return {
+        "signal_type": signal_type,
+        "fingerprint": fingerprint,
+        "severity": severity,
+        "title": title,
+        "summary": summary,
+        "monthly_impact": monthly_val,
+        "annualized_impact": annualized_val,
+        "currency": curr,
+        "converted_monthly_impact": conv_monthly,
+        "converted_annualized_impact": conv_annualized,
+        "converted_currency": conv_currency,
+        "evidence": evidence,
+        "source_files": sorted({str(s).strip() for s in source_files if str(s or "").strip()}),
+        "acknowledgment": ack_map.get(fingerprint),
+    }
+
+
+def get_money_leakage(
+    conn,
+    convert_to: str | None = None,
+    include_acknowledged: bool = False,
+    uva_income_threshold_pct: float = 15.0,
+) -> dict:
+    """
+    Proactive deterministic Money Leakage Engine (INT-006, INV-01..05, INV-09).
+    Detects 7 signal types:
+      1. uva_drag
+      2. active_subscription (+ stopped_subscriptions)
+      3. price_creep
+      4. duplicate_charge
+      5. fees_fx_tax (fx_tax_perception + bank_fees_interest)
+      6. uncategorized_blind_spot (with nearest-neighbor category suggestions)
+      7. gastos_hormiga
+    """
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+    ack_map = _safe_list_leakage_acks(conn)
+    all_signals: list[dict[str, Any]] = []
+    stopped_subscriptions: list[dict[str, Any]] = []
+
+    # -----------------------------------------------------------------
+    # Signal 1: UVA Loan Real-Cost Drag
+    # -----------------------------------------------------------------
+    uva_monitor = get_uva_loan_monitor(conn)
+    cash_flow = get_cash_flow_summary(conn)
+    latest_ars_income = 0.0
+    for m_row in reversed(cash_flow.get("by_currency", {}).get("ARS", [])):
+        if float(m_row.get("income") or 0.0) > 0.0:
+            latest_ars_income = float(m_row["income"])
+            break
+
+    for loan in uva_monitor.get("loans", []):
+        monthly_tna = float(loan.get("monthly_tna_interest_ars") or 0.0)
+        monthly_indexation = 0.0
+        if (
+            loan.get("ars_indexation_growth") is not None
+            and loan.get("baseline_as_of_date")
+            and loan.get("latest_uva_as_of_date")
+        ):
+            try:
+                d_base = datetime.strptime(str(loan["baseline_as_of_date"]), "%Y-%m-%d")
+                d_latest = datetime.strptime(str(loan["latest_uva_as_of_date"]), "%Y-%m-%d")
+                elapsed_months = max(1.0, (d_latest - d_base).days / 30.0)
+                monthly_indexation = max(0.0, float(loan["ars_indexation_growth"]) / elapsed_months)
+            except ValueError:
+                monthly_indexation = 0.0
+
+        effective_monthly_drag = round(monthly_tna + monthly_indexation, 2)
+        next_payment = float(loan.get("estimated_next_payment_ars") or 0.0)
+        payment_or_drag = max(effective_monthly_drag, next_payment)
+        income_share_pct = (
+            round((payment_or_drag / latest_ars_income) * 100.0, 2)
+            if latest_ars_income > 0.0
+            else None
+        )
+        uva_alert = bool(loan.get("uva_leakage_alert"))
+        exceeds_income_share = (
+            income_share_pct is not None and income_share_pct >= float(uva_income_threshold_pct)
+        )
+
+        if uva_alert or exceeds_income_share or effective_monthly_drag > 0.0:
+            severity = "high" if (uva_alert or exceeds_income_share) else "medium"
+            monthly_imp = effective_monthly_drag if effective_monthly_drag > 0.0 else round(next_payment, 2)
+            reasons: list[str] = []
+            if uva_alert:
+                real_pct = loan.get("real_usd_change_pct")
+                reasons.append(
+                    f"UVA rose faster than USD MEP (+{real_pct}% real USD debt)"
+                    if real_pct is not None
+                    else "UVA rose faster than USD MEP"
+                )
+            if exceeds_income_share:
+                reasons.append(
+                    f"absorbs {income_share_pct}% of monthly ARS income (threshold {uva_income_threshold_pct}%)"
+                )
+            if not reasons:
+                reasons.append("ongoing TNA interest + UVA indexation drag")
+
+            all_signals.append(
+                _make_leakage_signal(
+                    signal_type="uva_drag",
+                    fingerprint=f"uva_drag:debt_{loan['id']}",
+                    severity=severity,
+                    title=f"UVA Loan Drag: {loan['name']}",
+                    summary=f"{loan['name']} ({loan['lender']}): {'; '.join(reasons)}.",
+                    monthly_impact=monthly_imp,
+                    annualized_impact=round(monthly_imp * 12.0, 2),
+                    currency="ARS",
+                    evidence={
+                        "debt_id": loan["id"],
+                        "name": loan["name"],
+                        "lender": loan["lender"],
+                        "principal_remaining_uva": loan["principal_remaining_uva"],
+                        "current_ars_principal": loan["current_ars_principal"],
+                        "monthly_tna_interest_ars": round(monthly_tna, 2),
+                        "monthly_indexation_ars": round(monthly_indexation, 2),
+                        "effective_monthly_drag_ars": effective_monthly_drag,
+                        "ars_indexation_growth": loan["ars_indexation_growth"],
+                        "uva_growth_pct": loan["uva_growth_pct"],
+                        "mep_growth_pct": loan["mep_growth_pct"],
+                        "real_usd_change": loan["real_usd_change"],
+                        "real_usd_change_pct": loan["real_usd_change_pct"],
+                        "uva_leakage_alert": uva_alert,
+                        "estimated_next_payment_ars": loan["estimated_next_payment_ars"],
+                        "income_share_pct": income_share_pct,
+                    },
+                    source_files=["manual_debt"],
+                    ack_map=ack_map,
+                    fx_ctx=fx_ctx,
+                )
+            )
+
+    # -----------------------------------------------------------------
+    # Single read-only scan of eligible non-transfer expenses for Signals 2..7
+    # -----------------------------------------------------------------
+    expense_rows = conn.execute(
+        f"""
+        SELECT id,
+               date,
+               close_date,
+               {BUDGET_MONTH_EXPR} AS budget_month,
+               description,
+               COALESCE(NULLIF(TRIM(normalized_merchant), ''), description) AS normalized_merchant,
+               amount,
+               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+               installment,
+               COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
+               COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
+               account_type,
+               bank,
+               source_file_id,
+               file_name,
+               notes
+        FROM transactions
+        WHERE COALESCE(flow_type, 'expense') = 'expense'
+          AND COALESCE(excluded_from_budget, 0) = 0
+          AND COALESCE(category, '') != 'Payment'
+          AND amount < 0
+        ORDER BY date ASC, id ASC
+        """
+    ).fetchall()
+
+    all_budget_months = sorted({str(r["budget_month"]) for r in expense_rows if r["budget_month"]})
+    latest_month = all_budget_months[-1] if all_budget_months else None
+    num_active_months = max(1, len(all_budget_months))
+
+    # -----------------------------------------------------------------
+    # Signals 2 & 3: Active Subscriptions (+ Stopped) & Price Creep
+    # -----------------------------------------------------------------
+    sub_groups: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in expense_rows:
+        desc = str(r["description"] or "")
+        norm_m = str(r["normalized_merchant"] or desc)
+        cat = str(r["category"])
+        b_month = str(r["budget_month"] or "")
+        if not b_month:
+            continue
+        if r["installment"] or _LEAKAGE_INSTALLMENT_RE.search(desc):
+            continue
+        if cat == "Taxes/Fees" or _FEES_INTEREST_FX_RE.search(desc) or _FEES_INTEREST_FX_RE.search(norm_m):
+            continue
+
+        m_slug = _slugify_key(norm_m)
+        curr = str(r["currency"])
+        grp = sub_groups.setdefault(
+            (m_slug, curr),
+            {
+                "display_merchant": norm_m,
+                "months": {},
+                "counts": {},
+                "categories": {},
+                "source_files": set(),
+            },
+        )
+        amt = abs(float(r["amount"]))
+        grp["months"][b_month] = round(grp["months"].get(b_month, 0.0) + amt, 2)
+        grp["counts"][b_month] = grp["counts"].get(b_month, 0) + 1
+        grp["categories"][cat] = grp["categories"].get(cat, 0) + 1
+        grp["source_files"].add(_resolve_source_file(r))
+
+    for (m_slug, curr), grp in sorted(sub_groups.items()):
+        months = sorted(grp["months"].keys())
+        if len(months) < 2 or latest_month is None:
+            continue
+
+        month_totals = grp["months"]
+        month_counts = grp["counts"]
+        display_merchant = grp["display_merchant"]
+        primary_category = sorted(
+            grp["categories"].keys(), key=lambda c: (-grp["categories"][c], c)
+        )[0]
+        last_seen = months[-1]
+        months_since_last = _month_diff(latest_month, last_seen)
+
+        # Trailing consecutive monthly streak (max 2 charges/month so daily kiosks are excluded)
+        streak_months: list[str] = []
+        if month_counts[last_seen] <= 2:
+            streak_months = [last_seen]
+            idx = len(months) - 1
+            while idx > 0:
+                prev_m = months[idx - 1]
+                curr_m = months[idx]
+                if _month_diff(curr_m, prev_m) == 1 and month_counts[prev_m] <= 2:
+                    streak_months.append(prev_m)
+                    idx -= 1
+                else:
+                    break
+            streak_months.reverse()
+
+        is_active_sub = len(streak_months) >= 2 and months_since_last <= 1
+        if is_active_sub:
+            latest_amount = round(month_totals[last_seen], 2)
+            annualized = round(latest_amount * 12.0, 2)
+            high_annual = (curr == "ARS" and annualized >= 120000.0) or (
+                curr == "USD" and annualized >= 120.0
+            )
+            severity = "medium" if (primary_category == "Streaming" or high_annual) else "low"
+            all_signals.append(
+                _make_leakage_signal(
+                    signal_type="active_subscription",
+                    fingerprint=f"active_subscription:{m_slug}:{curr}",
+                    severity=severity,
+                    title=f"Recurring Subscription: {display_merchant}",
+                    summary=(
+                        f"{display_merchant} billed for {len(streak_months)} consecutive months "
+                        f"at {curr} {latest_amount:,.2f}/mo ({curr} {annualized:,.2f}/yr)."
+                    ),
+                    monthly_impact=latest_amount,
+                    annualized_impact=annualized,
+                    currency=curr,
+                    evidence={
+                        "merchant": display_merchant,
+                        "category": primary_category,
+                        "streak_months": len(streak_months),
+                        "months": streak_months,
+                        "latest_month": last_seen,
+                        "latest_amount": latest_amount,
+                        "monthly_history": [
+                            {"month": m, "amount": month_totals[m]} for m in streak_months
+                        ],
+                    },
+                    source_files=grp["source_files"],
+                    ack_map=ack_map,
+                    fx_ctx=fx_ctx,
+                )
+            )
+        elif months_since_last >= 2:
+            # Check if merchant had any historical consecutive 2+ month subscription run
+            has_prior_streak = any(
+                _month_diff(months[i], months[i - 1]) == 1
+                and month_counts[months[i]] <= 2
+                and month_counts[months[i - 1]] <= 2
+                for i in range(1, len(months))
+            )
+            if has_prior_streak:
+                stopped_subscriptions.append({
+                    "merchant": display_merchant,
+                    "currency": curr,
+                    "category": primary_category,
+                    "last_month": last_seen,
+                    "last_amount": round(month_totals[last_seen], 2),
+                    "months_charged": len(months),
+                    "source_files": sorted(grp["source_files"]),
+                })
+
+        # Signal 3: Price Creep (>= 3 distinct recurring months, latest >= +15% vs prior baseline)
+        if len(months) >= 3 and max(month_counts[m] for m in months[-4:]) <= 2:
+            ordered_totals = [month_totals[m] for m in months]
+            prior_totals = ordered_totals[-4:-1]
+            baseline = sum(prior_totals) / len(prior_totals)
+            latest_val = ordered_totals[-1]
+            if baseline > 0.0 and ((latest_val - baseline) / baseline) >= 0.15:
+                pct_increase = round(((latest_val - baseline) / baseline) * 100.0, 2)
+                delta_monthly = round(latest_val - baseline, 2)
+                delta_annual = round(delta_monthly * 12.0, 2)
+                severity = "high" if pct_increase >= 25.0 else "medium"
+                all_signals.append(
+                    _make_leakage_signal(
+                        signal_type="price_creep",
+                        fingerprint=f"price_creep:{m_slug}:{curr}:{last_seen}",
+                        severity=severity,
+                        title=f"Price Creep: {display_merchant} (+{pct_increase:.1f}%)",
+                        summary=(
+                            f"{display_merchant} jumped {pct_increase:.1f}% to {curr} {latest_val:,.2f} "
+                            f"in {last_seen} vs baseline {curr} {baseline:,.2f}."
+                        ),
+                        monthly_impact=delta_monthly,
+                        annualized_impact=delta_annual,
+                        currency=curr,
+                        evidence={
+                            "merchant": display_merchant,
+                            "baseline_amount": round(baseline, 2),
+                            "latest_amount": round(latest_val, 2),
+                            "pct_increase": pct_increase,
+                            "months_history": [
+                                {"month": m, "amount": month_totals[m]} for m in months[-4:]
+                            ],
+                        },
+                        source_files=grp["source_files"],
+                        ack_map=ack_map,
+                        fx_ctx=fx_ctx,
+                    )
+                )
+
+    stopped_subscriptions.sort(key=lambda s: (s["last_month"], s["merchant"]), reverse=True)
+
+    # -----------------------------------------------------------------
+    # Signal 4: Potential Duplicate Charges (<= 48h / 2 calendar days)
+    # -----------------------------------------------------------------
+    dup_groups: dict[tuple[str, float, str], list[sqlite3.Row]] = {}
+    for r in expense_rows:
+        m_slug = _slugify_key(r["normalized_merchant"])
+        abs_amt = round(abs(float(r["amount"])), 2)
+        curr = str(r["currency"])
+        dup_groups.setdefault((m_slug, abs_amt, curr), []).append(r)
+
+    for (m_slug, abs_amt, curr), grp_rows in sorted(dup_groups.items()):
+        if len(grp_rows) < 2:
+            continue
+        grp_rows.sort(key=lambda row: (str(row["date"] or ""), int(row["id"])))
+        i = 0
+        while i + 1 < len(grp_rows):
+            r1 = grp_rows[i]
+            r2 = grp_rows[i + 1]
+            d1_str = str(r1["date"] or "")[:10]
+            d2_str = str(r2["date"] or "")[:10]
+            try:
+                d1 = datetime.strptime(d1_str, "%Y-%m-%d")
+                d2 = datetime.strptime(d2_str, "%Y-%m-%d")
+            except ValueError:
+                i += 1
+                continue
+            days_apart = abs((d2 - d1).days)
+            if days_apart <= 2:
+                display_merchant = str(r1["normalized_merchant"] or r1["description"])
+                s1 = _resolve_source_file(r1)
+                s2 = _resolve_source_file(r2)
+                all_signals.append(
+                    _make_leakage_signal(
+                        signal_type="duplicate_charge",
+                        fingerprint=f"duplicate_charge:{m_slug}:{curr}:{abs_amt:.2f}:{d1_str}:{d2_str}",
+                        severity="high",
+                        title=f"Possible Duplicate Charge: {display_merchant}",
+                        summary=(
+                            f"Two identical {curr} {abs_amt:,.2f} charges for {display_merchant} "
+                            f"within {days_apart} day(s) ({d1_str} and {d2_str})."
+                        ),
+                        monthly_impact=abs_amt,
+                        annualized_impact=abs_amt,
+                        currency=curr,
+                        evidence={
+                            "merchant": display_merchant,
+                            "days_apart": days_apart,
+                            "transactions": [
+                                {
+                                    "id": int(r1["id"]),
+                                    "date": d1_str,
+                                    "description": r1["description"],
+                                    "amount": abs_amt,
+                                    "source_file": s1,
+                                },
+                                {
+                                    "id": int(r2["id"]),
+                                    "date": d2_str,
+                                    "description": r2["description"],
+                                    "amount": abs_amt,
+                                    "source_file": s2,
+                                },
+                            ],
+                        },
+                        source_files=[s1, s2],
+                        ack_map=ack_map,
+                        fx_ctx=fx_ctx,
+                    )
+                )
+                i += 2
+            else:
+                i += 1
+
+    # -----------------------------------------------------------------
+    # Signal 5: Fees, Financing Interest & Argentina FX Tax Leakage
+    # -----------------------------------------------------------------
+    fx_tax_by_curr: dict[str, list[sqlite3.Row]] = {}
+    bank_fees_by_curr: dict[str, list[sqlite3.Row]] = {}
+    for r in expense_rows:
+        desc = str(r["description"] or "")
+        norm_m = str(r["normalized_merchant"] or desc)
+        cat = str(r["category"])
+        is_fx_tax = bool(_FX_TAX_PERCEPTION_RE.search(desc) or _FX_TAX_PERCEPTION_RE.search(norm_m))
+        is_fee_or_tax = is_fx_tax or cat == "Taxes/Fees" or bool(
+            _FEES_INTEREST_FX_RE.search(desc) or _FEES_INTEREST_FX_RE.search(norm_m)
+        )
+        if not is_fee_or_tax:
+            continue
+        curr = str(r["currency"])
+        if is_fx_tax:
+            fx_tax_by_curr.setdefault(curr, []).append(r)
+        else:
+            bank_fees_by_curr.setdefault(curr, []).append(r)
+
+    for curr, bucket_rows in sorted(fx_tax_by_curr.items()):
+        total = round(sum(abs(float(r["amount"])) for r in bucket_rows), 2)
+        if total <= 0.0:
+            continue
+        monthly_imp = round(total / num_active_months, 2)
+        annual_imp = round(monthly_imp * 12.0, 2)
+        top_items = sorted(bucket_rows, key=lambda r: abs(float(r["amount"])), reverse=True)[:8]
+        all_signals.append(
+            _make_leakage_signal(
+                signal_type="fees_fx_tax",
+                fingerprint=f"fees_fx_tax:fx_tax:{curr}",
+                severity="high",
+                title=f"USD-on-ARS FX Tax Perceptions ({curr})",
+                summary=(
+                    f"Detected {len(bucket_rows)} FX tax perception charge(s) totaling {curr} {total:,.2f}. "
+                    "Paying USD credit card balances directly with MEP dollars avoids these USD-on-ARS tax perceptions."
+                ),
+                monthly_impact=monthly_imp,
+                annualized_impact=annual_imp,
+                currency=curr,
+                evidence={
+                    "subtype": "fx_tax_perception",
+                    "count": len(bucket_rows),
+                    "total": total,
+                    "months_observed": num_active_months,
+                    "items": [
+                        {
+                            "id": int(r["id"]),
+                            "date": r["date"],
+                            "description": r["description"],
+                            "amount": round(abs(float(r["amount"])), 2),
+                            "source_file": _resolve_source_file(r),
+                        }
+                        for r in top_items
+                    ],
+                },
+                source_files=[_resolve_source_file(r) for r in bucket_rows],
+                ack_map=ack_map,
+                fx_ctx=fx_ctx,
+            )
+        )
+
+    for curr, bucket_rows in sorted(bank_fees_by_curr.items()):
+        total = round(sum(abs(float(r["amount"])) for r in bucket_rows), 2)
+        if total <= 0.0:
+            continue
+        monthly_imp = round(total / num_active_months, 2)
+        annual_imp = round(monthly_imp * 12.0, 2)
+        top_items = sorted(bucket_rows, key=lambda r: abs(float(r["amount"])), reverse=True)[:8]
+        all_signals.append(
+            _make_leakage_signal(
+                signal_type="fees_fx_tax",
+                fingerprint=f"fees_fx_tax:fees_interest:{curr}",
+                severity="medium",
+                title=f"Bank/Card Fees & Financing Interest ({curr})",
+                summary=(
+                    f"Detected {len(bucket_rows)} bank/card fee, stamp tax, or financing interest "
+                    f"charge(s) totaling {curr} {total:,.2f} ({curr} {monthly_imp:,.2f}/mo avg)."
+                ),
+                monthly_impact=monthly_imp,
+                annualized_impact=annual_imp,
+                currency=curr,
+                evidence={
+                    "subtype": "bank_fees_interest",
+                    "count": len(bucket_rows),
+                    "total": total,
+                    "months_observed": num_active_months,
+                    "items": [
+                        {
+                            "id": int(r["id"]),
+                            "date": r["date"],
+                            "description": r["description"],
+                            "amount": round(abs(float(r["amount"])), 2),
+                            "source_file": _resolve_source_file(r),
+                        }
+                        for r in top_items
+                    ],
+                },
+                source_files=[_resolve_source_file(r) for r in bucket_rows],
+                ack_map=ack_map,
+                fx_ctx=fx_ctx,
+            )
+        )
+
+    # -----------------------------------------------------------------
+    # Signal 6: Uncategorized Blind Spots (with local vector category suggestions)
+    # -----------------------------------------------------------------
+    uncat_by_curr: dict[str, list[sqlite3.Row]] = {}
+    for r in expense_rows:
+        if str(r["category"]) == "Other/Uncategorized":
+            uncat_by_curr.setdefault(str(r["currency"]), []).append(r)
+
+    for curr, uncat_rows in sorted(uncat_by_curr.items()):
+        total = round(sum(abs(float(r["amount"])) for r in uncat_rows), 2)
+        if total <= 0.0:
+            continue
+        monthly_imp = round(total / num_active_months, 2)
+        annual_imp = round(monthly_imp * 12.0, 2)
+        top_rows = sorted(uncat_rows, key=lambda r: abs(float(r["amount"])), reverse=True)[:5]
+        top_items = [
+            {
+                "id": int(r["id"]),
+                "date": r["date"],
+                "description": r["description"],
+                "normalized_merchant": r["normalized_merchant"],
+                "amount": round(abs(float(r["amount"])), 2),
+                "source_file": _resolve_source_file(r),
+                "suggested_category": suggest_category_for_transaction(conn, dict(r)),
+            }
+            for r in top_rows
+        ]
+        all_signals.append(
+            _make_leakage_signal(
+                signal_type="uncategorized_blind_spot",
+                fingerprint=f"uncategorized_blind_spot:{curr}",
+                severity="medium" if len(uncat_rows) >= 3 else "low",
+                title=f"Uncategorized Spending Blind Spot ({curr})",
+                summary=(
+                    f"{len(uncat_rows)} uncategorized expense(s) totaling {curr} {total:,.2f} "
+                    "lack a category rule or manual classification."
+                ),
+                monthly_impact=monthly_imp,
+                annualized_impact=annual_imp,
+                currency=curr,
+                evidence={
+                    "transaction_count": len(uncat_rows),
+                    "total_amount": total,
+                    "top_items": top_items,
+                },
+                source_files=[_resolve_source_file(r) for r in uncat_rows],
+                ack_map=ack_map,
+                fx_ctx=fx_ctx,
+            )
+        )
+
+    # -----------------------------------------------------------------
+    # Signal 7: Annualized Gastos Hormiga (top 5 frequent low-ticket discretionary)
+    # -----------------------------------------------------------------
+    hormiga_groups: dict[tuple[str, str], list[sqlite3.Row]] = {}
+    for r in expense_rows:
+        curr = str(r["currency"])
+        threshold = _GASTOS_HORMIGA_THRESHOLDS.get(curr)
+        if threshold is None:
+            continue
+        abs_amt = abs(float(r["amount"]))
+        if abs_amt > threshold:
+            continue
+        desc = str(r["description"] or "")
+        norm_m = str(r["normalized_merchant"] or desc)
+        cat = str(r["category"])
+        matches_hormiga = (
+            cat in ("Food Delivery", "Leisure")
+            or bool(_GASTOS_HORMIGA_RE.search(desc))
+            or bool(_GASTOS_HORMIGA_RE.search(norm_m))
+        )
+        if not matches_hormiga:
+            continue
+        m_slug = _slugify_key(norm_m)
+        hormiga_groups.setdefault((m_slug, curr), []).append(r)
+
+    hormiga_candidates: list[dict[str, Any]] = []
+    for (m_slug, curr), grp_rows in hormiga_groups.items():
+        if len(grp_rows) < 3:
+            continue
+        total_spend = round(sum(abs(float(r["amount"])) for r in grp_rows), 2)
+        count = len(grp_rows)
+        avg_ticket = round(total_spend / count, 2)
+        months_obs = len({str(r["budget_month"]) for r in grp_rows if r["budget_month"]})
+        monthly_imp = round(total_spend / num_active_months, 2)
+        annual_imp = round(monthly_imp * 12.0, 2)
+        display_merchant = str(grp_rows[0]["normalized_merchant"] or grp_rows[0]["description"])
+        hormiga_candidates.append(
+            _make_leakage_signal(
+                signal_type="gastos_hormiga",
+                fingerprint=f"gastos_hormiga:{m_slug}:{curr}",
+                severity="medium" if count >= 6 else "low",
+                title=f"Gastos Hormiga: {display_merchant} ({count}x)",
+                summary=(
+                    f"{count} small-ticket purchases at {display_merchant} averaging "
+                    f"{curr} {avg_ticket:,.2f} add up to {curr} {annual_imp:,.2f}/yr."
+                ),
+                monthly_impact=monthly_imp,
+                annualized_impact=annual_imp,
+                currency=curr,
+                evidence={
+                    "merchant": display_merchant,
+                    "count": count,
+                    "avg_ticket": avg_ticket,
+                    "total_spend": total_spend,
+                    "months_observed": months_obs,
+                },
+                source_files=[_resolve_source_file(r) for r in grp_rows],
+                ack_map=ack_map,
+                fx_ctx=fx_ctx,
+            )
+        )
+
+    hormiga_candidates.sort(
+        key=lambda s: (
+            -(
+                s["converted_annualized_impact"]
+                if s["converted_annualized_impact"] is not None
+                else s["annualized_impact"]
+            ),
+            s["fingerprint"],
+        )
+    )
+    all_signals.extend(hormiga_candidates[:5])
+
+    # -----------------------------------------------------------------
+    # Partition Active vs Acknowledged, Sort, and Summarize
+    # -----------------------------------------------------------------
+    def _signal_sort_key(sig: dict[str, Any]) -> tuple[int, float, str]:
+        impact = (
+            sig["converted_annualized_impact"]
+            if sig["converted_annualized_impact"] is not None
+            else sig["annualized_impact"]
+        )
+        return (_SEVERITY_RANK.get(sig["severity"], 9), -float(impact), sig["fingerprint"])
+
+    active_alerts = sorted(
+        (s for s in all_signals if s["acknowledgment"] is None),
+        key=_signal_sort_key,
+    )
+    acknowledged_alerts = sorted(
+        (s for s in all_signals if s["acknowledgment"] is not None),
+        key=_signal_sort_key,
+    )
+
+    monthly_by_curr: dict[str, float] = {}
+    annualized_by_curr: dict[str, float] = {}
+    counts_by_severity = {"high": 0, "medium": 0, "low": 0}
+    counts_by_type: dict[str, int] = {}
+
+    for sig in active_alerts:
+        curr = sig["currency"]
+        monthly_by_curr[curr] = round(monthly_by_curr.get(curr, 0.0) + sig["monthly_impact"], 2)
+        annualized_by_curr[curr] = round(
+            annualized_by_curr.get(curr, 0.0) + sig["annualized_impact"], 2
+        )
+        sev = sig["severity"]
+        if sev in counts_by_severity:
+            counts_by_severity[sev] += 1
+        s_type = sig["signal_type"]
+        counts_by_type[s_type] = counts_by_type.get(s_type, 0) + 1
+
+    summary: dict[str, Any] = {
+        "active_count": len(active_alerts),
+        "acknowledged_count": len(acknowledged_alerts),
+        "counts_by_severity": counts_by_severity,
+        "counts_by_type": counts_by_type,
+        "monthly_by_currency": {k: v for k, v in sorted(monthly_by_curr.items())},
+        "annualized_by_currency": {k: v for k, v in sorted(annualized_by_curr.items())},
+    }
+    if fx_ctx["mode"] == "converted" and fx_ctx["currency"] and fx_ctx["fx_applied"]:
+        target = fx_ctx["currency"]
+        rate = fx_ctx["fx_applied"]["rate"]
+        summary["currency"] = target
+        summary["monthly_total"] = round(
+            sum(convert_amount(val, curr, target, rate) for curr, val in monthly_by_curr.items()),
+            2,
+        )
+        summary["annualized_total"] = round(
+            sum(
+                convert_amount(val, curr, target, rate)
+                for curr, val in annualized_by_curr.items()
+            ),
+            2,
+        )
+
+    return {
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "summary": summary,
+        "alerts": active_alerts,
+        "acknowledged_alerts": acknowledged_alerts if include_acknowledged else [],
+        "stopped_subscriptions": stopped_subscriptions,
     }
 
 

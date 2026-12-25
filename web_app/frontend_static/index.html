@@ -231,7 +231,8 @@
 
     .app-container.panel-expanded .chart-area,
     .app-container.panel-expanded .triage-area,
-    .app-container.panel-expanded .debt-area {
+    .app-container.panel-expanded .debt-area,
+    .app-container.panel-expanded .leakage-area {
       margin-right: var(--panel-width);
     }
 
@@ -2297,6 +2298,338 @@
       padding: 8px 10px;
     }
 
+    /* ==========================================================================
+       MONEY LEAKAGE RADAR & LOCAL SEMANTIC SEARCH (INT-006)
+       ========================================================================== */
+    .leakage-area {
+      flex: 1;
+      height: 100%;
+      overflow-y: auto;
+      padding: 18px 20px 28px;
+      margin-right: var(--tab-width);
+      transition: margin-right var(--transition-speed) ease;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .leakage-filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--color-bg);
+    }
+
+    .leakage-filter-pills {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .leak-filter-btn {
+      font-family: var(--font-family);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--color-border);
+      background-color: var(--color-bg);
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .leak-filter-btn:hover {
+      border-color: var(--color-primary);
+      color: var(--color-primary);
+    }
+
+    .leak-filter-btn.active {
+      background-color: var(--color-primary);
+      border-color: var(--color-primary);
+      color: #FFFFFF;
+    }
+
+    .leakage-cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .leakage-card {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-left: 4px solid var(--color-primary);
+      border-radius: var(--border-radius-md);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .leakage-card.sev-high {
+      border-left-color: #C0564B;
+    }
+
+    .leakage-card.sev-medium {
+      border-left-color: #D97706;
+    }
+
+    .leakage-card.sev-low {
+      border-left-color: var(--color-secondary);
+    }
+
+    .leakage-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .leakage-badges {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .severity-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+    }
+
+    .severity-pill.high {
+      background-color: #FCEEEE;
+      color: #C0564B;
+    }
+
+    .severity-pill.medium {
+      background-color: #FEF3C7;
+      color: #B45309;
+    }
+
+    .severity-pill.low {
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+    }
+
+    .leakage-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--color-primary);
+      line-height: 1.3;
+    }
+
+    .leakage-summary {
+      font-size: 12px;
+      color: var(--color-text-secondary);
+      line-height: 1.45;
+    }
+
+    .leakage-impact-box {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 9px 11px;
+    }
+
+    .leakage-impact-label {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+      color: var(--color-text-secondary);
+      margin-bottom: 2px;
+    }
+
+    .leakage-impact-val {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--color-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .leakage-impact-conv {
+      font-size: 10px;
+      color: var(--color-secondary);
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+
+    .leakage-evidence-box {
+      font-size: 11px;
+      color: var(--color-text-primary);
+      background-color: #FAFBFD;
+      border: 1px dashed var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 8px 10px;
+      line-height: 1.45;
+    }
+
+    .leakage-card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-top: 8px;
+      border-top: 1px solid var(--color-bg);
+    }
+
+    .leakage-sources {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    .leakage-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .btn-xs {
+      font-family: var(--font-family);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: var(--border-radius-sm);
+      border: 1px solid var(--color-border);
+      background-color: var(--color-surface);
+      color: var(--color-primary);
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .btn-xs:hover:not(:disabled) {
+      background-color: var(--color-bg);
+      border-color: var(--color-primary);
+    }
+
+    .btn-xs.resolve {
+      color: var(--color-secondary);
+      border-color: rgba(62, 124, 116, 0.35);
+    }
+
+    .btn-xs.resolve:hover:not(:disabled) {
+      background-color: var(--color-secondary-tint);
+      border-color: var(--color-secondary);
+    }
+
+    .btn-xs.dismiss {
+      color: var(--color-text-secondary);
+    }
+
+    .btn-xs:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    /* Semantic Search Card (INT-006) */
+    .semantic-search-controls {
+      display: grid;
+      grid-template-columns: minmax(220px, 1fr) 150px 110px auto auto;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .search-chips-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--color-text-secondary);
+    }
+
+    .search-chip-btn {
+      font-family: var(--font-family);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--color-border);
+      background-color: var(--color-bg);
+      color: var(--color-primary);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .search-chip-btn:hover {
+      border-color: var(--color-secondary);
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+    }
+
+    .semantic-results-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--color-border);
+    }
+
+    .semantic-results-panel.visible {
+      display: flex;
+    }
+
+    .semantic-summary-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      background-color: var(--color-bg);
+      border: 1px solid var(--color-border);
+      border-radius: var(--border-radius-sm);
+      padding: 9px 12px;
+      font-size: 12px;
+    }
+
+    .semantic-engine-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background-color: var(--color-secondary-tint);
+      color: var(--color-secondary);
+      border: 1px solid rgba(62, 124, 116, 0.25);
+    }
+
+    .sim-score-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background-color: #E8EEF5;
+      color: var(--color-primary);
+    }
+
     /* Mobile Overlay Breakpoint (<900px) */
     @media (max-width: 900px) {
       .header-bar {
@@ -2312,7 +2645,8 @@
 
       .app-container.panel-expanded .chart-area,
       .app-container.panel-expanded .triage-area,
-      .app-container.panel-expanded .debt-area {
+      .app-container.panel-expanded .debt-area,
+      .app-container.panel-expanded .leakage-area {
         margin-right: var(--tab-width);
       }
 
@@ -2332,7 +2666,10 @@
       .uva-metrics-grid,
       .uva-indexation-stats,
       .nw-accounts-grid,
-      .checkin-row {
+      .checkin-row,
+      .leakage-cards-grid,
+      .leakage-impact-box,
+      .semantic-search-controls {
         grid-template-columns: 1fr;
       }
 
@@ -2377,6 +2714,10 @@
       <nav class="nav-tabs" role="tablist" aria-label="Primary Views">
         <button id="navDashboardBtn" class="nav-tab active" role="tab" aria-selected="true" onclick="switchView('dashboard')">
           Overview &amp; Budget
+        </button>
+        <button id="navLeakageBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('leakage')">
+          Money Leakage
+          <span id="leakageTabBadge" class="nav-badge zero" title="Active leakage alerts">0</span>
         </button>
         <button id="navDebtBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('debt')">
           Debt &amp; Net Worth
@@ -2513,6 +2854,121 @@
       <section class="chart-card full-width">
         <div class="chart-title">Installments Over Time (Billed vs. Projected Upcoming)</div>
         <div id="installmentsChart" class="chart-wrapper"></div>
+      </section>
+
+    </main>
+
+    <!-- Money Leakage Radar Workspace (INT-006) -->
+    <main id="leakageView" class="leakage-area" style="display: none;">
+
+      <!-- Leakage KPI Strip -->
+      <section id="leakageKpiStrip" class="kpi-strip" aria-label="Money Leakage Summary">
+        <article class="kpi-card">
+          <div class="kpi-label">Active Alerts</div>
+          <div class="kpi-value-stack">
+            <div id="leakageKpiActiveCount" class="kpi-value">0</div>
+          </div>
+          <div id="leakageKpiActiveSub" class="kpi-sub">0 high · 0 medium · 0 low</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Est. Monthly Leakage</div>
+          <div id="leakageKpiMonthly" class="kpi-value-stack">
+            <div class="kpi-value">ARS 0.00</div>
+          </div>
+          <div id="leakageKpiMonthlySub" class="kpi-sub">Active unacknowledged signals</div>
+        </article>
+
+        <article class="kpi-card debt-accent-card">
+          <div class="kpi-label">Est. Annualized Impact</div>
+          <div id="leakageKpiAnnualized" class="kpi-value-stack">
+            <div class="kpi-value">ARS 0.00</div>
+          </div>
+          <div id="leakageKpiAnnualizedSub" class="kpi-sub">12-month projected burn</div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-label">Acknowledged / Resolved</div>
+          <div class="kpi-value-stack">
+            <div id="leakageKpiAckCount" class="kpi-value positive">0</div>
+          </div>
+          <div id="leakageKpiAckSub" class="kpi-sub">Dismissed, expected, or resolved</div>
+        </article>
+      </section>
+
+      <!-- Proactive Radar Header & Filter Strip -->
+      <section class="debt-section">
+        <div class="debt-section-header" style="border-bottom: none; padding-bottom: 0;">
+          <div class="triage-heading">
+            <h1>Proactive Money Leakage Radar</h1>
+            <p>Deterministic SQL + local sqlite-vec merchant analysis across accounts, cards &amp; UVA loans · Zero paid APIs (INV-09).</p>
+          </div>
+          <div class="debt-section-actions">
+            <span id="leakageFeedbackPill" class="triage-status-pill" aria-live="polite"></span>
+            <button type="button" class="btn-secondary" onclick="fetchAndRenderLeakage()">Refresh</button>
+          </div>
+        </div>
+
+        <div class="leakage-filter-bar">
+          <div id="leakageFilterStrip" class="leakage-filter-pills" role="group" aria-label="Filter leakage signals">
+            <button type="button" class="leak-filter-btn active" data-signal="all" onclick="setLeakageSignalFilter('all')">All</button>
+            <button type="button" class="leak-filter-btn" data-signal="uva_drag" onclick="setLeakageSignalFilter('uva_drag')">UVA Drag</button>
+            <button type="button" class="leak-filter-btn" data-signal="active_subscription" onclick="setLeakageSignalFilter('active_subscription')">Subscriptions</button>
+            <button type="button" class="leak-filter-btn" data-signal="price_creep" onclick="setLeakageSignalFilter('price_creep')">Price Creep</button>
+            <button type="button" class="leak-filter-btn" data-signal="duplicate_charge" onclick="setLeakageSignalFilter('duplicate_charge')">Duplicates</button>
+            <button type="button" class="leak-filter-btn" data-signal="fees_fx_tax" onclick="setLeakageSignalFilter('fees_fx_tax')">Fees &amp; FX Tax</button>
+            <button type="button" class="leak-filter-btn" data-signal="uncategorized_blind_spot" onclick="setLeakageSignalFilter('uncategorized_blind_spot')">Uncategorized</button>
+            <button type="button" class="leak-filter-btn" data-signal="gastos_hormiga" onclick="setLeakageSignalFilter('gastos_hormiga')">Gastos Hormiga</button>
+          </div>
+
+          <label class="checkbox-label">
+            <input id="toggleShowAcknowledged" type="checkbox" onchange="handleToggleShowAcknowledged()" />
+            Show dismissed &amp; expected
+          </label>
+        </div>
+
+        <div id="leakageCardsContainer" class="leakage-cards-grid">
+          <div class="budget-empty-note" style="grid-column: 1 / -1;">Loading money leakage signals...</div>
+        </div>
+      </section>
+
+      <!-- Stopped Subscriptions Section -->
+      <section id="stoppedSubscriptionsSection" class="debt-section" style="display: none;">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">
+              Stopped Recurring Subscriptions
+              <span id="stoppedSubsCountPill" class="section-count-pill">0</span>
+            </span>
+          </div>
+        </div>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Merchant</th>
+                <th>Last Billed</th>
+                <th>Months Active</th>
+                <th>Last Amount</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody id="stoppedSubscriptionsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Acknowledged / Dismissed Alerts Section -->
+      <section id="acknowledgedLeakageSection" class="debt-section" style="display: none;">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">
+              Acknowledged &amp; Dismissed Alerts
+              <span id="acknowledgedAlertsCountPill" class="section-count-pill">0</span>
+            </span>
+          </div>
+        </div>
+        <div id="acknowledgedAlertsContainer" class="standard-loans-list"></div>
       </section>
 
     </main>
@@ -2711,6 +3167,42 @@
           <button type="button" class="btn-secondary" onclick="loadTriageAndRules()">Refresh</button>
           <button type="button" id="applyRulesNowBtn" class="btn-teal" onclick="applyRulesNow()">Apply Rules Now</button>
         </div>
+      </section>
+
+      <!-- Local Semantic Search Card (INT-006) -->
+      <section id="semanticSearchSection" class="triage-card-section">
+        <div class="section-header-row">
+          <div>
+            <div class="section-title">
+              Local Semantic Search
+              <span class="semantic-engine-pill">sqlite-vec · 0 external API calls</span>
+            </div>
+            <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px;">
+              100% free &amp; local sqlite-vec search · 0 external API calls — searches merchants, raw descriptions, categories &amp; notes with deterministic SQL totals.
+            </div>
+          </div>
+          <div class="search-chips-row">
+            <span>Quick try:</span>
+            <button type="button" class="search-chip-btn" onclick="runQuickSemanticSearch('coffee')">coffee</button>
+            <button type="button" class="search-chip-btn" onclick="runQuickSemanticSearch('taxes')">taxes</button>
+            <button type="button" class="search-chip-btn" onclick="runQuickSemanticSearch('transfer')">transfer</button>
+            <button type="button" class="search-chip-btn" onclick="runQuickSemanticSearch('supermarket')">supermarket</button>
+          </div>
+        </div>
+
+        <div class="semantic-search-controls">
+          <input id="semanticSearchInput" class="form-input" type="text" placeholder="Search semantically (e.g. 'coffee', 'taxes', 'streaming', 'pharmacy')..." onkeydown="if (event.key === 'Enter') { event.preventDefault(); runSemanticSearch(); }" />
+          <input id="semanticSearchMonth" class="form-input" type="month" title="Optional month filter (YYYY-MM)" aria-label="Filter by month" />
+          <select id="semanticSearchCurrency" class="form-select" aria-label="Filter by currency">
+            <option value="">All Currencies</option>
+            <option value="ARS">ARS</option>
+            <option value="USD">USD</option>
+          </select>
+          <button id="semanticSearchBtn" type="button" class="btn-primary" onclick="runSemanticSearch()">Search</button>
+          <button id="clearSemanticSearchBtn" type="button" class="btn-secondary" onclick="clearSemanticSearch()">Clear</button>
+        </div>
+
+        <div id="semanticSearchResults" class="semantic-results-panel" aria-live="polite"></div>
       </section>
 
       <!-- Uncategorized Transactions Queue -->
@@ -3492,6 +3984,11 @@
     let netWorthData = null;
     let recentSnapshotsList = [];
 
+    // Money Leakage & Local Semantic Search State (INT-006)
+    let leakageData = null;
+    let activeLeakageSignalFilter = 'all';
+    let showAcknowledgedLeakage = false;
+
     // Triage & Rules State (INT-001)
     let uncategorizedTransactions = [];
     let categoryRules = [];
@@ -3612,12 +4109,13 @@
         }
       });
 
-      // Fetch live data from backend SQL queries, budget overview, triage badge count, and manual rates
+      // Fetch live data from backend SQL queries, budget overview, leakage count, triage badge count, and manual rates
       setAppStatus('loading', 'Loading charts...');
       updateCurrencyToggleUI();
       updateAccountScopeUI();
       fetchAndRenderLiveCharts();
       fetchAndRenderBudget({ silent: true });
+      fetchAndRenderLeakage({ silent: true });
       loadTriageAndRules({ silent: true });
       loadRatesData({ silent: true });
       setupDragAndDrop();
@@ -4196,21 +4694,24 @@
     // CROSS-FILTER & VIEW SWITCHER MANAGEMENT
     // ==========================================================================
     function switchView(view) {
-      if (view === 'triage' || view === 'debt') {
+      if (view === 'triage' || view === 'debt' || view === 'leakage') {
         activeView = view;
       } else {
         activeView = 'dashboard';
       }
 
       const dashboardEl = document.getElementById('dashboardView');
+      const leakageEl = document.getElementById('leakageView');
       const debtEl = document.getElementById('debtView');
       const triageEl = document.getElementById('triageView');
       const dashBtn = document.getElementById('navDashboardBtn');
+      const leakageBtn = document.getElementById('navLeakageBtn');
       const debtBtn = document.getElementById('navDebtBtn');
       const triageBtn = document.getElementById('navTriageBtn');
 
       const panels = [
         [dashboardEl, dashBtn, activeView === 'dashboard', 'grid'],
+        [leakageEl, leakageBtn, activeView === 'leakage', 'flex'],
         [debtEl, debtBtn, activeView === 'debt', 'flex'],
         [triageEl, triageBtn, activeView === 'triage', 'flex']
       ];
@@ -4225,6 +4726,8 @@
 
       if (activeView === 'triage') {
         loadTriageAndRules();
+      } else if (activeView === 'leakage') {
+        fetchAndRenderLeakage();
       } else if (activeView === 'debt') {
         fetchAndRenderNetWorth();
         fetchAndRenderDebt({ silent: true });
@@ -4426,6 +4929,7 @@
           }
           fetchAndRenderLiveCharts();
           fetchAndRenderBudget({ silent: true });
+          fetchAndRenderLeakage({ silent: true });
           loadTriageAndRules({ silent: true });
           if (activeView === 'debt' || debtSummaryData || netWorthData) {
             fetchAndRenderDebt({ silent: true });
@@ -4489,6 +4993,7 @@
           }
           if (res.action === 'processed') {
             fetchAndRenderBudget({ silent: true });
+            fetchAndRenderLeakage({ silent: true });
             loadTriageAndRules({ silent: true });
             if (activeView === 'debt' || debtSummaryData || netWorthData) {
               fetchAndRenderDebt({ silent: true });
@@ -4928,7 +5433,8 @@
         }
         await Promise.all([
           loadTriageAndRules({ silent: true }),
-          fetchAndRenderBudget({ silent: true })
+          fetchAndRenderBudget({ silent: true }),
+          fetchAndRenderLeakage({ silent: true })
         ]);
       } catch (err) {
         if (errorEl) {
@@ -5171,6 +5677,7 @@
       updateCurrencyToggleUI();
       fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope);
       fetchAndRenderBudget({ silent: true });
+      fetchAndRenderLeakage({ silent: true });
       if (activeView === 'debt' || debtSummaryData || netWorthData) {
         fetchAndRenderDebt({ silent: true });
         fetchAndRenderNetWorth({ silent: true });
@@ -5419,6 +5926,7 @@
             fetchAndRenderNetWorth({ silent: true })
           ]);
         }
+        await fetchAndRenderLeakage({ silent: true });
       } catch (err) {
         showInlineFeedback('fxRateFeedback', err.message || 'Could not save FX rate.', true);
         setAppStatus('error', 'FX save failed');
@@ -5457,6 +5965,7 @@
             fetchAndRenderNetWorth({ silent: true })
           ]);
         }
+        await fetchAndRenderLeakage({ silent: true });
       } catch (err) {
         showInlineFeedback('fxRateFeedback', err.message || 'Delete failed.', true);
         setAppStatus('error', 'Delete failed');
@@ -5515,6 +6024,7 @@
             fetchAndRenderNetWorth({ silent: true })
           ]);
         }
+        await fetchAndRenderLeakage({ silent: true });
       } catch (err) {
         showInlineFeedback('uvaRateFeedback', err.message || 'Could not save UVA rate.', true);
         setAppStatus('error', 'UVA save failed');
@@ -5547,6 +6057,7 @@
             fetchAndRenderNetWorth({ silent: true })
           ]);
         }
+        await fetchAndRenderLeakage({ silent: true });
       } catch (err) {
         showInlineFeedback('uvaRateFeedback', err.message || 'Delete failed.', true);
         setAppStatus('error', 'Delete failed');
@@ -7787,6 +8298,578 @@
         setAppStatus('error', 'Delete failed');
         if (btnEl) btnEl.disabled = false;
       }
+    }
+
+    // ==========================================================================
+    // PROACTIVE MONEY LEAKAGE RADAR & LOCAL SEMANTIC SEARCH (INT-006)
+    // ==========================================================================
+    const LEAKAGE_SIGNAL_LABELS = {
+      uva_drag: 'UVA Drag',
+      active_subscription: 'Subscription',
+      price_creep: 'Price Creep',
+      duplicate_charge: 'Duplicate Charge',
+      fees_fx_tax: 'Fees & FX Tax',
+      uncategorized_blind_spot: 'Uncategorized',
+      gastos_hormiga: 'Gastos Hormiga'
+    };
+
+    const LEAKAGE_STATUS_LABELS = {
+      dismissed: 'Dismissed',
+      expected: 'Expected',
+      resolved: 'Resolved'
+    };
+
+    function formatLeakageSignalLabel(signalType) {
+      return LEAKAGE_SIGNAL_LABELS[signalType] || String(signalType || 'Signal').replace(/_/g, ' ');
+    }
+
+    function isPdfSourceName(src) {
+      const s = String(src || '').trim().toLowerCase();
+      if (!s || s === 'manual' || s === 'manual_debt' || s === 'manual_entry') return false;
+      return s.endsWith('.pdf');
+    }
+
+    function renderSourceCitationMarkup(sourceFiles) {
+      const files = Array.isArray(sourceFiles) ? [...new Set(sourceFiles.filter(Boolean))] : [];
+      if (!files.length) return '<span style="color: var(--color-text-secondary);">No source cited</span>';
+      return files.slice(0, 6).map(src => {
+        if (isPdfSourceName(src)) {
+          return `<a class="triage-pdf-link" href="/api/source_pdf?name=${encodeURIComponent(src)}" target="_blank" rel="noopener" title="Open source statement PDF">${escapeHtml(src)}</a>`;
+        }
+        return `<span class="rule-pill">${escapeHtml(src)}</span>`;
+      }).join(' ');
+    }
+
+    function renderByCurrencyStackHtml(byCurrencyObj, convertedTotal, convertedCurrency, isConvertedMode) {
+      if (isConvertedMode && convertedCurrency && convertedTotal != null && Number.isFinite(Number(convertedTotal))) {
+        return `<div class="kpi-value">${escapeHtml(formatCurrencyScalar(convertedTotal, convertedCurrency))}</div>`;
+      }
+      const map = (byCurrencyObj && typeof byCurrencyObj === 'object') ? byCurrencyObj : {};
+      const keys = Object.keys(map).filter(k => Number(map[k]) > 0).sort((a, b) => {
+        const pref = ['ARS', 'USD'];
+        const iA = pref.indexOf(a);
+        const iB = pref.indexOf(b);
+        if (iA !== -1 && iB !== -1) return iA - iB;
+        if (iA !== -1) return -1;
+        if (iB !== -1) return 1;
+        return a.localeCompare(b);
+      });
+      if (!keys.length) {
+        return '<div class="kpi-value">ARS 0.00</div>';
+      }
+      return keys.map((curr, idx) => {
+        const cls = idx === 0 ? 'kpi-value' : 'kpi-value secondary-line';
+        return `<div class="${cls}">${escapeHtml(formatCurrencyScalar(map[curr], curr))}</div>`;
+      }).join('');
+    }
+
+    function updateLeakageTabBadge(count) {
+      const safeCount = Number.isFinite(count) ? Math.max(0, count) : 0;
+      const badge = document.getElementById('leakageTabBadge');
+      if (badge) {
+        badge.textContent = String(safeCount);
+        badge.classList.toggle('zero', safeCount === 0);
+      }
+    }
+
+    function setLeakageSignalFilter(signalType) {
+      activeLeakageSignalFilter = signalType || 'all';
+      const buttons = document.querySelectorAll('#leakageFilterStrip .leak-filter-btn');
+      buttons.forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.signal === activeLeakageSignalFilter);
+      });
+      renderLeakageAlertsGrid();
+    }
+
+    function handleToggleShowAcknowledged() {
+      const cb = document.getElementById('toggleShowAcknowledged');
+      showAcknowledgedLeakage = Boolean(cb && cb.checked);
+      fetchAndRenderLeakage();
+    }
+
+    async function fetchAndRenderLeakage(options = {}) {
+      const silent = Boolean(options.silent);
+      if (!silent) {
+        setAppStatus('loading', 'Scanning money leakage...');
+      }
+
+      const params = new URLSearchParams();
+      if (activeConvertTo) params.append('convert_to', activeConvertTo);
+      params.append('include_acknowledged', showAcknowledgedLeakage ? 'true' : 'false');
+      const url = `/api/leakage?${params.toString()}`;
+
+      try {
+        const res = await fetch(url);
+        if (res.ok) {
+          leakageData = await res.json();
+          renderLeakageView();
+          if (!silent) {
+            setAppStatus('idle', 'Ready');
+          }
+        } else if (!silent) {
+          setAppStatus('error', 'Failed to load leakage signals');
+        }
+      } catch (err) {
+        console.warn('Could not fetch /api/leakage:', err);
+        renderLeakageView();
+        if (!silent) {
+          setAppStatus('error', 'Leakage load failed');
+        }
+      }
+    }
+
+    function renderLeakageView() {
+      const summary = (leakageData && leakageData.summary) || {};
+      const activeCount = Number(summary.active_count || 0);
+      const ackCount = Number(summary.acknowledged_count || 0);
+      const sevCounts = summary.counts_by_severity || {};
+      const isConverted = Boolean(leakageData && leakageData.mode === 'converted' && leakageData.currency);
+
+      updateLeakageTabBadge(activeCount);
+
+      const activeCountEl = document.getElementById('leakageKpiActiveCount');
+      const activeSubEl = document.getElementById('leakageKpiActiveSub');
+      const monthlyEl = document.getElementById('leakageKpiMonthly');
+      const monthlySubEl = document.getElementById('leakageKpiMonthlySub');
+      const annualizedEl = document.getElementById('leakageKpiAnnualized');
+      const annualizedSubEl = document.getElementById('leakageKpiAnnualizedSub');
+      const ackCountEl = document.getElementById('leakageKpiAckCount');
+
+      if (activeCountEl) activeCountEl.textContent = String(activeCount);
+      if (activeSubEl) {
+        activeSubEl.textContent = `${sevCounts.high || 0} high · ${sevCounts.medium || 0} medium · ${sevCounts.low || 0} low`;
+      }
+      if (monthlyEl) {
+        monthlyEl.innerHTML = renderByCurrencyStackHtml(
+          summary.monthly_by_currency,
+          summary.monthly_total,
+          summary.currency,
+          isConverted
+        );
+      }
+      if (monthlySubEl) {
+        monthlySubEl.textContent = isConverted && leakageData.fx_applied
+          ? `Unified ${summary.currency} at MEP $${formatRateNumber(leakageData.fx_applied.rate)}`
+          : 'Native per-currency active leakage';
+      }
+      if (annualizedEl) {
+        annualizedEl.innerHTML = renderByCurrencyStackHtml(
+          summary.annualized_by_currency,
+          summary.annualized_total,
+          summary.currency,
+          isConverted
+        );
+      }
+      if (annualizedSubEl) {
+        annualizedSubEl.textContent = isConverted ? `12-month projected burn (${summary.currency})` : '12-month projected burn (native)';
+      }
+      if (ackCountEl) ackCountEl.textContent = String(ackCount);
+
+      renderLeakageAlertsGrid();
+      renderStoppedSubscriptions();
+      renderAcknowledgedLeakageList();
+    }
+
+    function renderLeakageEvidenceHtml(alert) {
+      const ev = (alert && alert.evidence && typeof alert.evidence === 'object') ? alert.evidence : {};
+      const type = alert.signal_type || '';
+      const curr = alert.currency || 'ARS';
+      const bits = [];
+
+      if (type === 'price_creep') {
+        if (ev.baseline_avg != null && ev.latest_amount != null) {
+          bits.push(`Baseline avg: <b>${escapeHtml(formatCurrencyScalar(ev.baseline_avg, curr))}</b> &rarr; Latest: <b>${escapeHtml(formatCurrencyScalar(ev.latest_amount, curr))}</b>`);
+        }
+        if (ev.pct_increase != null) {
+          bits.push(`Increase: <b>+${escapeHtml(Number(ev.pct_increase).toFixed(1))}%</b>`);
+        }
+        if (ev.latest_month) {
+          bits.push(`Latest month: <b>${escapeHtml(ev.latest_month)}</b>`);
+        }
+      } else if (type === 'duplicate_charge') {
+        if (Array.isArray(ev.dates) && ev.dates.length) {
+          bits.push(`Dates: <b>${escapeHtml(ev.dates.join(', '))}</b>`);
+        }
+        if (ev.occurrence_count != null) {
+          bits.push(`Charges: <b>${escapeHtml(ev.occurrence_count)}&times;</b>`);
+        }
+        if (ev.hours_apart != null) {
+          bits.push(`Gap: <b>${escapeHtml(ev.hours_apart)}h apart</b>`);
+        }
+      } else if (type === 'uva_drag') {
+        if (ev.uva_growth_pct != null) bits.push(`UVA: <b>${escapeHtml(formatSignedPct(ev.uva_growth_pct))}</b>`);
+        if (ev.mep_growth_pct != null) bits.push(`MEP: <b>${escapeHtml(formatSignedPct(ev.mep_growth_pct))}</b>`);
+        if (ev.real_usd_change != null) bits.push(`Real USD drag: <b>${escapeHtml(formatSignedCurrency(ev.real_usd_change, 'USD'))}</b>`);
+      } else if (type === 'active_subscription') {
+        if (ev.months_active != null) bits.push(`Active: <b>${escapeHtml(ev.months_active)} months</b>`);
+        if (ev.latest_month) bits.push(`Latest: <b>${escapeHtml(ev.latest_month)}</b>`);
+      } else if (type === 'gastos_hormiga') {
+        if (ev.charge_count != null) bits.push(`Frequency: <b>${escapeHtml(ev.charge_count)} charges</b>`);
+        if (ev.avg_ticket != null) bits.push(`Avg ticket: <b>${escapeHtml(formatCurrencyScalar(ev.avg_ticket, curr))}</b>`);
+      } else if (type === 'fees_fx_tax') {
+        if (ev.charge_count != null) bits.push(`Line items: <b>${escapeHtml(ev.charge_count)}</b>`);
+        if (Array.isArray(ev.fee_types) && ev.fee_types.length) {
+          bits.push(`Types: <b>${escapeHtml(ev.fee_types.join(', '))}</b>`);
+        }
+      } else if (type === 'uncategorized_blind_spot') {
+        if (ev.transaction_count != null) bits.push(`Uncategorized items: <b>${escapeHtml(ev.transaction_count)}</b>`);
+        const suggestions = Array.isArray(ev.suggestions) ? ev.suggestions : [];
+        if (suggestions.length) {
+          const sugList = suggestions.slice(0, 3).map(s => {
+            const cat = s.suggested_category || s.category || '';
+            const merch = s.merchant || s.normalized_merchant || '';
+            return merch && cat ? `${merch} &rarr; ${cat}` : (cat || merch);
+          }).filter(Boolean);
+          if (sugList.length) {
+            bits.push(`Local suggestions: ${sugList.map(x => `<b>${escapeHtml(x)}</b>`).join(' · ')}`);
+          }
+        }
+      }
+
+      if (!bits.length) return '';
+      return `<div class="leakage-evidence-box">${bits.join(' &nbsp;·&nbsp; ')}</div>`;
+    }
+
+    function renderLeakageAlertsGrid() {
+      const container = document.getElementById('leakageCardsContainer');
+      if (!container) return;
+
+      const allAlerts = (leakageData && Array.isArray(leakageData.alerts)) ? leakageData.alerts : [];
+      const filtered = activeLeakageSignalFilter === 'all'
+        ? allAlerts
+        : allAlerts.filter(a => a.signal_type === activeLeakageSignalFilter);
+
+      if (!filtered.length) {
+        const emptyText = allAlerts.length === 0
+          ? 'No active money leakage alerts detected right now.'
+          : `No active alerts match the "${formatLeakageSignalLabel(activeLeakageSignalFilter)}" filter.`;
+        container.innerHTML = `<div class="budget-empty-note" style="grid-column: 1 / -1;">${escapeHtml(emptyText)}</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(alert => {
+        const sev = String(alert.severity || 'low').toLowerCase();
+        const type = alert.signal_type || '';
+        const fp = alert.fingerprint || '';
+        const curr = alert.currency || 'ARS';
+        const showConv = alert.converted_currency && alert.converted_monthly_impact != null && alert.converted_currency !== curr;
+        const evidenceMarkup = renderLeakageEvidenceHtml(alert);
+        const triageShortcut = type === 'uncategorized_blind_spot'
+          ? `<button type="button" class="btn-xs" onclick="switchView('triage')">Open Triage &rarr;</button>`
+          : '';
+
+        return `
+          <article class="leakage-card sev-${escapeHtml(sev)}">
+            <div class="leakage-card-head">
+              <div class="leakage-badges">
+                <span class="severity-pill ${escapeHtml(sev)}">${escapeHtml(sev.toUpperCase())}</span>
+                <span class="rule-pill">${escapeHtml(formatLeakageSignalLabel(type))}</span>
+              </div>
+              ${triageShortcut}
+            </div>
+
+            <div>
+              <div class="leakage-title">${escapeHtml(alert.title || 'Leakage Signal')}</div>
+              <div class="leakage-summary" style="margin-top: 3px;">${escapeHtml(alert.summary || '')}</div>
+            </div>
+
+            <div class="leakage-impact-box">
+              <div>
+                <div class="leakage-impact-label">Monthly Impact</div>
+                <div class="leakage-impact-val">${escapeHtml(formatCurrencyScalar(alert.monthly_impact || 0, curr))}</div>
+                ${showConv ? `<div class="leakage-impact-conv">≈ ${escapeHtml(formatCurrencyScalar(alert.converted_monthly_impact, alert.converted_currency))}/mo</div>` : ''}
+              </div>
+              <div>
+                <div class="leakage-impact-label">Annualized (12m)</div>
+                <div class="leakage-impact-val">${escapeHtml(formatCurrencyScalar(alert.annualized_impact || 0, curr))}</div>
+                ${showConv && alert.converted_annualized_impact != null ? `<div class="leakage-impact-conv">≈ ${escapeHtml(formatCurrencyScalar(alert.converted_annualized_impact, alert.converted_currency))}/yr</div>` : ''}
+              </div>
+            </div>
+
+            ${evidenceMarkup}
+
+            <div class="leakage-card-footer">
+              <div class="leakage-sources">${renderSourceCitationMarkup(alert.source_files)}</div>
+              <div class="leakage-actions">
+                <button type="button" class="btn-xs" data-signal-type="${escapeHtml(type)}" data-fingerprint="${escapeHtml(fp)}" onclick="acknowledgeLeakageAlert(this.dataset.signalType, this.dataset.fingerprint, 'expected', this)">Expected</button>
+                <button type="button" class="btn-xs dismiss" data-signal-type="${escapeHtml(type)}" data-fingerprint="${escapeHtml(fp)}" onclick="acknowledgeLeakageAlert(this.dataset.signalType, this.dataset.fingerprint, 'dismissed', this)">Dismiss</button>
+                <button type="button" class="btn-xs resolve" data-signal-type="${escapeHtml(type)}" data-fingerprint="${escapeHtml(fp)}" onclick="acknowledgeLeakageAlert(this.dataset.signalType, this.dataset.fingerprint, 'resolved', this)">Resolved</button>
+              </div>
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    function renderStoppedSubscriptions() {
+      const section = document.getElementById('stoppedSubscriptionsSection');
+      const tbody = document.getElementById('stoppedSubscriptionsBody');
+      const countPill = document.getElementById('stoppedSubsCountPill');
+      if (!section || !tbody) return;
+
+      const stopped = (leakageData && Array.isArray(leakageData.stopped_subscriptions)) ? leakageData.stopped_subscriptions : [];
+      if (!stopped.length) {
+        section.style.display = 'none';
+        tbody.innerHTML = '';
+        return;
+      }
+
+      section.style.display = 'flex';
+      if (countPill) countPill.textContent = String(stopped.length);
+
+      tbody.innerHTML = stopped.map(item => `
+        <tr>
+          <td style="font-weight: 700; color: var(--color-primary);">${escapeHtml(item.merchant || '—')}</td>
+          <td style="font-variant-numeric: tabular-nums;">${escapeHtml(item.last_month || '—')}</td>
+          <td style="font-variant-numeric: tabular-nums;">${escapeHtml(item.months_active != null ? item.months_active : '—')}</td>
+          <td style="font-variant-numeric: tabular-nums; font-weight: 700;">${escapeHtml(formatCurrencyScalar(item.last_amount || 0, item.currency || 'ARS'))}</td>
+          <td>${renderSourceCitationMarkup(item.source_files)}</td>
+        </tr>`).join('');
+    }
+
+    function renderAcknowledgedLeakageList() {
+      const section = document.getElementById('acknowledgedLeakageSection');
+      const container = document.getElementById('acknowledgedAlertsContainer');
+      const countPill = document.getElementById('acknowledgedAlertsCountPill');
+      if (!section || !container) return;
+
+      const ackList = (leakageData && Array.isArray(leakageData.acknowledged_alerts)) ? leakageData.acknowledged_alerts : [];
+      if (!showAcknowledgedLeakage) {
+        section.style.display = 'none';
+        return;
+      }
+
+      section.style.display = 'flex';
+      if (countPill) countPill.textContent = String(ackList.length);
+
+      if (!ackList.length) {
+        container.innerHTML = '<div class="budget-empty-note">No dismissed, expected, or resolved alerts yet.</div>';
+        return;
+      }
+
+      container.innerHTML = ackList.map(alert => {
+        const ack = alert.acknowledgment || {};
+        const statusKey = ack.status || 'dismissed';
+        const statusLabel = LEAKAGE_STATUS_LABELS[statusKey] || statusKey;
+        const fp = alert.fingerprint || '';
+        const curr = alert.currency || 'ARS';
+
+        return `
+          <div class="standard-loan-row">
+            <div>
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span class="rule-pill merchant">${escapeHtml(statusLabel)}</span>
+                <span class="rule-pill">${escapeHtml(formatLeakageSignalLabel(alert.signal_type))}</span>
+                <span style="font-size: 13px; font-weight: 700; color: var(--color-primary);">${escapeHtml(alert.title || '')}</span>
+              </div>
+              <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 3px;">
+                ${escapeHtml(alert.summary || '')}
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+              <div style="text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 700; color: var(--color-text-secondary);">
+                ${escapeHtml(formatCurrencyScalar(alert.monthly_impact || 0, curr))}/mo
+              </div>
+              <button type="button" class="btn-secondary" data-fingerprint="${escapeHtml(fp)}" onclick="restoreLeakageAlert(this.dataset.fingerprint, this)">Restore</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    async function acknowledgeLeakageAlert(signalType, fingerprint, status, btnEl) {
+      if (!signalType || !fingerprint) return;
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Updating alert...');
+
+      try {
+        const res = await fetch('/api/leakage/acknowledge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            signal_type: signalType,
+            fingerprint: fingerprint,
+            status: status,
+            note: ''
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to acknowledge alert.');
+        }
+
+        const label = LEAKAGE_STATUS_LABELS[status] || status;
+        showInlineFeedback('leakageFeedbackPill', `Marked as ${label}`, false);
+        setAppStatus('success', `Alert marked ${label.toLowerCase()}`);
+        await fetchAndRenderLeakage({ silent: true });
+      } catch (err) {
+        showInlineFeedback('leakageFeedbackPill', err.message || 'Update failed.', true);
+        setAppStatus('error', 'Alert update failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    async function restoreLeakageAlert(fingerprint, btnEl) {
+      if (!fingerprint) return;
+      if (btnEl) btnEl.disabled = true;
+      setAppStatus('loading', 'Restoring alert...');
+
+      try {
+        const res = await fetch(`/api/leakage/acknowledge/${encodeURIComponent(fingerprint)}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Failed to restore alert.');
+        }
+
+        showInlineFeedback('leakageFeedbackPill', 'Alert restored to active radar', false);
+        setAppStatus('success', 'Alert restored');
+        await fetchAndRenderLeakage({ silent: true });
+      } catch (err) {
+        showInlineFeedback('leakageFeedbackPill', err.message || 'Restore failed.', true);
+        setAppStatus('error', 'Restore failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    // ---- Local Semantic Search in Triage View ----
+    function runQuickSemanticSearch(queryText) {
+      const input = document.getElementById('semanticSearchInput');
+      if (input) input.value = queryText;
+      runSemanticSearch();
+    }
+
+    function clearSemanticSearch() {
+      const input = document.getElementById('semanticSearchInput');
+      const monthInput = document.getElementById('semanticSearchMonth');
+      const currSelect = document.getElementById('semanticSearchCurrency');
+      const resultsEl = document.getElementById('semanticSearchResults');
+      if (input) input.value = '';
+      if (monthInput) monthInput.value = '';
+      if (currSelect) currSelect.value = '';
+      if (resultsEl) {
+        resultsEl.innerHTML = '';
+        resultsEl.classList.remove('visible');
+      }
+    }
+
+    async function runSemanticSearch() {
+      const input = document.getElementById('semanticSearchInput');
+      const monthInput = document.getElementById('semanticSearchMonth');
+      const currSelect = document.getElementById('semanticSearchCurrency');
+      const btn = document.getElementById('semanticSearchBtn');
+      const resultsEl = document.getElementById('semanticSearchResults');
+      if (!input || !resultsEl) return;
+
+      const q = (input.value || '').trim();
+      if (!q) {
+        clearSemanticSearch();
+        return;
+      }
+
+      const params = new URLSearchParams();
+      params.append('q', q);
+      if (monthInput && monthInput.value) params.append('month', monthInput.value);
+      if (currSelect && currSelect.value) params.append('currency', currSelect.value);
+      params.append('limit', '50');
+
+      if (btn) btn.disabled = true;
+      resultsEl.classList.add('visible');
+      resultsEl.innerHTML = '<div class="budget-empty-note">Searching local sqlite-vec index...</div>';
+      setAppStatus('loading', `Searching "${q}"...`);
+
+      try {
+        const res = await fetch(`/api/search?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Semantic search failed.');
+        }
+        renderSemanticSearchResults(data);
+        setAppStatus('idle', 'Ready');
+      } catch (err) {
+        resultsEl.innerHTML = `<div class="budget-empty-note" style="color: var(--color-danger);">${escapeHtml(err.message || 'Search failed.')}</div>`;
+        setAppStatus('error', 'Search failed');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function renderSemanticSearchResults(data) {
+      const resultsEl = document.getElementById('semanticSearchResults');
+      if (!resultsEl) return;
+
+      const results = Array.isArray(data.results) ? data.results : [];
+      const count = Number(data.count != null ? data.count : results.length);
+      const totals = data.totals || {};
+      const netSpendMap = totals.net_spend_by_currency || {};
+      const incomeMap = totals.total_income_by_currency || {};
+      const engine = data.engine || {};
+      const storeLabel = engine.vector_store === 'sqlite_vec_vec0' ? 'local sqlite-vec' : 'local vector index';
+      const zeroApiLabel = engine.zero_external_api_calls !== false ? '0 API calls' : 'local';
+
+      const netSpendParts = Object.keys(netSpendMap).sort().map(curr => formatCurrencyScalar(netSpendMap[curr], curr));
+      const incomeParts = Object.keys(incomeMap).filter(c => Number(incomeMap[c]) > 0).sort().map(curr => formatCurrencyScalar(incomeMap[curr], curr));
+      const totalsText = netSpendParts.length
+        ? `Net Spend: ${netSpendParts.join(' + ')}`
+        : (incomeParts.length ? `Income: ${incomeParts.join(' + ')}` : 'Net Spend: ARS 0.00');
+
+      const summaryBar = `
+        <div class="semantic-summary-bar">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="semantic-engine-pill">${escapeHtml(storeLabel)} · ${escapeHtml(zeroApiLabel)}</span>
+            <span class="section-count-pill">${escapeHtml(count)} ${count === 1 ? 'match' : 'matches'}</span>
+            <span style="font-weight: 700; color: var(--color-primary); font-variant-numeric: tabular-nums;">${escapeHtml(totalsText)}</span>
+          </div>
+          <div class="leakage-sources">${renderSourceCitationMarkup(data.source_files)}</div>
+        </div>`;
+
+      if (!results.length) {
+        resultsEl.innerHTML = summaryBar + `<div class="budget-empty-note">No matching transactions found for "${escapeHtml(data.query || '')}".</div>`;
+        return;
+      }
+
+      const rowsHtml = results.map(r => {
+        const simPct = (r.similarity != null && Number.isFinite(Number(r.similarity)))
+          ? `${Math.round(Math.max(0, Math.min(1, Number(r.similarity))) * 100)}%`
+          : '—';
+        const amtInfo = formatNativeAmount(r.amount, r.currency);
+        const amtColor = amtInfo.isCredit ? 'var(--color-secondary)' : 'var(--color-primary)';
+        const acctLabel = [r.bank, r.account_type].filter(Boolean).join(' · ').toUpperCase();
+        const srcHtml = r.source_file ? renderSourceCitationMarkup([r.source_file]) : '—';
+
+        return `
+          <tr>
+            <td style="white-space: nowrap;"><span class="sim-score-pill">${escapeHtml(simPct)}</span></td>
+            <td style="font-variant-numeric: tabular-nums; white-space: nowrap;">${escapeHtml(r.date || '—')}</td>
+            <td>
+              <div style="font-weight: 700; color: var(--color-text-primary);">${escapeHtml(r.normalized_merchant || r.description || '')}</div>
+              <div class="triage-raw-desc" style="font-size: 10px;">${escapeHtml(r.description || '')}</div>
+              ${r.notes ? `<div style="font-size: 10px; color: var(--color-secondary); margin-top: 1px;">Note: ${escapeHtml(r.notes)}</div>` : ''}
+            </td>
+            <td>
+              <span class="rule-pill">${escapeHtml(r.category || 'Other/Uncategorized')}</span>
+              <div style="font-size: 10px; color: var(--color-text-secondary); margin-top: 2px;">${escapeHtml(formatFlowTypeLabel(r.flow_type))} · ${escapeHtml(acctLabel)}</div>
+            </td>
+            <td style="font-variant-numeric: tabular-nums; font-weight: 700; color: ${amtColor}; white-space: nowrap;">${escapeHtml(`${amtInfo.currency} ${amtInfo.formatted}`)}</td>
+            <td>${srcHtml}</td>
+          </tr>`;
+      }).join('');
+
+      resultsEl.innerHTML = summaryBar + `
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Match</th>
+                <th>Date</th>
+                <th>Merchant &amp; Raw Description</th>
+                <th>Category &amp; Account</th>
+                <th>Amount</th>
+                <th>Source</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>`;
     }
 
     function escapeHtml(value) {

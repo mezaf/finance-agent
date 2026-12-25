@@ -29,6 +29,7 @@ if __package__:
     from .processor import (
         PROCESSED_FOLDER,
         UPLOAD_FOLDER,
+        acknowledge_leakage_signal,
         apply_category_rules,
         create_account_entry,
         create_category_rule_entry,
@@ -49,6 +50,7 @@ if __package__:
         get_debt_summary_data,
         get_debts_list,
         get_fx_rates,
+        get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
         get_recent_transactions,
@@ -64,6 +66,7 @@ if __package__:
         remove_category_rule,
         remove_debt_entry,
         remove_fx_rate,
+        remove_leakage_acknowledgment,
         remove_manual_transaction,
         remove_uva_rate,
         save_balance_snapshots,
@@ -71,6 +74,8 @@ if __package__:
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
+        search_transactions_semantic,
+        suggest_transaction_category,
         update_account_entry,
         update_debt_entry,
     )
@@ -79,6 +84,7 @@ else:
     from processor import (
         PROCESSED_FOLDER,
         UPLOAD_FOLDER,
+        acknowledge_leakage_signal,
         apply_category_rules,
         create_account_entry,
         create_category_rule_entry,
@@ -99,6 +105,7 @@ else:
         get_debt_summary_data,
         get_debts_list,
         get_fx_rates,
+        get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
         get_recent_transactions,
@@ -114,6 +121,7 @@ else:
         remove_category_rule,
         remove_debt_entry,
         remove_fx_rate,
+        remove_leakage_acknowledgment,
         remove_manual_transaction,
         remove_uva_rate,
         save_balance_snapshots,
@@ -121,6 +129,8 @@ else:
         save_fx_rate,
         save_uploaded_pdf,
         save_uva_rate,
+        search_transactions_semantic,
+        suggest_transaction_category,
         update_account_entry,
         update_debt_entry,
     )
@@ -823,6 +833,107 @@ def delete_balance_snapshot_route(snapshot_id):
     if result is None:
         return jsonify({"error": f"Balance snapshot {snapshot_id} not found."}), 404
     return jsonify(result), 200
+
+
+@app.route("/api/leakage", methods=["GET"])
+def leakage_route():
+    convert_to = request.args.get("convert_to")
+    include_acknowledged = _parse_query_bool(request.args.get("include_acknowledged"))
+    try:
+        return jsonify(
+            get_leakage_data(
+                convert_to=convert_to,
+                include_acknowledged=include_acknowledged,
+            )
+        ), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/leakage: {exc}")
+        return jsonify({"error": f"Failed to load money leakage signals: {str(exc)}"}), 500
+
+
+@app.route("/api/leakage/acknowledge", methods=["POST"])
+def acknowledge_leakage_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        saved = acknowledge_leakage_signal(
+            signal_type=data.get("signal_type"),
+            fingerprint=data.get("fingerprint"),
+            status=data.get("status"),
+            note=data.get("note"),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/leakage/acknowledge: {exc}")
+        return jsonify({"error": f"Failed to acknowledge leakage signal: {str(exc)}"}), 500
+    return jsonify({"acknowledgment": saved}), 200
+
+
+@app.route("/api/leakage/acknowledge/<path:fingerprint>", methods=["DELETE"])
+def delete_leakage_acknowledgment_route(fingerprint):
+    try:
+        deleted = remove_leakage_acknowledgment(fingerprint)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/leakage/acknowledge/{fingerprint}: {exc}")
+        return jsonify({"error": f"Failed to remove leakage acknowledgment: {str(exc)}"}), 500
+
+    if not deleted:
+        return jsonify({"error": "Acknowledgment not found."}), 404
+    return jsonify({"deleted": True, "fingerprint": fingerprint}), 200
+
+
+@app.route("/api/search", methods=["GET"])
+def semantic_search_route():
+    q = (request.args.get("q") or "").strip()
+    if not q:
+        return jsonify({"error": "Query parameter 'q' is required."}), 400
+
+    raw_limit = request.args.get("limit", "50")
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be an integer between 1 and 500."}), 400
+    if limit < 1 or limit > 500:
+        return jsonify({"error": "limit must be an integer between 1 and 500."}), 400
+
+    month = (request.args.get("month") or "").strip() or None
+    currency = (request.args.get("currency") or "").strip() or None
+    account_type = (request.args.get("account_type") or "").strip() or None
+    category = (request.args.get("category") or "").strip() or None
+
+    try:
+        result = search_transactions_semantic(
+            query=q,
+            month=month,
+            currency=currency,
+            account_type=account_type,
+            category=category,
+            limit=limit,
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/search: {exc}")
+        return jsonify({"error": f"Semantic search failed: {str(exc)}"}), 500
+    return jsonify(result), 200
+
+
+@app.route("/api/transactions/<int:txn_id>/suggest_category", methods=["GET"])
+def suggest_transaction_category_route(txn_id):
+    try:
+        suggestion = suggest_transaction_category(txn_id)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/transactions/{txn_id}/suggest_category: {exc}")
+        return jsonify({"error": f"Failed to suggest category: {str(exc)}"}), 500
+    return jsonify({"txn_id": txn_id, "suggestion": suggestion}), 200
 
 
 @app.route("/api/analysis", methods=["GET"])

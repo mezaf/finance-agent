@@ -14,6 +14,7 @@ from data_load.embeddings import (
     encode_text,
     encode_transaction,
     build_embedding_text,
+    get_embedding_backend,
 )
 
 __all__ = [
@@ -29,4 +30,5 @@ __all__ = [
     "encode_text",
     "encode_transaction",
     "build_embedding_text",
+    "get_embedding_backend",
 ]

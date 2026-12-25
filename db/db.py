@@ -14,6 +14,7 @@ import math
 import os
 import re
 import sqlite3
+import struct
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -22,7 +23,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -44,6 +45,7 @@ VALID_BUDGET_SCOPE_TYPES = {"macro_group", "category"}
 VALID_CURRENCIES = {"ARS", "USD"}
 VALID_DEBT_TYPES = {"uva_loan", "personal_loan", "other"}
 VALID_PRINCIPAL_UNITS = {"ARS", "USD", "UVA"}
+VALID_LEAKAGE_ACK_STATUSES = ("expected", "dismissed", "resolved")
 
 DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
     # (pattern, match_type, category, macro_group, flow_type, priority)
@@ -733,6 +735,27 @@ def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 6")
 
 
+def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
+    """Add leakage_acknowledgments table and index for INT-006 money leakage triage."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS leakage_acknowledgments (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            signal_type TEXT NOT NULL,
+            fingerprint TEXT NOT NULL UNIQUE,
+            status      TEXT NOT NULL CHECK (status IN ('expected', 'dismissed', 'resolved')),
+            note        TEXT,
+            updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_leakage_ack_type_status
+        ON leakage_acknowledgments(signal_type, status)
+    """)
+
+    conn.execute("PRAGMA user_version = 7")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -756,6 +779,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v4_to_v5(conn)
     if current_version < 6:
         _migrate_v5_to_v6(conn)
+    if current_version < 7:
+        _migrate_v6_to_v7(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -2087,8 +2112,149 @@ def list_debt_payments(
 
 
 # ---------------------------------------------------------------------------
-# Vector Store Helper
+# Leakage Acknowledgments CRUD (INT-006)
 # ---------------------------------------------------------------------------
+
+def _validate_leakage_ack_status(status: str) -> str:
+    cleaned = status.strip().lower() if isinstance(status, str) else ""
+    if cleaned not in VALID_LEAKAGE_ACK_STATUSES:
+        raise ValueError(
+            f"Invalid status '{status}'; expected one of {list(VALID_LEAKAGE_ACK_STATUSES)}"
+        )
+    return cleaned
+
+
+def upsert_leakage_acknowledgment(
+    conn: sqlite3.Connection,
+    signal_type: str,
+    fingerprint: str,
+    status: str,
+    note: str | None = None,
+) -> dict:
+    """Insert or update a leakage acknowledgment keyed by fingerprint."""
+    clean_signal_type = signal_type.strip() if isinstance(signal_type, str) else ""
+    if not clean_signal_type:
+        raise ValueError("signal_type must be non-empty")
+    clean_fingerprint = fingerprint.strip() if isinstance(fingerprint, str) else ""
+    if not clean_fingerprint:
+        raise ValueError("fingerprint must be non-empty")
+    clean_status = _validate_leakage_ack_status(status)
+    clean_note = note.strip() if isinstance(note, str) else note
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        """
+        INSERT INTO leakage_acknowledgments (signal_type, fingerprint, status, note, updated_at)
+        VALUES (?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(fingerprint) DO UPDATE SET
+            signal_type = excluded.signal_type,
+            status = excluded.status,
+            note = excluded.note,
+            updated_at = datetime('now')
+        """,
+        (clean_signal_type, clean_fingerprint, clean_status, clean_note),
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        "SELECT * FROM leakage_acknowledgments WHERE fingerprint = ?",
+        (clean_fingerprint,),
+    ).fetchone()
+    return dict(row)
+
+
+def list_leakage_acknowledgments(
+    conn: sqlite3.Connection,
+    status: str | None = None,
+    signal_type: str | None = None,
+) -> list[dict]:
+    """List leakage acknowledgments with optional status and signal_type filters."""
+    query = "SELECT * FROM leakage_acknowledgments WHERE 1=1"
+    params: list[object] = []
+
+    if status is not None:
+        clean_status = _validate_leakage_ack_status(status)
+        query += " AND status = ?"
+        params.append(clean_status)
+
+    if signal_type is not None:
+        clean_signal_type = signal_type.strip() if isinstance(signal_type, str) else ""
+        if not clean_signal_type:
+            raise ValueError("signal_type filter must be non-empty")
+        query += " AND signal_type = ?"
+        params.append(clean_signal_type)
+
+    query += " ORDER BY updated_at DESC, id DESC"
+    return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def get_leakage_acknowledgment(
+    conn: sqlite3.Connection, fingerprint: str
+) -> dict | None:
+    """Fetch a single leakage acknowledgment by fingerprint, or None if not found."""
+    if not isinstance(fingerprint, str) or not fingerprint.strip():
+        return None
+    row = conn.execute(
+        "SELECT * FROM leakage_acknowledgments WHERE fingerprint = ?",
+        (fingerprint.strip(),),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def delete_leakage_acknowledgment(
+    conn: sqlite3.Connection, fingerprint: str
+) -> bool:
+    """Delete a leakage acknowledgment by fingerprint. Returns True if deleted."""
+    if not isinstance(fingerprint, str) or not fingerprint.strip():
+        return False
+    already_in_tx = conn.in_transaction
+    cur = conn.execute(
+        "DELETE FROM leakage_acknowledgments WHERE fingerprint = ?",
+        (fingerprint.strip(),),
+    )
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Vector Store Helpers (sqlite-vec vec0 + pure-Python fallback, INV-09)
+# ---------------------------------------------------------------------------
+
+def is_vec0_enabled(conn: sqlite3.Connection) -> bool:
+    """Return True if transaction_vectors is backed by sqlite-vec vec0, else False."""
+    return _is_vec0_table(conn)
+
+
+def _decode_embedding(raw_value: object) -> list[float] | None:
+    """Decode a stored vector from float32 bytes (sqlite-vec) or JSON text fallback."""
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(raw_value)
+        if not raw_bytes or len(raw_bytes) % 4 != 0:
+            return None
+        count = len(raw_bytes) // 4
+        return list(struct.unpack(f"<{count}f", raw_bytes))
+    if isinstance(raw_value, str):
+        try:
+            parsed = json.loads(raw_value)
+        except Exception:
+            return None
+        if not isinstance(parsed, list):
+            return None
+        try:
+            return [float(x) for x in parsed]
+        except (TypeError, ValueError):
+            return None
+    if isinstance(raw_value, (list, tuple)):
+        try:
+            return [float(x) for x in raw_value]
+        except (TypeError, ValueError):
+            return None
+    return None
+
 
 def upsert_transaction_vector(
     conn: sqlite3.Connection, txn_id: int, embedding: list[float]
@@ -2122,6 +2288,122 @@ def upsert_transaction_vector(
     )
     if not already_in_tx:
         conn.commit()
+
+
+def delete_transaction_vector(conn: sqlite3.Connection, txn_id: int) -> bool:
+    """Delete a transaction embedding by transaction ID. Participates in open tx."""
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (txn_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+def get_transaction_vector(
+    conn: sqlite3.Connection, txn_id: int
+) -> list[float] | None:
+    """Read a stored transaction embedding as list[float], or None if missing."""
+    row = conn.execute(
+        "SELECT embedding FROM transaction_vectors WHERE id = ?", (txn_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return _decode_embedding(row["embedding"])
+
+
+def search_transaction_vectors(
+    conn: sqlite3.Connection,
+    query_embedding: list[float],
+    top_k: int = 50,
+) -> list[dict]:
+    """
+    KNN semantic search over transaction_vectors.
+
+    Uses native sqlite-vec MATCH/k query when vec0 is active; otherwise computes
+    exact cosine similarity and L2 distance in pure Python over stored vectors.
+    Returns [{"id": int, "distance": float, "similarity": float}, ...].
+    """
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+        raise ValueError("top_k must be an integer >= 1")
+    if not isinstance(query_embedding, (list, tuple)) or len(query_embedding) != EMBEDDING_DIM:
+        raise ValueError(f"query_embedding must have length {EMBEDDING_DIM}")
+
+    q_floats: list[float] = []
+    for x in query_embedding:
+        if isinstance(x, bool) or x is None:
+            raise ValueError("query_embedding elements must be finite numbers")
+        try:
+            val = float(x)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("query_embedding elements must be finite numbers") from exc
+        if not math.isfinite(val):
+            raise ValueError("query_embedding elements must be finite numbers")
+        q_floats.append(val)
+
+    norm_q = math.sqrt(sum(v * v for v in q_floats))
+
+    if _is_vec0_table(conn):
+        import sqlite_vec
+
+        q_blob = sqlite_vec.serialize_float32(q_floats)
+        rows = conn.execute(
+            """
+            SELECT id, distance
+            FROM transaction_vectors
+            WHERE embedding MATCH ? AND k = ?
+            ORDER BY distance ASC
+            """,
+            (q_blob, top_k),
+        ).fetchall()
+
+        is_unit_query = abs(norm_q - 1.0) < 1e-3
+        results: list[dict] = []
+        for row in rows:
+            dist = float(row["distance"])
+            if is_unit_query and dist <= 2.0 + 1e-6:
+                sim = max(-1.0, min(1.0, 1.0 - (dist * dist) / 2.0))
+            else:
+                sim = 1.0 / (1.0 + max(0.0, dist))
+            results.append(
+                {
+                    "id": int(row["id"]),
+                    "distance": round(dist, 6),
+                    "similarity": round(sim, 6),
+                }
+            )
+        return results
+
+    # Plain-table pure-Python fallback
+    rows = conn.execute("SELECT id, embedding FROM transaction_vectors").fetchall()
+    scored: list[dict] = []
+    for row in rows:
+        vec = _decode_embedding(row["embedding"])
+        if vec is None or len(vec) != EMBEDDING_DIM:
+            continue
+        dot = 0.0
+        sq_v = 0.0
+        sq_diff = 0.0
+        for q_val, v_val in zip(q_floats, vec):
+            dot += q_val * v_val
+            sq_v += v_val * v_val
+            diff = q_val - v_val
+            sq_diff += diff * diff
+        norm_v = math.sqrt(sq_v)
+        dist = math.sqrt(sq_diff)
+        if norm_q == 0.0 or norm_v == 0.0:
+            sim = 0.0
+        else:
+            sim = max(-1.0, min(1.0, dot / (norm_q * norm_v)))
+        scored.append(
+            {
+                "id": int(row["id"]),
+                "distance": round(dist, 6),
+                "similarity": round(sim, 6),
+            }
+        )
+
+    scored.sort(key=lambda item: (-item["similarity"], item["distance"], item["id"]))
+    return scored[:top_k]
 
 
 # ---------------------------------------------------------------------------

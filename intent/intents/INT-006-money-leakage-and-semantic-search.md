@@ -1,6 +1,6 @@
 # INT-006: Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`)
 
-- **Status**: `proposed`
+- **Status**: `verified`
 - **Phase**: Phase 4 — Proactive Money Leakage & Semantic Search
 - **Depends On**: `INT-001`, `INT-002`, `INT-004`
 - **Invariants**: `INV-01`, `INV-04`, `INV-05`, `INV-09`, `INV-10`

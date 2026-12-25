@@ -14,6 +14,9 @@ from .analysis import (
     get_uva_loan_monitor,
     get_debt_summary,
     get_net_worth,
+    semantic_search_transactions,
+    suggest_category_for_transaction,
+    get_money_leakage,
     query_insights,
     analyze_prompt,
 )
@@ -32,6 +35,9 @@ __all__ = [
     "get_uva_loan_monitor",
     "get_debt_summary",
     "get_net_worth",
+    "semantic_search_transactions",
+    "suggest_category_for_transaction",
+    "get_money_leakage",
     "query_insights",
     "analyze_prompt",
 ]

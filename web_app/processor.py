@@ -1421,6 +1421,125 @@ def remove_balance_snapshot(
         }
 
 
+def get_leakage_data(
+    convert_to: str | None = None,
+    include_acknowledged: bool = False,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis.analysis import get_money_leakage
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_money_leakage(
+            conn,
+            convert_to=convert_to,
+            include_acknowledged=bool(include_acknowledged),
+        )
+
+
+def acknowledge_leakage_signal(
+    signal_type: str,
+    fingerprint: str,
+    status: str,
+    note: str | None = None,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    clean_signal_type = signal_type.strip() if isinstance(signal_type, str) else ""
+    if not clean_signal_type:
+        raise ValueError("signal_type is required.")
+
+    clean_fingerprint = fingerprint.strip() if isinstance(fingerprint, str) else ""
+    if not clean_fingerprint:
+        raise ValueError("fingerprint is required.")
+
+    clean_status = status.strip().lower() if isinstance(status, str) else ""
+    if clean_status not in db.VALID_LEAKAGE_ACK_STATUSES:
+        raise ValueError(
+            f"Invalid status '{status}'. Must be one of: {', '.join(db.VALID_LEAKAGE_ACK_STATUSES)}."
+        )
+
+    clean_note = _blank_to_none(note)
+    if clean_note is not None and not isinstance(clean_note, str):
+        raise ValueError("note must be a string or null.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.upsert_leakage_acknowledgment(
+            conn,
+            signal_type=clean_signal_type,
+            fingerprint=clean_fingerprint,
+            status=clean_status,
+            note=clean_note,
+        )
+
+
+def remove_leakage_acknowledgment(
+    fingerprint: str,
+    *,
+    db_path: str | None = None,
+) -> bool:
+    clean_fingerprint = fingerprint.strip() if isinstance(fingerprint, str) else ""
+    if not clean_fingerprint:
+        raise ValueError("fingerprint is required.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.delete_leakage_acknowledgment(conn, clean_fingerprint)
+
+
+def search_transactions_semantic(
+    query: str,
+    month: str | None = None,
+    currency: str | None = None,
+    account_type: str | None = None,
+    category: str | None = None,
+    limit: int = 50,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis.analysis import semantic_search_transactions
+
+    clean_query = query.strip() if isinstance(query, str) else ""
+    if not clean_query:
+        raise ValueError("Query 'q' must be a non-empty string.")
+
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 500:
+        raise ValueError("limit must be an integer between 1 and 500.")
+
+    clean_month = _blank_to_none(month)
+    clean_currency = _blank_to_none(currency)
+    clean_account_type = _blank_to_none(account_type)
+    clean_category = _blank_to_none(category)
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return semantic_search_transactions(
+            conn,
+            query=clean_query,
+            month=clean_month,
+            currency=clean_currency,
+            account_type=clean_account_type,
+            category=clean_category,
+            limit=limit,
+        )
+
+
+def suggest_transaction_category(
+    txn_id: int,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    from data_analysis.analysis import suggest_category_for_transaction
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        if db.get_transaction_by_id(conn, txn_id) is None:
+            raise LookupError(f"Transaction {txn_id} not found")
+        return suggest_category_for_transaction(conn, txn_id)
+
+
 def get_analysis_data(
     month: str | None = None,
     macro_group: str | None = None,
