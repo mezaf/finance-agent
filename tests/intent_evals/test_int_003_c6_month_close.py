@@ -184,6 +184,25 @@ class TestMonthClose(unittest.TestCase):
         self.send("put", "month_closings/2026-11")
         self.loan(500, status=400)
 
+    def test_c8_1_reimbursement_adds_up_and_is_shown_apart(self):
+        self.income()
+        month = self.income(250, "reimbursement")["selected"]
+        self.assertEqual((month["received"], month["reimbursed"]), (1_250, 250))
+
+    def test_c8_2_migration_keeps_the_income_already_entered(self):
+        self.income(700, "bonus")
+        with db.fresh_connection() as conn:
+            before = db.list_month_income(conn)
+            conn.execute("DROP TABLE month_income")
+            conn.execute("PRAGMA user_version = 14")
+            db._migrate_v14_to_v15(conn)
+            conn.execute("INSERT INTO month_income VALUES (:id, :month, :income_type, :amount, :note, :created_at)",
+                         before[0])
+            conn.commit()
+            db.init_db(conn)
+            self.assertEqual(db.list_month_income(conn), before)
+        self.assertEqual(self.income(1, "reimbursement")["selected"]["received"], 701)
+
     def test_card_without_a_statement_this_month_is_named(self):
         self.card("visa", [("2026-10-10", "COTO", -500)])
         self.assertIn("BBVA Visa", self.month("2026-12")["checks"][0]["note"])
