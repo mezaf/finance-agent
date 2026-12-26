@@ -15,7 +15,10 @@ import os
 import re
 import sqlite3
 import struct
+import unicodedata
 import uuid
+from collections import Counter, defaultdict, deque
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -45,6 +48,7 @@ VALID_BUDGET_SCOPE_TYPES = {"macro_group", "category"}
 VALID_CURRENCIES = {"ARS", "USD"}
 VALID_DEBT_TYPES = {"uva_loan", "personal_loan", "other"}
 VALID_PRINCIPAL_UNITS = {"ARS", "USD", "UVA"}
+VALID_IDENTITY_KINDS = ("name", "cuit", "cbu", "alias")
 VALID_LEAKAGE_ACK_STATUSES = ("expected", "dismissed", "resolved")
 VALID_VEHICLE_TYPES = ("stock", "bond", "retirement", "real_estate", "fund_deposit")
 VALID_LIQUIDITY_TIERS = ("market_liquid", "long_term_locked", "illiquid_equity")
@@ -188,29 +192,46 @@ def get_db_path(db_path: str | None = None) -> str:
     return DB_PATH
 
 
-def transaction_duplicate_key(txn: dict, occurrence_index: int = 0) -> str:
+def transaction_duplicate_key(
+    txn: dict,
+    occurrence_index: int = 0,
+    account_id: int | None = None,
+) -> str:
     """
-    Natural deduplication key for a transaction within a statement.
+    Natural deduplication key for a transaction within a statement (INV-06).
 
-    Base components: (close_date or "", date, description, amount).
-    For occurrence_index == 0, preserves exact legacy SHA-256 format.
-    For occurrence_index > 0, appends "\\x1f{occurrence_index}" before hashing
-    so identical same-day charges within one statement are preserved losslessly
-    while re-ingesting the same statement stays idempotent (INV-06).
+    With account_id, the key is scoped to the owning account and currency so equal
+    movements in different accounts are both kept. Without it, returns the legacy
+    pre-v9 format, which only schema migrations should rely on.
+    occurrence_index > 0 distinguishes identical same-day rows in one statement.
     """
     if occurrence_index < 0:
         raise ValueError("occurrence_index must be >= 0")
 
-    parts = [
-        str(txn.get("close_date") or ""),
-        str(txn["date"]),
-        str(txn["description"]),
-        str(txn["amount"]),
-    ]
+    if account_id is None:
+        parts = [
+            str(txn.get("close_date") or ""),
+            str(txn["date"]),
+            str(txn["description"]),
+            str(txn["amount"]),
+        ]
+    else:
+        parts = ["v9", str(int(account_id)), *_movement_signature(txn)]
     if occurrence_index > 0:
         parts.append(str(occurrence_index))
     raw = "\x1f".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _movement_signature(txn) -> tuple[str, str, str, str, str]:
+    """Account-independent identity of a movement: (currency, close_date, date, description, amount)."""
+    return (
+        str(txn["currency"] or "ARS").strip().upper(),
+        str(txn["close_date"] or ""),
+        str(txn["date"]),
+        str(txn["description"]),
+        f"{float(txn['amount']):.2f}",
+    )
 
 
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
@@ -842,6 +863,59 @@ def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 8")
 
 
+def _migrate_v8_to_v9(conn: sqlite3.Connection) -> None:
+    """
+    Scope duplicate keys to the owning account and add own-transfer support (INT-001 c4).
+
+    Re-keys statement rows in place: no row is deleted, merged, or reclassified.
+    """
+    existing_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()
+    }
+    if "transfer_pair_id" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN transfer_pair_id INTEGER")
+    if "transfer_candidate" not in existing_columns:
+        conn.execute(
+            "ALTER TABLE transactions ADD COLUMN transfer_candidate INTEGER NOT NULL DEFAULT 0"
+        )
+    if "pre_transfer_flow_type" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN pre_transfer_flow_type TEXT")
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS owner_identities (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind       TEXT NOT NULL CHECK (kind IN ('name', 'cuit', 'cbu', 'alias')),
+            value      TEXT NOT NULL,
+            normalized TEXT NOT NULL,
+            created_at TEXT DEFAULT (datetime('now')),
+            UNIQUE(kind, normalized)
+        )
+    """)
+
+    occurrences: Counter = Counter()
+    rows = conn.execute("""
+        SELECT id, account_id, currency, close_date, date, description, amount
+        FROM transactions
+        WHERE account_id IS NOT NULL
+          AND COALESCE(duplicate_key, '') NOT LIKE 'manual:%'
+        ORDER BY id
+    """).fetchall()
+    for row in rows:
+        base = (row["account_id"], _movement_signature(row))
+        conn.execute(
+            "UPDATE transactions SET duplicate_key = ? WHERE id = ?",
+            (
+                transaction_duplicate_key(
+                    row, occurrence_index=occurrences[base], account_id=row["account_id"]
+                ),
+                row["id"],
+            ),
+        )
+        occurrences[base] += 1
+
+    conn.execute("PRAGMA user_version = 9")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -869,6 +943,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v6_to_v7(conn)
     if current_version < 8:
         _migrate_v7_to_v8(conn)
+    if current_version < 9:
+        _migrate_v8_to_v9(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -891,6 +967,18 @@ def mark_file_processed(
     )
     if not already_in_tx:
         conn.commit()
+
+
+def list_processed_files(conn: sqlite3.Connection) -> list[dict]:
+    """List loaded statements, newest first, with their stored movement count."""
+    rows = conn.execute("""
+        SELECT p.file_id, p.file_name, p.bank, p.processed_at,
+               (SELECT COUNT(*) FROM transactions t WHERE t.source_file_id = p.file_id)
+                   AS transaction_count
+        FROM processed_files p
+        ORDER BY p.processed_at DESC, p.file_name ASC
+    """).fetchall()
+    return [dict(row) for row in rows]
 
 
 def log_error(conn: sqlite3.Connection, file_name: str, step: str, message: str) -> None:
@@ -2639,10 +2727,11 @@ def list_transactions(
         params.append(category)
     if uncategorized_only:
         query += (
-            " AND category = 'Other/Uncategorized'"
-            " AND excluded_from_budget = 0"
-            " AND flow_type != 'transfer'"
             " AND COALESCE(manual_override, 0) = 0"
+            " AND (transfer_candidate = 1"
+            "      OR (category = 'Other/Uncategorized'"
+            "          AND excluded_from_budget = 0"
+            "          AND flow_type != 'transfer'))"
         )
     if account_type is not None:
         query += " AND account_type = ?"
@@ -2681,7 +2770,12 @@ def update_transaction_override(
     if flow_type is not None and flow_type not in VALID_FLOW_TYPES:
         raise ValueError(f"Invalid flow_type: {flow_type}")
 
-    updates: list[str] = ["manual_override = 1"]
+    # A manual decision supersedes any automatic transfer state on this row (INV-08)
+    updates: list[str] = [
+        "manual_override = 1",
+        "transfer_candidate = 0",
+        "pre_transfer_flow_type = NULL",
+    ]
     params: list[object] = []
 
     if category is not None:
@@ -2797,6 +2891,187 @@ def update_transaction_classification(
         raise
 
 
+def update_transfer_state(
+    conn: sqlite3.Connection,
+    txn_id: int,
+    *,
+    flow_type: str,
+    pre_transfer_flow_type: str | None,
+    transfer_pair_id: int | None,
+    transfer_candidate: bool,
+) -> bool:
+    """
+    Persist automatic own-transfer detection for one transaction.
+
+    Manually overridden rows keep their classification; only the pair link is stored.
+    """
+    if flow_type not in VALID_FLOW_TYPES:
+        raise ValueError(f"Invalid flow_type: {flow_type}")
+    cur = conn.execute(
+        """
+        UPDATE transactions
+        SET transfer_pair_id = ?,
+            flow_type = CASE WHEN manual_override = 1 THEN flow_type ELSE ? END,
+            excluded_from_budget = CASE WHEN manual_override = 1 THEN excluded_from_budget ELSE ? END,
+            pre_transfer_flow_type = CASE WHEN manual_override = 1 THEN NULL ELSE ? END,
+            transfer_candidate = CASE WHEN manual_override = 1 THEN 0 ELSE ? END
+        WHERE id = ?
+        """,
+        (
+            transfer_pair_id,
+            flow_type,
+            1 if flow_type == "transfer" else 0,
+            pre_transfer_flow_type,
+            1 if transfer_candidate else 0,
+            txn_id,
+        ),
+    )
+    return cur.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Owner Identities (INT-001 c4) — local only, never log these values
+# ---------------------------------------------------------------------------
+
+def _normalize_identity(kind: str, value: str) -> tuple[str, str, str]:
+    """Validate an identity and return (kind, display value, normalized value)."""
+    clean_kind = kind.strip().lower() if isinstance(kind, str) else ""
+    if clean_kind not in VALID_IDENTITY_KINDS:
+        raise ValueError(f"kind must be one of: {', '.join(VALID_IDENTITY_KINDS)}")
+    clean_value = re.sub(r"\s+", " ", value).strip() if isinstance(value, str) else ""
+    if not clean_value:
+        raise ValueError("value must be non-empty")
+
+    if clean_kind in ("cuit", "cbu"):
+        expected = 11 if clean_kind == "cuit" else 22
+        digits = re.sub(r"[\s.\-]", "", clean_value)
+        if not re.fullmatch(rf"[0-9]{{{expected}}}", digits):
+            raise ValueError(f"{clean_kind} must have {expected} digits")
+        return clean_kind, clean_value, digits
+
+    if clean_kind == "alias":
+        if not re.fullmatch(r"[A-Za-z0-9.\-]{6,20}", clean_value):
+            raise ValueError("alias must have 6 to 20 letters, digits, dots, or hyphens")
+        return clean_kind, clean_value, clean_value.lower()
+
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", clean_value) if not unicodedata.combining(ch)
+    )
+    words = re.findall(r"[a-z0-9]+", folded.lower())
+    if len(words) < 2:
+        raise ValueError("name must include first and last name")
+    return clean_kind, clean_value, " ".join(words)
+
+
+def list_owner_identities(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute("SELECT * FROM owner_identities ORDER BY kind, id").fetchall()
+    return [dict(row) for row in rows]
+
+
+def create_owner_identity(conn: sqlite3.Connection, kind: str, value: str) -> dict:
+    """Store an owner identity; storing the same one again returns the existing row."""
+    clean_kind, clean_value, normalized = _normalize_identity(kind, value)
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        "INSERT INTO owner_identities (kind, value, normalized) VALUES (?, ?, ?) "
+        "ON CONFLICT(kind, normalized) DO NOTHING",
+        (clean_kind, clean_value, normalized),
+    )
+    if not already_in_tx:
+        conn.commit()
+    row = conn.execute(
+        "SELECT * FROM owner_identities WHERE kind = ? AND normalized = ?",
+        (clean_kind, normalized),
+    ).fetchone()
+    return dict(row)
+
+
+def delete_owner_identity(conn: sqlite3.Connection, identity_id: int) -> bool:
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM owner_identities WHERE id = ?", (identity_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+def _adopt_generic_account_rows(
+    conn: sqlite3.Connection, bank: str, incoming: list[dict]
+) -> None:
+    """
+    Move rows stored under an undetermined account to the specific account now known.
+
+    Older extractions stored deposit rows as plain 'account' and card rows without a
+    network. When every such row of a stored statement also appears in the incoming
+    one, it is the same statement: re-home the rows instead of duplicating them.
+    """
+    def _kind(account_type: str) -> str:
+        return "tdc" if account_type == "tdc" else "deposit"
+
+    available: dict[tuple, deque] = defaultdict(deque)
+    for item in incoming:
+        acct_type = item["account_type"]
+        is_specific = (
+            item["card_network"] is not None
+            if acct_type == "tdc"
+            else acct_type in ("checking", "savings", "wallet")
+        )
+        if is_specific:
+            available[(_kind(acct_type), item["signature"])].append(item)
+    if not available:
+        return
+
+    generic_rows = conn.execute(
+        """
+        SELECT t.id, t.source_file_id, t.account_id, t.account_type, t.currency,
+               t.close_date, t.date, t.description, t.amount
+        FROM transactions t
+        WHERE t.bank = ?
+          AND COALESCE(t.duplicate_key, '') NOT LIKE 'manual:%'
+          AND (t.account_type = 'account'
+               OR (t.account_type = 'tdc' AND t.card_network IS NULL))
+        ORDER BY t.id
+        """,
+        (bank,),
+    ).fetchall()
+    by_statement: dict[tuple, list] = defaultdict(list)
+    for row in generic_rows:
+        by_statement[(row["source_file_id"], row["account_id"])].append(row)
+
+    for (source_file_id, old_account_id), rows in by_statement.items():
+        needed = Counter((_kind(row["account_type"]), _movement_signature(row)) for row in rows)
+        if any(len(available.get(sig, ())) < count for sig, count in needed.items()):
+            continue
+        new_account_ids: set[int] = set()
+        for row in rows:
+            item = available[(_kind(row["account_type"]), _movement_signature(row))].popleft()
+            taken = conn.execute(
+                "SELECT 1 FROM transactions WHERE duplicate_key = ?", (item["duplicate_key"],)
+            ).fetchone()
+            if taken is not None:
+                continue
+            conn.execute(
+                """
+                UPDATE transactions
+                SET account_id = ?, account_type = ?, card_network = ?, duplicate_key = ?
+                WHERE id = ?
+                """,
+                (
+                    item["account_id"],
+                    item["account_type"],
+                    item["card_network"],
+                    item["duplicate_key"],
+                    row["id"],
+                ),
+            )
+            new_account_ids.add(item["account_id"])
+        if len(new_account_ids) == 1:
+            conn.execute(
+                "UPDATE OR IGNORE upcoming_installments SET account_id = ? "
+                "WHERE source_file_id = ? AND account_id = ?",
+                (new_account_ids.pop(), source_file_id, old_account_id),
+            )
+
+
 def _resolve_flow_type(txn: dict) -> str:
     raw_flow = txn.get("flow_type")
     if raw_flow is not None:
@@ -2819,6 +3094,8 @@ def write_intake_payload(
     db_path: str | None = None,
     close_date: str | None = None,
     balance_snapshots: list[dict] | None = None,
+    reprocess: bool = False,
+    on_persisted: Callable[[sqlite3.Connection], dict] | None = None,
 ) -> dict:
     """
     Task 4: Database Write.
@@ -2830,11 +3107,16 @@ def write_intake_payload(
     statement remains idempotent (INV-06).
     Marks source file as processed only after successful commit.
 
+    reprocess=True loads an already processed statement again and adds only the
+    movements that are missing. on_persisted runs inside the same transaction, after
+    all rows are stored and before commit; its result is returned as "transfers".
+
     Returns:
       {
         "file": file_name,
         "bank": bank,
         "transactions_written": count,
+        "transactions_skipped": rows already stored, never dropped silently,
         "balance_snapshots_written": snap_count,
         "status": "committed",
       }
@@ -2846,11 +3128,12 @@ def write_intake_payload(
     with fresh_connection(db_path) as conn:
         init_db(conn)
 
-        if is_file_processed(conn, target_file_id):
+        if is_file_processed(conn, target_file_id) and not reprocess:
             return {
                 "file": file_name,
                 "bank": bank,
                 "transactions_written": 0,
+                "transactions_skipped": len(transactions),
                 "balance_snapshots_written": 0,
                 "status": "already_processed",
             }
@@ -2859,25 +3142,15 @@ def write_intake_payload(
             conn.execute("BEGIN TRANSACTION")
 
             written_count = 0
-            occurrence_counts: dict[tuple[str, str, str, str], int] = {}
+            skipped_count = 0
+            occurrence_counts: Counter = Counter()
+            prepared: list[dict] = []
             tdc_account_by_network: dict[str | None, int] = {}
             default_tdc_account_id: int | None = None
             first_tdc_close_date: str | None = None
             first_any_close_date: str | None = None
 
             for txn in transactions:
-                base_tuple = (
-                    str(txn.get("close_date") or ""),
-                    str(txn["date"]),
-                    str(txn["description"]),
-                    str(txn["amount"]),
-                )
-                occurrence_index = occurrence_counts.get(base_tuple, 0)
-                occurrence_counts[base_tuple] = occurrence_index + 1
-                duplicate_key = transaction_duplicate_key(
-                    txn, occurrence_index=occurrence_index
-                )
-
                 account_id = txn.get("account_id")
                 if account_id is None:
                     account_id = get_or_create_account(
@@ -2888,6 +3161,29 @@ def write_intake_payload(
                         currency=txn.get("currency", "ARS"),
                         name=txn.get("account_name"),
                     )
+
+                signature = _movement_signature({
+                    "currency": txn.get("currency"),
+                    "close_date": txn.get("close_date"),
+                    "date": txn["date"],
+                    "description": txn["description"],
+                    "amount": txn["amount"],
+                })
+                occurrence_index = occurrence_counts[(account_id, signature)]
+                occurrence_counts[(account_id, signature)] += 1
+                currency, sig_close_date, *_ = signature
+                prepared.append({
+                    "txn": txn,
+                    "account_id": account_id,
+                    "account_type": (txn["account_type"] or "").strip().lower(),
+                    "card_network": txn.get("card_network"),
+                    "signature": signature,
+                    "duplicate_key": transaction_duplicate_key(
+                        {**txn, "currency": currency, "close_date": sig_close_date},
+                        occurrence_index=occurrence_index,
+                        account_id=account_id,
+                    ),
+                })
 
                 txn_close_date = str(txn.get("close_date") or "").strip() or None
                 if txn_close_date and first_any_close_date is None:
@@ -2904,6 +3200,39 @@ def write_intake_payload(
                     if txn_close_date and first_tdc_close_date is None:
                         first_tdc_close_date = txn_close_date
 
+            _adopt_generic_account_rows(conn, bank, prepared)
+
+            # When reprocessing, a model may word a stored movement differently. Match
+            # leftovers of this same file by account, date, and amount before inserting.
+            reworded: Counter = Counter()
+            if reprocess:
+                incoming_keys = {item["duplicate_key"] for item in prepared}
+                for row in conn.execute(
+                    "SELECT account_id, currency, date, amount, duplicate_key "
+                    "FROM transactions WHERE source_file_id = ?",
+                    (target_file_id,),
+                ).fetchall():
+                    if row["duplicate_key"] not in incoming_keys:
+                        reworded[
+                            (row["account_id"], row["currency"], row["date"], f"{row['amount']:.2f}")
+                        ] += 1
+
+            for item in prepared:
+                txn = item["txn"]
+                account_id = item["account_id"]
+                duplicate_key = item["duplicate_key"]
+                if conn.execute(
+                    "SELECT 1 FROM transactions WHERE duplicate_key = ?", (duplicate_key,)
+                ).fetchone():
+                    skipped_count += 1
+                    continue
+                currency, _, sig_date, _, sig_amount = item["signature"]
+                loose_key = (account_id, currency, sig_date, sig_amount)
+                if reworded[loose_key] > 0:
+                    reworded[loose_key] -= 1
+                    skipped_count += 1
+                    continue
+
                 flow_type = _resolve_flow_type(txn)
                 excluded = 1 if (txn.get("excluded_from_budget") or flow_type == "transfer") else 0
                 normalized_merchant = txn.get("normalized_merchant") or txn["description"]
@@ -2912,7 +3241,7 @@ def write_intake_payload(
 
                 cur = conn.execute(
                     """
-                    INSERT OR IGNORE INTO transactions (
+                    INSERT INTO transactions (
                         source_file_id, file_name, bank, account_type, card_network,
                         account_id, close_date, date, description, normalized_merchant,
                         amount, currency, installment, category, macro_group,
@@ -2942,9 +3271,6 @@ def write_intake_payload(
                         duplicate_key,
                     ),
                 )
-                if cur.rowcount == 0:
-                    continue
-
                 txn_id = cur.lastrowid
 
                 # Write embedding to vector store in the same transaction
@@ -3021,6 +3347,12 @@ def write_intake_payload(
                         currency=snap.get("currency", "ARS"),
                         name=snap.get("account_name"),
                     )
+                if reprocess and conn.execute(
+                    "SELECT 1 FROM balance_snapshots WHERE account_id = ? AND as_of_date = ? "
+                    "AND currency = ? AND source = 'manual'",
+                    (snap_account_id, snap["as_of_date"], snap.get("currency", "ARS")),
+                ).fetchone():
+                    continue  # keep the user's corrected balance
                 upsert_balance_snapshot(
                     conn,
                     account_id=snap_account_id,
@@ -3034,9 +3366,11 @@ def write_intake_payload(
 
             # Mark source file as processed inside the same transaction
             conn.execute(
-                "INSERT INTO processed_files (file_id, file_name, bank) VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO processed_files (file_id, file_name, bank) VALUES (?, ?, ?)",
                 (target_file_id, file_name, bank),
             )
+
+            transfer_stats = on_persisted(conn) if on_persisted is not None else {}
 
             conn.commit()
 
@@ -3044,6 +3378,8 @@ def write_intake_payload(
                 "file": file_name,
                 "bank": bank,
                 "transactions_written": written_count,
+                "transactions_skipped": skipped_count,
+                "transfers": transfer_stats,
                 "balance_snapshots_written": balance_snapshots_written,
                 "status": "committed",
             }
