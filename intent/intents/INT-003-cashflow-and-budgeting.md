@@ -44,7 +44,7 @@ Establish a concrete monthly 20/70/10 budget anchored to real monthly Net Income
 
 ## Cycle 2 — Investment Moves Are Not Spending or Income
 
-- **Cycle status**: `approved`
+- **Cycle status**: `in_progress` (implemented; pending independent verification)
 - **Depends On**: `INT-001 c4`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-08`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `analytics-specialist`, `ui-ux-expert`
@@ -56,7 +56,7 @@ Broker and fund subscriptions are stored as `expense`, and redemptions as `incom
 1. **Classification (`intake-engineer`)**: in deposit and wallet accounts, principal sent to or returned from a broker, FCI, or plazo fijo is `investment_move` in both directions.
 2. **Exceptions**: interest, dividends, and coupons remain `income`. Commissions and taxes remain `expense`.
 3. **Mixed credits**: a credit combining principal and interest is `investment_move` until the user splits or reclassifies it.
-4. **Savings credit (`analytics-specialist`)**: `20% Savings & Invest` shows contributions minus redemptions for the month, never below `0`. Linked investment events never count twice.
+4. **Savings credit (`analytics-specialist`)**: `20% Savings & Invest` shows contributions minus redemptions for the month, never below `0`. Linked investment events never count twice. Linking a redemption records a withdrawal on the holding.
 5. **Triage (`ui-ux-expert`)**: unlinked `investment_move` rows appear in Triage so the user can confirm them or link a holding, even though they already have a category.
 6. **Existing data (`db-architect`, `intake-engineer`)**: default rules are updated only if the user has not edited them. The user can re-evaluate historical rows; manual overrides are preserved.
 
