@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1115,6 +1115,31 @@ def _migrate_v15_to_v16(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 16")
 
 
+def _migrate_v16_to_v17(conn: sqlite3.Connection) -> None:
+    """Allow reimbursements as monthly income (INT-003 c8). SQLite cannot alter a CHECK."""
+    conn.execute("DROP TABLE IF EXISTS month_income_new")
+    conn.execute("""
+        CREATE TABLE month_income_new (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            month       TEXT NOT NULL,
+            income_type TEXT NOT NULL CHECK (
+                income_type IN ('salary', 'bonus', 'bond_coupon', 'dividend', 'reimbursement')
+            ),
+            amount      REAL NOT NULL CHECK (amount > 0),
+            note        TEXT,
+            created_at  TEXT DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute(
+        "INSERT INTO month_income_new (id, month, income_type, amount, note, created_at) "
+        "SELECT id, month, income_type, amount, note, created_at FROM month_income"
+    )
+    conn.execute("DROP TABLE month_income")
+    conn.execute("ALTER TABLE month_income_new RENAME TO month_income")
+
+    conn.execute("PRAGMA user_version = 17")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1158,6 +1183,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v14_to_v15(conn)
     if current_version < 16:
         _migrate_v15_to_v16(conn)
+    if current_version < 17:
+        _migrate_v16_to_v17(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -4781,7 +4808,7 @@ def delete_investment_event(conn: sqlite3.Connection, event_id: int) -> bool:
         return True
 
 
-INCOME_TYPES = ("salary", "bonus", "bond_coupon", "dividend")
+INCOME_TYPES = ("salary", "bonus", "bond_coupon", "dividend", "reimbursement")
 
 
 def clean_month(value) -> str:
