@@ -493,6 +493,7 @@
           Add an asset account and record your first <b>2-Min Balance Check-In</b> to track your Net Worth over time.
         </div>
         <div id="netWorthTimelineChart" class="nw-chart-wrapper"></div>
+        <div id="netWorthEstimatedNote" class="budget-empty-note" style="display: none;"></div>
 
         <div style="border-top: 1px solid var(--color-bg); padding-top: 10px;">
           <div class="section-title" style="font-size: 13px; margin-bottom: 10px;">
@@ -1313,7 +1314,7 @@
           <div class="rates-form-actions">
             <label class="checkbox-label">
               <input id="debtPayDecrementCb" type="checkbox" checked />
-              Decrement remaining installments by 1
+              Subtract from the current balance and installments (uncheck for past payments it already includes)
             </label>
             <div style="display: flex; align-items: center; gap: 10px;">
               <span id="debtPaymentFeedback" class="triage-status-pill" aria-live="polite"></span>

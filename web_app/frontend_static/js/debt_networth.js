@@ -961,6 +961,7 @@ function renderNetWorthKpiStrip() {
     debtSubEl.textContent = scope === 'liquid'
       ? 'Non-mortgage debt only (cards + cuotas + loans)'
       : 'Cards + cuotas + manual, UVA & mortgage loans';
+    if (netWorthData.estimated) debtSubEl.textContent += ' · Estimated';
   }
 
   if (metaEl) {
@@ -998,9 +999,15 @@ function renderNetWorthKpiStrip() {
 function renderNetWorthTimelineChart() {
   const chartEl = document.getElementById('netWorthTimelineChart');
   const emptyEl = document.getElementById('netWorthTimelineEmpty');
+  const estimatedEl = document.getElementById('netWorthEstimatedNote');
   if (!chartEl) return;
 
   const timeline = (netWorthData && Array.isArray(netWorthData.timeline)) ? netWorthData.timeline : [];
+  if (estimatedEl) {
+    const loans = [...new Set(timeline.flatMap(t => t.estimated_loans || []))];
+    estimatedEl.style.display = loans.length ? 'block' : 'none';
+    estimatedEl.textContent = `Months marked "est." use an estimated debt for: ${loans.join(', ')}. Add the missing UVA rates, and log past loan payments with "Subtract from the current balance" unchecked if the balance already includes them.`;
+  }
   if (!timeline.length) {
     if (emptyEl) emptyEl.style.display = 'block';
     chartEl.style.display = 'none';
@@ -1014,7 +1021,7 @@ function renderNetWorthTimelineChart() {
 
   const mode = netWorthData.mode || 'native';
   const targetCurr = netWorthData.currency || null;
-  const months = timeline.map(t => t.month);
+  const months = timeline.map(t => t.estimated ? `${t.month} est.` : t.month);
   const srLabels = timeline.map(t => (t.savings_rate != null && Number.isFinite(Number(t.savings_rate))) ? `${Number(t.savings_rate).toFixed(1)}%` : '—');
 
   let traces = [];
