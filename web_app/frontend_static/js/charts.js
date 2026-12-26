@@ -1439,7 +1439,7 @@ function populateBudgetScopeNames() {
     ).join('');
   } else {
     const defaultCat = Object.keys(categoryToMacroMap).find(c => c !== 'Other/Uncategorized') || 'Supermarket';
-    nameSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat);
+    nameSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat, true);
   }
 }
 
@@ -1606,10 +1606,14 @@ function populateManualCategoryOptions() {
     catSelect.innerHTML = `<option value="Income" selected>Income (20% Savings &amp; Invest)</option>` + buildCategoryOptionsMarkup('');
   } else {
     const prev = catSelect.value;
-    const defaultCat = (prev && prev !== 'Income' && categoryToMacroMap[prev])
+    if (flowType === 'transfer') {
+      catSelect.innerHTML = buildCategoryOptionsMarkup('Transfer');
+      return;
+    }
+    const defaultCat = (prev && prev !== 'Income' && categoryToMacroMap[prev] !== OUTSIDE_BUDGET_GROUP && categoryToMacroMap[prev])
       ? prev
       : (Object.keys(categoryToMacroMap).find(c => c !== 'Other/Uncategorized') || 'Supermarket');
-    catSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat);
+    catSelect.innerHTML = buildCategoryOptionsMarkup(defaultCat, true);
   }
 }
 

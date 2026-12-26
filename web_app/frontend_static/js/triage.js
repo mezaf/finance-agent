@@ -4,9 +4,10 @@
 // UNCATEGORIZED TRIAGE & CATEGORY RULES MANAGER (INT-001)
 // ==========================================================================
 
-function buildCategoryOptionsMarkup(selectedCategory) {
+function buildCategoryOptionsMarkup(selectedCategory, budgetOnly = false) {
   const grouped = {};
   Object.entries(categoryToMacroMap).forEach(([cat, macro]) => {
+    if (budgetOnly && macro === OUTSIDE_BUDGET_GROUP) return;
     const groupName = macro || 'Other';
     if (!grouped[groupName]) grouped[groupName] = [];
     grouped[groupName].push(cat);
@@ -78,6 +79,65 @@ function updateTriageBadge(count) {
   }
 }
 
+function triageRows(group) {
+  return uncategorizedTransactions.filter(tx => (tx.triage_group || 'spending') === group);
+}
+
+function setTriageGroup(group) {
+  activeTriageGroup = group === 'other' ? 'other' : 'spending';
+  renderTriageList();
+}
+
+function renderTriageGroupControls() {
+  const spending = triageRows('spending');
+  const other = triageRows('other');
+  updateTriageBadge(spending.length);
+  [['triageSpendingBtn', 'spending', 'Spending', spending], ['triageOtherBtn', 'other', 'Transfers & Other', other]]
+    .forEach(([id, group, label, rows]) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.textContent = `${label} (${rows.length})`;
+      btn.classList.toggle('active', activeTriageGroup === group);
+      btn.setAttribute('aria-pressed', String(activeTriageGroup === group));
+    });
+
+  // Hidden rows still affect the totals, so say by how much
+  const note = document.getElementById('triageOtherNote');
+  if (!note) return;
+  const totals = {};
+  other.filter(tx => tx.flow_type !== 'investment_move' && !tx.excluded_from_budget).forEach(tx => {
+    const curr = (tx.currency || 'ARS').toUpperCase();
+    totals[curr] = totals[curr] || { out: 0, in: 0 };
+    totals[curr][tx.flow_type === 'income' ? 'in' : 'out'] += tx.flow_type === 'income' ? tx.amount : -tx.amount;
+  });
+  const describe = key => Object.keys(totals).sort().filter(curr => Math.abs(totals[curr][key]) >= 0.005)
+    .map(curr => `${curr} ${formatRateNumber(totals[curr][key])}`).join(' + ');
+  const parts = [
+    describe('out') && `${describe('out')} still counts as spending`,
+    describe('in') && `${describe('in')} still counts as income`
+  ].filter(Boolean);
+  note.style.display = parts.length ? 'block' : 'none';
+  note.textContent = `In Transfers & Other, ${parts.join(' and ')}. Use the Transfer category for money that should not count.`;
+}
+
+function handleTriageCategoryChange(txnId, category) {
+  const flowSelect = document.getElementById(`triage-flow-${txnId}`);
+  const tx = uncategorizedTransactions.find(item => Number(item.id) === Number(txnId));
+  if (!flowSelect || !tx) return;
+  if (category === 'Transfer') flowSelect.value = 'transfer';
+  else if (category === 'Salary') flowSelect.value = tx.amount > 0 ? 'income' : 'expense';
+  else if (flowSelect.value === 'transfer') {
+    flowSelect.value = tx.flow_type !== 'transfer' ? tx.flow_type : (tx.amount > 0 ? 'income' : 'expense');
+  }
+}
+
+function handleTriageFlowChange(txnId, flowType) {
+  const catSelect = document.getElementById(`triage-cat-${txnId}`);
+  if (!catSelect) return;
+  if (flowType === 'transfer') catSelect.value = 'Transfer';
+  else if (catSelect.value === 'Transfer') catSelect.value = 'Other/Uncategorized';
+}
+
 async function loadTriageAndRules(options = {}) {
   const silent = Boolean(options.silent);
   if (!silent) {
@@ -86,7 +146,7 @@ async function loadTriageAndRules(options = {}) {
 
   try {
     const [txRes, rulesRes, invRes] = await Promise.all([
-      fetch('/api/transactions?uncategorized=true&limit=100'),
+      fetch('/api/transactions?uncategorized=true&limit=500'),
       fetch('/api/category_rules'),
       fetch('/api/investments?active_only=true')
     ]);
@@ -112,7 +172,6 @@ async function loadTriageAndRules(options = {}) {
       activeInvestmentsList = Array.isArray(invPayload.investments) ? invPayload.investments : [];
     }
 
-    updateTriageBadge(uncategorizedTransactions.length);
     populateRuleFormSelects();
     renderTriageList();
     renderRulesTable();
@@ -151,7 +210,9 @@ function renderTriageList() {
   const container = document.getElementById('triageList');
   if (!container) return;
 
-  if (!uncategorizedTransactions.length) {
+  renderTriageGroupControls();
+  const rows = triageRows(activeTriageGroup);
+  if (!rows.length) {
     container.innerHTML = `
       <div class="triage-empty-state">
         <div class="triage-empty-icon" aria-hidden="true">
@@ -160,12 +221,12 @@ function renderTriageList() {
           </svg>
         </div>
         <div class="triage-empty-title">Nothing to review!</div>
-        <div class="triage-empty-sub">There are no transactions waiting for triage right now.</div>
+        <div class="triage-empty-sub">${activeTriageGroup === 'spending' ? 'All your spending has a category.' : 'There are no transfers or other movements waiting for review.'}</div>
       </div>`;
     return;
   }
 
-  container.innerHTML = uncategorizedTransactions.map(tx => {
+  container.innerHTML = rows.slice(0, MAX_TRIAGE_ROWS).map(tx => {
     const txId = Number(tx.id);
     const merchant = (tx.normalized_merchant || tx.description || 'Unknown merchant').trim();
     const rawDesc = (tx.description || '').trim();
@@ -208,13 +269,13 @@ function renderTriageList() {
         <div class="triage-row-controls triage-row-controls-5col">
           <div class="field-group">
             <label class="field-label" for="triage-cat-${escapeHtml(txId)}">Category</label>
-            <select id="triage-cat-${escapeHtml(txId)}" class="form-select triage-category">
+            <select id="triage-cat-${escapeHtml(txId)}" class="form-select triage-category" onchange="handleTriageCategoryChange(${txId}, this.value)">
               ${buildCategoryOptionsMarkup(currentCategory)}
             </select>
           </div>
           <div class="field-group">
             <label class="field-label" for="triage-flow-${escapeHtml(txId)}">Flow Type</label>
-            <select id="triage-flow-${escapeHtml(txId)}" class="form-select triage-flow-type">
+            <select id="triage-flow-${escapeHtml(txId)}" class="form-select triage-flow-type" onchange="handleTriageFlowChange(${txId}, this.value)">
               ${buildFlowTypeOptionsMarkup(currentFlow, false)}
             </select>
           </div>
@@ -235,7 +296,9 @@ function renderTriageList() {
         </div>
         <div id="triage-error-${escapeHtml(txId)}" class="triage-row-error" role="alert"></div>
       </article>`;
-  }).join('');
+  }).join('') + (rows.length > MAX_TRIAGE_ROWS
+    ? `<div class="budget-empty-note">Showing the latest ${MAX_TRIAGE_ROWS} of ${rows.length}. The rest appear as you review these.</div>`
+    : '');
 }
 
 function handleTriageInvestmentSelect(txnId, val) {
@@ -296,7 +359,6 @@ async function saveTriageTransaction(txnId, createRule) {
     uncategorizedTransactions = uncategorizedTransactions.filter(
       item => Number(item.id) !== Number(txnId)
     );
-    updateTriageBadge(uncategorizedTransactions.length);
     renderTriageList();
 
     let latestCharts = patchData.charts || null;
