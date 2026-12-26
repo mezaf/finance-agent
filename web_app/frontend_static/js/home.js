@@ -118,6 +118,25 @@ function homeBill(bill, index, m, locked) {
     </div>`;
 }
 
+function homeSetLoan(value) {
+  const loan = homeData.selected.house_loan;
+  const amount = value.trim() === '' ? null : Number(value);
+  if (amount === (loan && !loan.estimated_from ? loan.amount : null)) return;
+  homeSave('PUT', '/api/month_loans', { month: homeData.selected.month, amount });
+}
+
+function homeLoan(loan, locked) {
+  const known = loan && !loan.estimated_from;
+  const note = !loan ? 'Enter what you pay this month'
+    : loan.estimated_from ? `Same as ${homeMonthName(loan.estimated_from, { month: 'long' })}. Enter an amount to change it`
+      : loan.entered ? 'Entered by you' : 'From your bank statement';
+  return `<div class="home-row">
+      <div>House loan<small>${note}</small>
+        <label class="home-due">Payment in pesos <input type="number" min="0" step="0.01" aria-label="House loan payment in pesos" value="${known ? loan.amount : ''}" placeholder="${loan ? loan.amount : ''}" onblur="homeSetLoan(this.value)" onkeydown="if (event.key === 'Enter') this.blur()" ${locked ? 'disabled' : ''} /></label></div>
+      <div class="home-pay"><span>${homeAmount(loan ? loan.amount : 0)}</span>${loan && loan.amount ? homePaidButton(loan.paid, `homeSetCheck('house_loan_paid', ${!loan.paid})`, 'House loan', locked) : ''}</div>
+    </div>`;
+}
+
 function renderHome(data) {
   homeData = data;
   const m = data.selected;
@@ -156,7 +175,7 @@ function renderHome(data) {
       <section class="home-card">
         <h2>To pay in ${name}</h2>
         ${m.bills.map((bill, index) => homeBill(bill, index, m, locked)).join('') || `<p class="home-muted">No card statement with a payment date in ${name}.</p>`}
-        ${loan ? `<div class="home-row"><div>House loan<small>${loan.estimated_from ? `Estimate: same as ${homeMonthName(loan.estimated_from, { month: 'long' })}` : 'From your bank statement'}</small></div><div class="home-pay"><span>${homeAmount(loan.amount)}</span>${homePaidButton(loan.paid, `homeSetCheck('house_loan_paid', ${!loan.paid})`, 'House loan', locked)}</div></div>` : ''}
+        ${homeLoan(loan, locked)}
         <div class="home-row home-total"><div>Total to pay</div><span>${homeAmount(m.to_pay)}</span></div>
         ${m.categories.length ? `<details class="home-muted"><summary>What the cards were for</summary>${m.categories.map(c => `<div class="home-row"><div>${escapeHtml(c.name === 'Other/Uncategorized' ? 'No category yet' : c.name)}</div><span>${homeAmount(c.amount)}</span></div>`).join('')}</details>` : ''}
         ${m.sources.length ? `<details class="home-muted"><summary>${m.sources.length} ${m.sources.length === 1 ? 'file' : 'files'} used</summary>${m.sources.map(escapeHtml).join('<br>')}</details>` : ''}
