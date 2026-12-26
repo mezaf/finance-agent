@@ -974,6 +974,8 @@ function renderNetWorthKpiStrip() {
     debtSubEl.textContent = scope === 'liquid'
       ? 'Non-mortgage debt only (cards + cuotas + loans)'
       : 'Cards + cuotas + manual, UVA & mortgage loans';
+    const fx = netWorthData.mortgage_fx;
+    if (fx && scope === 'total') debtSubEl.textContent += ` · Mortgage in the house's currency at MEP $${formatRateNumber(fx.rate)} (${fx.as_of_date})`;
     if (netWorthData.estimated) debtSubEl.textContent += ' · Estimated';
   }
 
@@ -996,6 +998,9 @@ function renderNetWorthKpiStrip() {
           pills.push(`<span class="nw-delta-pill${cls}">MoM ${escapeHtml(formatSignedCurrency(amt, curr))}</span>`);
         });
       }
+    }
+    if (delta && delta.house_added) {
+      pills.push('<span class="kpi-sub">MoM includes the house you added this month</span>');
     }
     if (netWorthData.latest_savings_rate != null && Number.isFinite(Number(netWorthData.latest_savings_rate))) {
       const sr = Number(netWorthData.latest_savings_rate);

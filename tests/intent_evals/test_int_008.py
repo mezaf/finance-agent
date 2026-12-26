@@ -401,11 +401,13 @@ class TestTwoTierNetWorth(unittest.TestCase, _IsolatedFlaskMixin):
         self.assertEqual(tiers["real_estate_linked_debt"]["by_currency"], {"USD": 100000.0})
         self.assertAlmostEqual(tiers["real_estate_net_equity"]["total"], 85000.0, delta=DELTA)
 
-    def test_total_scope_native_keeps_currencies_separate(self):
+    def test_total_scope_native_nets_the_mortgage_in_the_house_currency(self):
+        """INT-005 c3: at the MEP rate shown in the response."""
         body = self.client.get("/api/net_worth?scope=total&as_of_date=2026-01-31").get_json()
         self.assertEqual(body["mode"], "native")
-        self.assertEqual(body["net_worth"]["by_currency"]["USD"], 211200.0)
-        self.assertEqual(body["net_worth"]["by_currency"]["ARS"], -120000000.0)
+        self.assertEqual(body["net_worth"]["by_currency"]["USD"], 111200.0)
+        self.assertEqual(body["net_worth"]["by_currency"].get("ARS", 0.0), 0.0)
+        self.assertEqual(body["mortgage_fx"]["rate"], 1200.0)
 
     def test_default_scope_is_total(self):
         a = self.client.get("/api/net_worth?as_of_date=2026-01-31&convert_to=USD").get_json()

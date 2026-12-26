@@ -2387,6 +2387,34 @@ def _loan_debt_as_of(
     return totals, estimated
 
 
+def _linked_houses(conn, active_investments: list[dict[str, Any]]) -> dict[int, dict[str, str]]:
+    """For each mortgage linked to a house: the house's currency and the first date it has a value."""
+    try:
+        first_valuation = {
+            int(r["investment_id"]): str(r["first_date"])
+            for r in conn.execute(
+                "SELECT investment_id, MIN(event_date) AS first_date FROM investment_events "
+                "WHERE event_type = 'valuation' GROUP BY investment_id"
+            )
+        }
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+        first_valuation = {}
+    houses: dict[int, dict[str, str]] = {}
+    for h in active_investments:
+        if str(h.get("vehicle_type")) != "real_estate" or h.get("linked_debt_id") is None:
+            continue
+        dates = [d for d in (str(h.get("as_of_date") or ""), first_valuation.get(int(h["id"]))) if d]
+        house = {
+            "currency": (h.get("currency") or "USD").strip().upper(),
+            "since": min(dates, default=""),
+        }
+        known = houses.setdefault(int(h["linked_debt_id"]), house)
+        known["since"] = min(known["since"], house["since"])
+    return houses
+
+
 def _extract_savings_rate(cf_payload: dict) -> tuple[float | None, dict[str, float]]:
     if cf_payload["mode"] == "converted":
         target = cf_payload.get("currency")
@@ -2431,11 +2459,7 @@ def get_net_worth(
         for h in active_investments
         if h.get("account_id") is not None
     }
-    linked_mortgage_debt_ids = {
-        int(h["linked_debt_id"])
-        for h in active_investments
-        if str(h.get("vehicle_type")) == "real_estate" and h.get("linked_debt_id") is not None
-    }
+    houses = _linked_houses(conn, active_investments)
 
     if clean_as_of is not None:
         cutoff_date = clean_as_of
@@ -2525,19 +2549,46 @@ def get_net_worth(
 
     # Debt as known on each date: cards, installments, and loans (INT-005 c2)
     active_debts = _safe_list_debts(conn, active_only=True)
-    linked_debts = [d for d in active_debts if int(d["id"]) in linked_mortgage_debt_ids]
-    scoped_debts = (
-        [d for d in active_debts if int(d["id"]) not in linked_mortgage_debt_ids]
-        if clean_scope == "liquid"
-        else active_debts
-    )
+    linked_debts = [d for d in active_debts if int(d["id"]) in houses]
+    other_debts = [d for d in active_debts if int(d["id"]) not in houses]
+    scoped_debts = other_debts if clean_scope == "liquid" else active_debts
     loan_payments = _load_loan_payments(conn)
     card_history = load_card_history(conn)
     fallback_uva_row = _safe_get_latest_uva_rate(conn)
 
+    # In native mode a mortgage is shown in the currency of its house, so both can be netted
+    mortgage_fx = None
+    if fx_ctx["mode"] == "native":
+        mortgage_fx = resolve_fx_context(conn, convert_to="USD")["fx_applied"]
+    mortgage_converted = False
+
+    def mortgages_as_of(date: str, uva_row: dict | None) -> tuple[dict[str, float], list[str]]:
+        """Mortgages count only from the date their house has a value (INT-005 c3)."""
+        nonlocal mortgage_converted
+        totals: dict[str, float] = {}
+        estimated: list[str] = []
+        for debt in linked_debts:
+            house = houses[int(debt["id"])]
+            if date < house["since"]:
+                continue
+            owed, names = _loan_debt_as_of([debt], loan_payments, date, uva_row)
+            estimated += names
+            for curr, val in owed.items():
+                if mortgage_fx and curr != house["currency"]:
+                    val = round(convert_amount(val, curr, house["currency"], mortgage_fx["rate"]), 2)
+                    curr = house["currency"]
+                    mortgage_converted = True
+                totals[curr] = totals.get(curr, 0.0) + val
+        return totals, estimated
+
     def debt_as_of(date: str) -> tuple[dict[str, float], list[str], dict | None]:
         uva_row = _safe_get_latest_uva_rate(conn, on_or_before=date) or fallback_uva_row
-        totals, estimated = _loan_debt_as_of(scoped_debts, loan_payments, date, uva_row)
+        totals, estimated = _loan_debt_as_of(other_debts, loan_payments, date, uva_row)
+        if clean_scope == "total":
+            owed, names = mortgages_as_of(date, uva_row)
+            estimated += names
+            for curr, val in owed.items():
+                totals[curr] = totals.get(curr, 0.0) + val
         for source in (
             _unpaid_by_currency(get_card_balances(conn, date, history=card_history)["cards"]),
             _upcoming_installments_as_of(conn, date),
@@ -2547,9 +2598,7 @@ def get_net_worth(
         return totals, estimated, uva_row
 
     debt_by_curr, estimated_loans, cutoff_uva_row = debt_as_of(cutoff_date)
-    re_linked_debt_by_curr, _ = _loan_debt_as_of(
-        linked_debts, loan_payments, cutoff_date, cutoff_uva_row
-    )
+    re_linked_debt_by_curr, _ = mortgages_as_of(cutoff_date, cutoff_uva_row)
     uva_missing = cutoff_uva_row is None and any(
         bool(d.get("is_uva_indexed")) or (d.get("principal_unit") or "").strip().upper() == "UVA"
         for d in scoped_debts
@@ -2744,6 +2793,12 @@ def get_net_worth(
                         for curr in delta_currencies
                     }
                 }
+            # A house entered this month is not growth, so a percentage would mislead
+            delta_vs_prev["house_added"] = clean_scope == "total" and any(
+                h["since"][:7] == m for h in houses.values()
+            )
+            if delta_vs_prev["house_added"] and "pct" in delta_vs_prev:
+                delta_vs_prev["pct"] = None
 
         m_cf = get_cash_flow_summary(conn, month=m, convert_to=convert_to)
         m_sr, m_sr_by_curr = _extract_savings_rate(m_cf)
@@ -2812,6 +2867,10 @@ def get_net_worth(
         "currency": fx_ctx["currency"],
         "fx_applied": fx_ctx["fx_applied"],
         "fx_missing": fx_ctx["fx_missing"],
+        "mortgage_fx": (
+            {"rate": mortgage_fx["rate"], "as_of_date": mortgage_fx["as_of_date"]}
+            if mortgage_converted else None
+        ),
         "uva_missing": uva_missing,
         "latest_uva": cutoff_uva_row,
         "liquid_assets": liquid_assets,
