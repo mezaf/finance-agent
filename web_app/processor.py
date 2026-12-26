@@ -33,6 +33,7 @@ from data_load.categorize import (
     reapply_category_rules,
 )
 from data_load.embeddings import encode_transaction
+from data_load.transfers import reconcile_transfers
 from db import db
 
 DEFAULT_UPLOAD_FOLDER = ROOT_DIR / "uploaded_pdfs"
@@ -181,6 +182,92 @@ def get_uploaded_pdf_info(file_id: str) -> dict:
     }
 
 
+def _intake_message(verb: str, filename: str, result: dict) -> str:
+    message = f"{verb} {filename}: {result.get('transactions_written', 0)} transactions committed"
+    skipped = result.get("transactions_skipped", 0)
+    if skipped:
+        message += f", {skipped} skipped because they were already stored"
+    return message + "."
+
+
+def get_statements(*, db_path: str | None = None) -> list[dict]:
+    """List loaded statements and whether their PDF is still here to be reprocessed."""
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        statements = db.list_processed_files(conn)
+    for statement in statements:
+        try:
+            get_uploaded_pdf_path(statement["file_id"], include_processed=True)
+            statement["can_reprocess"] = True
+        except (FileNotFoundError, ValueError):
+            statement["can_reprocess"] = False
+    return statements
+
+
+def reprocess_statement(file_id: str) -> dict:
+    """
+    Read an already loaded statement again and add only its missing movements.
+
+    Raises ValueError for an invalid ID, LookupError if the statement was never loaded,
+    and FileNotFoundError if its PDF is no longer available.
+    """
+    clean_id = _validate_file_id(file_id)
+    with db.fresh_connection() as conn:
+        db.init_db(conn)
+        if not db.is_file_processed(conn, clean_id):
+            raise LookupError("This statement has not been loaded yet.")
+    pdf_path = get_uploaded_pdf_path(clean_id, include_processed=True)
+    filename = pdf_path.name.split("_", 1)[1]
+    result = run_intake(str(pdf_path), file_id=clean_id, filename=filename, reprocess=True)
+    return {
+        "success": True,
+        "message": _intake_message("Reprocessed", filename, result),
+        "transactions_written": result.get("transactions_written", 0),
+        "transactions_skipped": result.get("transactions_skipped", 0),
+        "result": result,
+        "charts": get_all_chart_data(),
+    }
+
+
+def get_owner_identities(*, db_path: str | None = None) -> list[dict]:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.list_owner_identities(conn)
+
+
+def save_owner_identity(payload: dict, *, db_path: str | None = None) -> dict:
+    """Store an owner identity and re-evaluate own transfers. Values are never logged."""
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            identity = db.create_owner_identity(conn, payload.get("kind"), payload.get("value"))
+            transfers = reconcile_transfers(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"identity": identity, "transfers": transfers}
+
+
+def remove_owner_identity(identity_id: int, *, db_path: str | None = None) -> dict | None:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            if not db.delete_owner_identity(conn, identity_id):
+                conn.rollback()
+                return None
+            transfers = reconcile_transfers(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"deleted": True, "id": identity_id, "transfers": transfers}
+
+
 def process_uploaded_pdf(file_id: str) -> dict:
     try:
         pdf_path = get_uploaded_pdf_path(file_id)
@@ -205,8 +292,9 @@ def process_uploaded_pdf(file_id: str) -> dict:
         return {
             "success": True,
             "action": "processed",
-            "message": f"Successfully processed {filename}: {result['transactions_written']} transactions committed.",
+            "message": _intake_message("Successfully processed", filename, result),
             "transactions_written": result.get("transactions_written", 0),
+            "transactions_skipped": result.get("transactions_skipped", 0),
             "result": result,
             "charts": charts,
         }
@@ -233,6 +321,7 @@ def start_intake_job(file_id: str) -> dict:
         "status": "queued",
         "message": f"Queued {info['file_name']} for processing...",
         "transactions_written": 0,
+        "transactions_skipped": 0,
         "result": None,
         "charts": None,
         "error": None,
@@ -257,6 +346,7 @@ def start_intake_job(file_id: str) -> dict:
                     current["status"] = "completed"
                     current["message"] = outcome.get("message") or f"Processed {info['file_name']}."
                     current["transactions_written"] = outcome.get("transactions_written", 0)
+                    current["transactions_skipped"] = outcome.get("transactions_skipped", 0)
                     current["result"] = outcome.get("result")
                     current["charts"] = outcome.get("charts")
                     current["error"] = None
@@ -583,6 +673,9 @@ def override_transaction(
                 if has_investment_id
                 else None
             )
+            # This decision can confirm or undo the match on the other side
+            reconcile_transfers(conn)
+            updated = db.get_transaction_by_id(conn, txn_id)
             conn.commit()
         except Exception:
             conn.rollback()
