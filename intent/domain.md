@@ -49,6 +49,8 @@ This glossary is the single authoritative definition for financial concepts acro
 
 Two categories are outside the budget: `Transfer` always has `flow_type = 'transfer'`, and `Salary` is `income`.
 
+`House Loan` is a need. `Retirement & Life Insurance` and `Car Plan` are savings, even when charged to a credit card.
+
 - **Fixed Rule**: Food delivery (`Rappi`, `PedidosYa`, `UberEats`, etc.) is **always** `Food Delivery` (`10% Leisure & Others`).
 - **Budget Target**: Monthly limit per Macro Group and/or Category, measured against monthly Net Income (bank inflows + manual income entries).
 - **Savings & Invest Credit**: `flow_type = 'investment_move'` contributions net of redemptions (monthly floor of `0`) and standalone unlinked `investment_events` (`event_type = 'contribution'`, `linked_transaction_id IS NULL`) credit **`20% Savings & Invest`** without inflating consumption expenses (`Net Monthly Expenses`). Linked events never double-count.

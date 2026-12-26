@@ -734,6 +734,7 @@ function closeRatesModal() {
   const modal = document.getElementById('ratesModal');
   if (!modal) return;
   modal.classList.remove('open');
+  if (activeView === 'home') fetchAndRenderHome();
 }
 
 function handleRatesModalBackdropClick(event) {

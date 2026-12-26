@@ -46,6 +46,7 @@ if __package__:
         get_analysis_data,
         get_balance_snapshots,
         get_budget_overview,
+    get_month_overview_data,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -121,6 +122,7 @@ else:
         get_analysis_data,
         get_balance_snapshots,
         get_budget_overview,
+    get_month_overview_data,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -671,6 +673,18 @@ def delete_uva_rate_route(as_of_date):
     if result is None:
         return jsonify({"error": f"UVA rate for {as_of_date} not found."}), 404
     return jsonify(result), 200
+
+
+@app.route("/api/month_overview", methods=["GET"])
+def month_overview_route():
+    month = (request.args.get("month") or "").strip() or None
+    try:
+        return jsonify(get_month_overview_data(month=month)), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/month_overview: {exc}")
+        return jsonify({"error": f"Failed to load the month: {str(exc)}"}), 500
 
 
 @app.route("/api/budget", methods=["GET"])

@@ -1,7 +1,7 @@
 // js/app.js — Primary 5-tab view router, global modal Escape bindings & page bootstrap (INT-007 & INT-008)
 
 function switchView(view) {
-  if (view === 'triage' || view === 'debt' || view === 'leakage' || view === 'investments') {
+  if (view === 'home' || view === 'triage' || view === 'debt' || view === 'leakage' || view === 'investments') {
     activeView = view;
   } else {
     activeView = 'dashboard';
@@ -18,7 +18,12 @@ function switchView(view) {
   const debtBtn = document.getElementById('navDebtBtn');
   const triageBtn = document.getElementById('navTriageBtn');
 
+  // The month overview is always in pesos, at each month's own rate
+  const currencyToggle = document.querySelector('.currency-controls .currency-toggle');
+  if (currencyToggle) currencyToggle.style.display = activeView === 'home' ? 'none' : '';
+
   const panels = [
+    [document.getElementById('homeView'), document.getElementById('navHomeBtn'), activeView === 'home', 'flex'],
     [dashboardEl, dashBtn, activeView === 'dashboard', 'grid'],
     [leakageEl, leakageBtn, activeView === 'leakage', 'flex'],
     [investmentsEl, investmentsBtn, activeView === 'investments', 'flex'],
@@ -34,7 +39,9 @@ function switchView(view) {
     }
   });
 
-  if (activeView === 'triage') {
+  if (activeView === 'home') {
+    fetchAndRenderHome();
+  } else if (activeView === 'triage') {
     loadTriageAndRules();
     loadOwnTransferSettings();
   } else if (activeView === 'leakage') {
@@ -55,6 +62,7 @@ function refreshAllViewsAfterIntake(chartsPayload = null) {
   if (chartsPayload) {
     applyChartsPayload(chartsPayload);
   }
+  if (activeView === 'home') fetchAndRenderHome();
   fetchAndRenderLiveCharts();
   fetchAndRenderBudget({ silent: true });
   fetchAndRenderLeakage({ silent: true });
@@ -111,6 +119,7 @@ document.addEventListener('DOMContentLoaded', () => {
   updateCurrencyToggleUI();
   updateAccountScopeUI();
   updateNetWorthScopeUI();
+  switchView('home');
   fetchAndRenderLiveCharts();
   fetchAndRenderBudget({ silent: true });
   fetchAndRenderLeakage({ silent: true });

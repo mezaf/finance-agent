@@ -8,10 +8,13 @@ const CATEGORY_COLORS = {
   "Supermarket": "#1B3A5C",
   "Utilities": "#3D6A94",
   "Insurance": "#7FA6C9",
+  "House Loan": "#26527E",
   
   // 20% Savings & Invest (Green Family)
   "Savings": "#2F6B4F",
   "Investment": "#6FA985",
+  "Retirement & Life Insurance": "#4C8B6A",
+  "Car Plan": "#8DBF9F",
 
   // 10% Leisure & Others (Warm Neutral Family)
   "Leisure": "#C58B2E",
@@ -36,7 +39,7 @@ let activeMonthFilter = null;
 let activeMacroFilter = null;
 let activeConvertTo = null; // null (native ARS+USD) | 'USD' | 'ARS'
 let activeAccountScope = 'all'; // 'all' | 'tdc'
-let activeView = 'dashboard';
+let activeView = 'home';
 let isPanelOpen = false;
 let lastUploadedFileId = null;
 let chatHistory = [];
@@ -94,6 +97,9 @@ let categoryToMacroMap = {
   "Insurance": "70% Needs/Fixed Pays",
   "Savings": "20% Savings & Invest",
   "Investment": "20% Savings & Invest",
+  "House Loan": "70% Needs/Fixed Pays",
+  "Retirement & Life Insurance": "20% Savings & Invest",
+  "Car Plan": "20% Savings & Invest",
   "Leisure": "10% Leisure & Others",
   "Streaming": "10% Leisure & Others",
   "Food Delivery": "10% Leisure & Others",
