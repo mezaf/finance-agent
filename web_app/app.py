@@ -51,6 +51,11 @@ if __package__:
     resolve_duplicate,
     restore_duplicate,
     get_month_overview_data,
+    add_month_income,
+    remove_month_income,
+    update_card_bill,
+    update_month_check,
+    set_month_closed,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -131,6 +136,11 @@ else:
     resolve_duplicate,
     restore_duplicate,
     get_month_overview_data,
+    add_month_income,
+    remove_month_income,
+    update_card_bill,
+    update_month_check,
+    set_month_closed,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -726,6 +736,50 @@ def month_overview_route():
     except Exception as exc:
         logger.exception(f"Exception during GET /api/month_overview: {exc}")
         return jsonify({"error": f"Failed to load the month: {str(exc)}"}), 500
+
+
+def _month_change(action, *args):
+    """Run a change to the monthly closing and return the month it applies to."""
+    try:
+        result = action(*args)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during {request.method} {request.path}: {exc}")
+        return jsonify({"error": "Failed to save the change."}), 500
+    if result is None:
+        return jsonify({"error": "Not found. Refresh the page."}), 404
+    return jsonify(result), 200
+
+
+def _json_object() -> dict:
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+@app.route("/api/month_income", methods=["POST"])
+def add_month_income_route():
+    return _month_change(add_month_income, _json_object())
+
+
+@app.route("/api/month_income/<int:income_id>", methods=["DELETE"])
+def remove_month_income_route(income_id):
+    return _month_change(remove_month_income, income_id)
+
+
+@app.route("/api/card_bills", methods=["PATCH"])
+def update_card_bill_route():
+    return _month_change(update_card_bill, _json_object())
+
+
+@app.route("/api/month_checks", methods=["PUT"])
+def update_month_check_route():
+    return _month_change(update_month_check, _json_object())
+
+
+@app.route("/api/month_closings/<month>", methods=["PUT", "DELETE"])
+def month_closing_route(month):
+    return _month_change(set_month_closed, month, request.method == "PUT")
 
 
 @app.route("/api/budget", methods=["GET"])
