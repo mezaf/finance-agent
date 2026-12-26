@@ -1,4 +1,4 @@
-"""INT-003 c6: the user adds up card statements, enters the income, and closes the month."""
+"""INT-003 c6 and c7: the user adds up card statements, enters income and loan, and closes the month."""
 
 from __future__ import annotations
 
@@ -148,11 +148,60 @@ class TestMonthClose(unittest.TestCase):
 
     def test_c6_8_house_loan_is_estimated_until_it_is_loaded(self):
         self.load("bank", [("2026-10-05", "587 DEBITO CUOTA 120-96-00000000", -900)], close="2026-10-31")
-        self.assertEqual(self.month("2026-10")["house_loan"], {"amount": 900, "estimated_from": None, "paid": False})
+        self.assertEqual(self.month("2026-10")["house_loan"], {"amount": 900, "estimated_from": None,
+                                                                "entered": False, "paid": False})
         self.assertEqual(self.month("2026-11")["house_loan"]["estimated_from"], "2026-10")
         month = self.send("put", "month_checks", {"month": "2026-11", "item": "house_loan_paid", "checked": True})
         self.assertEqual((month["selected"]["to_pay"], month["selected"]["pending"]), (900, 0))
         self.assertIsNone(self.month("2027-02")["house_loan"])
+
+    def loan(self, amount, month="2026-11", status=200):
+        return self.send("put", "month_loans", {"month": month, "amount": amount}, status)
+
+    def test_c7_1_and_2_loan_is_entered_and_carried_forward(self):
+        self.assertIsNone(self.month("2026-11")["house_loan"])
+        month = self.loan(850_000.5)["selected"]
+        self.assertEqual((month["to_pay"], month["pending"], month["house_loan"]["entered"]),
+                         (850_000.5, 850_000.5, True))
+        december = self.month("2026-12")["house_loan"]
+        self.assertEqual((december["amount"], december["estimated_from"], december["entered"]),
+                         (850_000.5, "2026-11", False))
+        self.loan(900_000, "2026-12")
+        self.assertEqual([self.month(m)["to_pay"] for m in ("2026-11", "2026-12")], [850_000.5, 900_000])
+        for bad in (-1, "x", "nan", True):
+            self.loan(bad, status=400)
+
+    def test_c7_3_entered_loan_replaces_the_statement_until_removed(self):
+        self.load("bank", [("2026-11-05", "587 DEBITO CUOTA 120-96-00000000", -900)])
+        self.assertEqual(self.loan(700)["selected"]["to_pay"], 700)
+        self.assertEqual(self.loan(None)["selected"]["to_pay"], 900)
+
+    def test_c7_4_zero_means_no_loan_and_a_closed_month_is_locked(self):
+        self.loan(500, "2026-10")
+        month = self.loan(0)["selected"]
+        self.assertEqual((month["to_pay"], month["checks"][2]["note"]), (0, None))
+        self.check_all()
+        self.send("put", "month_closings/2026-11")
+        self.loan(500, status=400)
+
+    def test_c8_1_reimbursement_adds_up_and_is_shown_apart(self):
+        self.income()
+        month = self.income(250, "reimbursement")["selected"]
+        self.assertEqual((month["received"], month["reimbursed"]), (1_250, 250))
+
+    def test_c8_2_migration_keeps_the_income_already_entered(self):
+        self.income(700, "bonus")
+        with db.fresh_connection() as conn:
+            before = db.list_month_income(conn)
+            conn.execute("DROP TABLE month_income")
+            conn.execute("PRAGMA user_version = 14")
+            db._migrate_v14_to_v15(conn)
+            conn.execute("INSERT INTO month_income VALUES (:id, :month, :income_type, :amount, :note, :created_at)",
+                         before[0])
+            conn.commit()
+            db.init_db(conn)
+            self.assertEqual(db.list_month_income(conn), before)
+        self.assertEqual(self.income(1, "reimbursement")["selected"]["received"], 701)
 
     def test_card_without_a_statement_this_month_is_named(self):
         self.card("visa", [("2026-10-10", "COTO", -500)])

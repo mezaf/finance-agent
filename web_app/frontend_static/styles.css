@@ -2879,6 +2879,7 @@ body {
 .home-pay { display: flex; align-items: center; gap: 12px; }
 .home-due { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 400; color: var(--color-text-secondary); }
 .home-due input { font: inherit; padding: 2px 4px; border: 1px solid var(--color-border); border-radius: 4px; }
+.home-due input[type="number"] { width: 130px; }
 .home-paid { min-width: 112px; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-surface); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .home-paid.done { background: #E3F3EC; border-color: #1C6B4F; color: #1C6B4F; }
 .home-paid:disabled { cursor: default; }

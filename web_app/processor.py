@@ -1222,6 +1222,19 @@ def update_month_check(payload: dict, *, db_path: str | None = None) -> dict:
     return _change_month(change, month, db_path)
 
 
+def update_month_loan(payload: dict, *, db_path: str | None = None) -> dict:
+    """Set the house loan payment of a month, or remove it with amount null."""
+    month = db.clean_month(payload.get("month"))
+    if "amount" not in payload:
+        raise ValueError("amount is required")
+
+    def change(conn):
+        _require_open(conn, month)
+        db.set_month_loan(conn, month, payload["amount"])
+
+    return _change_month(change, month, db_path)
+
+
 def set_month_closed(month: str, closed: bool, *, db_path: str | None = None) -> dict:
     """Close a month once every check is marked, or reopen it."""
     month = db.clean_month(month)

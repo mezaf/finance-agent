@@ -148,7 +148,7 @@ def list_card_bills(conn) -> list[dict]:
 
 
 def _house_loans(conn, rates: _Rates) -> dict[str, dict]:
-    """The loan debits of the bank statements, by month."""
+    """The loan payment of each month: what the user entered, else the bank statement debits."""
     loans: dict[str, dict] = {}
     for r in conn.execute(
         "SELECT date, amount, currency, file_name FROM transactions WHERE category = ? "
@@ -162,9 +162,13 @@ def _house_loans(conn, rates: _Rates) -> dict[str, dict]:
         if (r["currency"] or "ARS").strip().upper() == "USD":
             fx = rates.for_month(month)
             value *= fx["rate"] if fx else 0.0
-        loan = loans.setdefault(month, {"amount": 0.0, "files": set()})
+        loan = loans.setdefault(
+            month, {"amount": 0.0, "files": set(), "entered": False}
+        )
         loan["amount"] += value
         loan["files"].add(r["file_name"])
+    for month, amount in db.list_month_loans(conn).items():
+        loans[month] = {"amount": amount, "files": set(), "entered": True}
     return loans
 
 
@@ -188,10 +192,11 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
                 loan = {
                     "amount": round(found["amount"], 2),
                     "estimated_from": source if back else None,
+                    "entered": found["entered"] and not back,
                     "paid": (key, LOAN_PAID) in checks,
                 }
                 break
-        to_settle = due + ([{**loan, "name": "House loan"}] if loan else [])
+        to_settle = due + ([{**loan, "name": "House loan"}] if loan and loan["amount"] else [])
         received = sum(i["amount"] for i in entered)
         to_pay = sum(b["amount"] for b in to_settle)
         categories: dict[str, float] = defaultdict(float)
@@ -223,6 +228,9 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
                 abs(closing["received"] - received) >= 1 or abs(closing["to_pay"] - to_pay) >= 1
             ) else None,  # only when the data changed after closing
             "received": round(received, 2),
+            "reimbursed": round(
+                sum(i["amount"] for i in entered if i["income_type"] == "reimbursement"), 2
+            ),
             "to_pay": round(to_pay, 2),
             "pending": round(sum(b["amount"] for b in to_settle if not b["paid"]), 2),
             "left_over": round(received - to_pay, 2),

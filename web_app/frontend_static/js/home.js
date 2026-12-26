@@ -4,7 +4,7 @@ let homeMonth = null; // null = let the server pick the latest month with card s
 let homeData = null;
 let homeRequestId = 0;
 
-const HOME_INCOME_TYPES = { salary: 'Salary', bonus: 'Bonus', bond_coupon: 'Bond coupon', dividend: 'Dividend' };
+const HOME_INCOME_TYPES = { salary: 'Salary', bonus: 'Bonus', bond_coupon: 'Bond coupon', dividend: 'Dividend', reimbursement: 'Reimbursement' };
 
 function homeAmount(value) {
   return Math.round(Number(value) || 0).toLocaleString('en-US');
@@ -118,6 +118,25 @@ function homeBill(bill, index, m, locked) {
     </div>`;
 }
 
+function homeSetLoan(value) {
+  const loan = homeData.selected.house_loan;
+  const amount = value.trim() === '' ? null : Number(value);
+  if (amount === (loan && !loan.estimated_from ? loan.amount : null)) return;
+  homeSave('PUT', '/api/month_loans', { month: homeData.selected.month, amount });
+}
+
+function homeLoan(loan, locked) {
+  const known = loan && !loan.estimated_from;
+  const note = !loan ? 'Enter what you pay this month'
+    : loan.estimated_from ? `Same as ${homeMonthName(loan.estimated_from, { month: 'long' })}. Enter an amount to change it`
+      : loan.entered ? 'Entered by you' : 'From your bank statement';
+  return `<div class="home-row">
+      <div>House loan<small>${note}</small>
+        <label class="home-due">Payment in pesos <input type="number" min="0" step="0.01" aria-label="House loan payment in pesos" value="${known ? loan.amount : ''}" placeholder="${loan ? loan.amount : ''}" onblur="homeSetLoan(this.value)" onkeydown="if (event.key === 'Enter') this.blur()" ${locked ? 'disabled' : ''} /></label></div>
+      <div class="home-pay"><span>${homeAmount(loan ? loan.amount : 0)}</span>${loan && loan.amount ? homePaidButton(loan.paid, `homeSetCheck('house_loan_paid', ${!loan.paid})`, 'House loan', locked) : ''}</div>
+    </div>`;
+}
+
 function renderHome(data) {
   homeData = data;
   const m = data.selected;
@@ -148,7 +167,7 @@ function renderHome(data) {
       ${m.income.map(i => `<div class="home-row"><div>${HOME_INCOME_TYPES[i.income_type]}${i.note ? `<small>${escapeHtml(i.note)}</small>` : ''}</div><div class="home-pay"><span>${homeAmount(i.amount)}</span>${locked ? '' : `<button type="button" class="home-remove" aria-label="Remove ${HOME_INCOME_TYPES[i.income_type]} ${homeAmount(i.amount)}" onclick="homeSave('DELETE', '/api/month_income/${i.id}')">Remove</button>`}</div></div>`).join('') || '<p class="home-muted">No income entered yet.</p>'}
     </section>
     <section class="home-card home-kpis">
-      <div><small>Income</small><b>${homeAmount(m.received)}</b></div>
+      <div><small>Income</small><b>${homeAmount(m.received)}</b>${m.reimbursed ? `<small>Includes ${homeAmount(m.reimbursed)} reimbursed to you</small>` : ''}</div>
       <div><small>To pay</small><b>${homeAmount(m.to_pay)}</b><small>${m.to_pay && !m.pending ? 'All paid' : `${homeAmount(m.pending)} not paid yet`}</small></div>
       <div class="${short ? 'home-short' : ''}"><small>${short ? 'Short' : 'Left over'}</small><b>${homeAmount(Math.abs(m.left_over))}</b></div>
     </section>
@@ -156,7 +175,7 @@ function renderHome(data) {
       <section class="home-card">
         <h2>To pay in ${name}</h2>
         ${m.bills.map((bill, index) => homeBill(bill, index, m, locked)).join('') || `<p class="home-muted">No card statement with a payment date in ${name}.</p>`}
-        ${loan ? `<div class="home-row"><div>House loan<small>${loan.estimated_from ? `Estimate: same as ${homeMonthName(loan.estimated_from, { month: 'long' })}` : 'From your bank statement'}</small></div><div class="home-pay"><span>${homeAmount(loan.amount)}</span>${homePaidButton(loan.paid, `homeSetCheck('house_loan_paid', ${!loan.paid})`, 'House loan', locked)}</div></div>` : ''}
+        ${homeLoan(loan, locked)}
         <div class="home-row home-total"><div>Total to pay</div><span>${homeAmount(m.to_pay)}</span></div>
         ${m.categories.length ? `<details class="home-muted"><summary>What the cards were for</summary>${m.categories.map(c => `<div class="home-row"><div>${escapeHtml(c.name === 'Other/Uncategorized' ? 'No category yet' : c.name)}</div><span>${homeAmount(c.amount)}</span></div>`).join('')}</details>` : ''}
         ${m.sources.length ? `<details class="home-muted"><summary>${m.sources.length} ${m.sources.length === 1 ? 'file' : 'files'} used</summary>${m.sources.map(escapeHtml).join('<br>')}</details>` : ''}
