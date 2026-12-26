@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2` to `c6`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c7`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -198,3 +198,27 @@ The user did not find the automatic Overview useful. They want to add up the car
 | `003-c6-6` | The month is closed | Income, paid marks, payment dates, and checks are rejected until it is reopened |
 | `003-c6-7` | Another statement for a closed month is loaded | The month stays closed and the page shows the totals it was closed with |
 | `003-c6-8` | The loan was paid in October only | November shows it as an estimate |
+
+## Cycle 7 — House Loan Entered by Hand
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-003 c6` (replaces its contract point 4)
+- **Invariants**: `INV-01`, `INV-04`, `INV-05`
+- **Owner Roles**: `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+The user has no statement for the house loan, so its line was missing from the month.
+
+### Contract
+1. The house loan line is always shown, with an amount in pesos the user can enter for the month.
+2. The entered amount replaces a bank statement debit. Removing it brings the debit back.
+3. A month without an amount repeats the last of the previous 3 months and says so.
+4. Zero means no payment that month. A closed month cannot be changed.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c7-1` | An amount is entered for November | It is added to the total to pay and can be marked as paid |
+| `003-c7-2` | December has no amount | It repeats November's; entering one for December does not change November |
+| `003-c7-3` | A bank debit and an entered amount | Only the entered amount counts, until it is removed |
+| `003-c7-4` | Zero is entered, or the month is closed | Nothing is left to pay for it; a closed month rejects the change |
