@@ -257,17 +257,26 @@ def _replay_card(card: dict, payments: list[dict], as_of: str | None) -> tuple[l
     return balances, unallocated
 
 
-def get_card_balances(conn: sqlite3.Connection, as_of_date: str | None = None) -> dict[str, Any]:
+def load_card_history(conn: sqlite3.Connection) -> tuple[dict[tuple, dict], list[dict]]:
+    """Read all card statements and payments once, to value them at several dates."""
+    rows = _load_rows(conn)
+    cards = _build_cards(rows)
+    return cards, _collect_payments(rows, cards)
+
+
+def get_card_balances(
+    conn: sqlite3.Connection,
+    as_of_date: str | None = None,
+    *,
+    history: tuple[dict[tuple, dict], list[dict]] | None = None,
+) -> dict[str, Any]:
     """
     Unpaid balance per card and currency, as of a date (default: everything loaded).
 
     Returns {"cards": [...], "unallocated_payments": [...]}, both with source files.
     """
-    rows = _load_rows(conn)
-    cards = _build_cards(rows)
-    payments = [
-        p for p in _collect_payments(rows, cards) if as_of_date is None or p["date"] <= as_of_date
-    ]
+    cards, all_payments = history or load_card_history(conn)
+    payments = [p for p in all_payments if as_of_date is None or p["date"] <= as_of_date]
 
     balances: list[dict] = []
     unallocated = [p for p in payments if p["card"] is None]

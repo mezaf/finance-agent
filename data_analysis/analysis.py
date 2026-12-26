@@ -35,7 +35,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
-from data_analysis.card_debt import get_card_balances
+from data_analysis.card_debt import get_card_balances, load_card_history
 from data_load.embeddings import (
     encode_text,
     encode_transaction,
@@ -1880,6 +1880,46 @@ def get_uva_loan_monitor(
     }
 
 
+def _unpaid_by_currency(cards: list[dict[str, Any]]) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for card in cards:
+        if card["unpaid"] > 0.0:
+            totals[card["currency"]] = totals.get(card["currency"], 0.0) + card["unpaid"]
+    return totals
+
+
+def _upcoming_installments_as_of(conn, as_of_date: str | None = None) -> dict[str, float]:
+    """Future installments from each card's latest statement on or before a date (INV-07)."""
+    try:
+        rows = conn.execute(
+            """
+            WITH known AS (
+                SELECT bank,
+                       COALESCE(account_id, 0) AS account_key,
+                       COALESCE(statement_close_date, '') AS close_date,
+                       UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                       amount
+                FROM upcoming_installments
+                WHERE :as_of IS NULL OR COALESCE(statement_close_date, '') <= :as_of
+            )
+            SELECT k.currency, ROUND(SUM(ABS(k.amount)), 2) AS total
+            FROM known k
+            JOIN (SELECT bank, account_key, MAX(close_date) AS close_date
+                  FROM known GROUP BY bank, account_key) latest
+              ON k.bank = latest.bank
+             AND k.account_key = latest.account_key
+             AND k.close_date = latest.close_date
+            GROUP BY k.currency
+            """,
+            {"as_of": as_of_date},
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return {}
+        raise
+    return {r["currency"]: float(r["total"]) for r in rows if float(r["total"] or 0.0) > 0.0}
+
+
 def get_debt_summary(
     conn,
     convert_to: str | None = None,
@@ -1895,42 +1935,10 @@ def get_debt_summary(
 
     # (a) Card balances: statements minus payments, per card and currency (INT-004 c2)
     card_status = get_card_balances(conn)
-    card_bal_by_curr: dict[str, float] = {}
-    for card in card_status["cards"]:
-        if card["unpaid"] > 0.0:
-            curr = card["currency"]
-            card_bal_by_curr[curr] = card_bal_by_curr.get(curr, 0.0) + card["unpaid"]
+    card_bal_by_curr = _unpaid_by_currency(card_status["cards"])
 
     # (b) Upcoming installments: latest statement snapshot per card (INV-07)
-    upcoming_by_curr: dict[str, float] = {}
-    try:
-        upcoming_rows = conn.execute(
-            """
-            WITH latest_snapshots AS (
-                SELECT bank,
-                       COALESCE(account_id, 0) AS account_key,
-                       MAX(COALESCE(statement_close_date, '')) AS latest_close_date
-                FROM upcoming_installments
-                GROUP BY bank, COALESCE(account_id, 0)
-            )
-            SELECT UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS')) AS currency,
-                   ROUND(SUM(ABS(u.amount)), 2) AS total
-            FROM upcoming_installments u
-            JOIN latest_snapshots ls
-              ON u.bank = ls.bank
-             AND COALESCE(u.account_id, 0) = ls.account_key
-             AND COALESCE(u.statement_close_date, '') = ls.latest_close_date
-            GROUP BY UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS'))
-            """
-        ).fetchall()
-        for r in upcoming_rows:
-            tot = float(r["total"] or 0.0)
-            if tot > 0.0:
-                curr = r["currency"]
-                upcoming_by_curr[curr] = upcoming_by_curr.get(curr, 0.0) + tot
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
+    upcoming_by_curr = _upcoming_installments_as_of(conn)
 
     # (c) Manual loans (ARS, USD, and UVA valued at latest_uva)
     uva_monitor = get_uva_loan_monitor(conn, convert_to=convert_to)
@@ -2323,17 +2331,79 @@ def _latest_investment_balances_as_of(
     return scoped_inv, scoped_re, market_inv, retirement_inv, re_gross
 
 
-def _native_debt_by_currency_at_uva(
-    base_non_uva_debt_by_curr: dict[str, float],
-    active_uva_debts: list[dict[str, Any]],
-    uva_rate_val: float | None,
-) -> dict[str, float]:
-    debt_by_curr = dict(base_non_uva_debt_by_curr)
-    if uva_rate_val is not None:
-        for debt in active_uva_debts:
-            ars_val = round(float(debt["principal_remaining"]) * uva_rate_val, 2)
-            debt_by_curr["ARS"] = debt_by_curr.get("ARS", 0.0) + ars_val
-    return debt_by_curr
+def _load_loan_payments(conn) -> dict[int, list[dict[str, Any]]]:
+    """Return every recorded loan payment, oldest first, keyed by loan ID."""
+    payments: dict[int, list[dict[str, Any]]] = {}
+    try:
+        rows = conn.execute(
+            "SELECT debt_id, payment_date, principal_reduced_units FROM debt_payments "
+            "ORDER BY payment_date ASC, id ASC"
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return payments
+        raise
+    for r in rows:
+        payments.setdefault(int(r["debt_id"]), []).append(dict(r))
+    return payments
+
+
+def _loan_principal_as_of(
+    debt: dict[str, Any], payments: list[dict[str, Any]], as_of_date: str
+) -> tuple[float, bool]:
+    """
+    Return (principal owed on a date, whether it is exact).
+
+    Only today's principal is stored, so a past one is rebuilt by adding back the principal
+    paid since then. It is exact when the recorded payments cover that whole period.
+    """
+    current = float(debt["principal_remaining"])
+    start_date = str(debt.get("start_date") or "")[:10]
+    if start_date and as_of_date < start_date:
+        return 0.0, True
+
+    later = [p["principal_reduced_units"] for p in payments if str(p["payment_date"])[:10] > as_of_date]
+    original = float(debt["original_principal"])
+    principal = min(max(original, current), current + sum(float(v or 0.0) for v in later))
+    if None in later:
+        return principal, False
+    if as_of_date >= str(debt.get("updated_at") or "9999")[:10]:
+        return principal, True
+    if not payments:
+        return principal, False
+    all_reduced = sum(float(p["principal_reduced_units"] or 0.0) for p in payments)
+    explains_whole_loan = abs(original - all_reduced - current) <= 0.01
+    return principal, explains_whole_loan or as_of_date >= str(payments[0]["payment_date"])[:10]
+
+
+def _loan_debt_as_of(
+    debts: list[dict[str, Any]],
+    payments_by_debt: dict[int, list[dict[str, Any]]],
+    as_of_date: str,
+    uva_row: dict | None,
+) -> tuple[dict[str, float], list[str]]:
+    """Value loans on a date. Returns (total by currency, names of loans that are estimated)."""
+    totals: dict[str, float] = {}
+    estimated: list[str] = []
+    for debt in debts:
+        principal, exact = _loan_principal_as_of(
+            debt, payments_by_debt.get(int(debt["id"]), []), as_of_date
+        )
+        if principal <= 0.0 and exact:
+            continue
+        unit = (debt.get("principal_unit") or "ARS").strip().upper()
+        if bool(debt.get("is_uva_indexed")) or unit == "UVA":
+            if uva_row is None:
+                continue
+            # Without an older UVA rate, a later one is used
+            exact = exact and str(uva_row["as_of_date"])[:10] <= as_of_date
+            unit, value = "ARS", round(principal * float(uva_row["ars_per_uva"]), 2)
+        else:
+            value = round(principal, 2)
+        totals[unit] = totals.get(unit, 0.0) + value
+        if not exact:
+            estimated.append(str(debt["name"]))
+    return totals, estimated
 
 
 def _extract_savings_rate(cf_payload: dict) -> tuple[float | None, dict[str, float]]:
@@ -2472,57 +2542,37 @@ def get_net_worth(
             market_investments_tier_by_curr.get(curr, 0.0) + val
         )
 
-    native_debt_summary = get_debt_summary(conn, convert_to=None)
-
-    # Pre-split non-UVA vs UVA debt for consistent cutoff_date & timeline UVA valuation
-    non_uva_debt_by_curr: dict[str, float] = {}
-    for comp_key in ("card_balances", "upcoming_installments"):
-        for curr, val in native_debt_summary[comp_key].get("by_currency", {}).items():
-            non_uva_debt_by_curr[curr] = non_uva_debt_by_curr.get(curr, 0.0) + float(val)
-
+    # Debt as known on each date: cards, installments, and loans (INT-005 c2)
     active_debts = _safe_list_debts(conn, active_only=True)
-    active_uva_debts: list[dict[str, Any]] = []
-    re_linked_non_uva_by_curr: dict[str, float] = {}
-    re_linked_uva_debts: list[dict[str, Any]] = []
-
-    for debt in active_debts:
-        debt_id = int(debt["id"])
-        is_linked_mortgage = debt_id in linked_mortgage_debt_ids
-        unit = (debt.get("principal_unit") or "ARS").strip().upper()
-        is_uva = bool(debt.get("is_uva_indexed")) or unit == "UVA"
-
-        if is_linked_mortgage:
-            if is_uva:
-                re_linked_uva_debts.append(debt)
-            elif unit in ("ARS", "USD"):
-                re_linked_non_uva_by_curr[unit] = re_linked_non_uva_by_curr.get(unit, 0.0) + round(
-                    float(debt["principal_remaining"]), 2
-                )
-
-        if clean_scope == "liquid" and is_linked_mortgage:
-            continue
-
-        if is_uva:
-            active_uva_debts.append(debt)
-        elif unit in ("ARS", "USD"):
-            non_uva_debt_by_curr[unit] = non_uva_debt_by_curr.get(unit, 0.0) + round(
-                float(debt["principal_remaining"]), 2
-            )
-
+    linked_debts = [d for d in active_debts if int(d["id"]) in linked_mortgage_debt_ids]
+    scoped_debts = (
+        [d for d in active_debts if int(d["id"]) not in linked_mortgage_debt_ids]
+        if clean_scope == "liquid"
+        else active_debts
+    )
+    loan_payments = _load_loan_payments(conn)
+    card_history = load_card_history(conn)
     fallback_uva_row = _safe_get_latest_uva_rate(conn)
-    cutoff_uva_row = (
-        _safe_get_latest_uva_rate(conn, on_or_before=cutoff_date) or fallback_uva_row
+
+    def debt_as_of(date: str) -> tuple[dict[str, float], list[str], dict | None]:
+        uva_row = _safe_get_latest_uva_rate(conn, on_or_before=date) or fallback_uva_row
+        totals, estimated = _loan_debt_as_of(scoped_debts, loan_payments, date, uva_row)
+        for source in (
+            _unpaid_by_currency(get_card_balances(conn, date, history=card_history)["cards"]),
+            _upcoming_installments_as_of(conn, date),
+        ):
+            for curr, val in source.items():
+                totals[curr] = totals.get(curr, 0.0) + val
+        return totals, estimated, uva_row
+
+    debt_by_curr, estimated_loans, cutoff_uva_row = debt_as_of(cutoff_date)
+    re_linked_debt_by_curr, _ = _loan_debt_as_of(
+        linked_debts, loan_payments, cutoff_date, cutoff_uva_row
     )
-    cutoff_uva_val = (
-        float(cutoff_uva_row["ars_per_uva"]) if cutoff_uva_row is not None else None
+    uva_missing = cutoff_uva_row is None and any(
+        bool(d.get("is_uva_indexed")) or (d.get("principal_unit") or "").strip().upper() == "UVA"
+        for d in scoped_debts
     )
-    debt_by_curr = _native_debt_by_currency_at_uva(
-        non_uva_debt_by_curr, active_uva_debts, cutoff_uva_val
-    )
-    re_linked_debt_by_curr = _native_debt_by_currency_at_uva(
-        re_linked_non_uva_by_curr, re_linked_uva_debts, cutoff_uva_val
-    )
-    uva_missing = bool(active_uva_debts and cutoff_uva_row is None)
 
     active_currencies = sorted(
         set(liquid_by_curr.keys())
@@ -2661,11 +2711,7 @@ def get_net_worth(
         for curr, val in m_inv_h.items():
             m_inv[curr] = m_inv.get(curr, 0.0) + val
 
-        m_uva_row = _safe_get_latest_uva_rate(conn, on_or_before=month_end) or fallback_uva_row
-        m_uva_val = float(m_uva_row["ars_per_uva"]) if m_uva_row is not None else None
-        m_debt_map = _native_debt_by_currency_at_uva(
-            non_uva_debt_by_curr, active_uva_debts, m_uva_val
-        )
+        m_debt_map, m_estimated_loans, _ = debt_as_of(month_end)
 
         m_currencies = sorted(
             set(m_liq.keys()) | set(m_inv.keys()) | set(m_re.keys()) | set(m_debt_map.keys())
@@ -2733,6 +2779,8 @@ def get_net_worth(
             "delta_vs_prev": delta_vs_prev,
             "savings_rate": m_sr,
             "savings_rate_by_currency": m_sr_by_curr,
+            "estimated": bool(m_estimated_loans),
+            "estimated_loans": m_estimated_loans,
         }
         timeline.append(entry)
         prev_entry = entry
@@ -2795,6 +2843,8 @@ def get_net_worth(
         "mom_delta": mom_delta,
         "latest_savings_rate": latest_savings_rate,
         "accounts_latest": accounts_latest,
+        "estimated": bool(estimated_loans),
+        "estimated_loans": estimated_loans,
         "timeline": timeline,
     }
 
