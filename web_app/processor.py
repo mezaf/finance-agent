@@ -22,6 +22,8 @@ if str(ROOT_DIR) not in sys.path:
 
 logger = logging.getLogger("web_app.processor")
 
+# Loaded up front: importing it from two first requests at once can deadlock
+import data_analysis  # noqa: F401
 from data_load import run_intake
 from data_load.categorize import (
     CATEGORY_TO_MACRO_GROUP,
@@ -1031,6 +1033,12 @@ def remove_uva_rate(
             "as_of_date": as_of_date.strip(),
             "latest": db.get_latest_uva_rate(conn),
         }
+
+
+def get_month_overview_data(month: str | None = None, *, db_path: str | None = None) -> dict:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return data_analysis.get_month_overview(conn, month=month)
 
 
 def get_budget_overview(
