@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2` to `c5`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c6`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -165,3 +165,36 @@ The page listed income by type and spending by category. The user thinks in acco
 | `003-c5-2` | `900,000` moved between two own banks | Shown in the receiving account; the total does not change |
 | `003-c5-3` | Three cards, one of them paid | Each has its own line and date, ordered by date |
 | `003-c5-4` | Salary dollars without a Balanz statement, and part of the pesos already received | Only the rest is still to come |
+
+## Cycle 6 — Close the Month by Hand
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Replaces**: the Overview of cycles 3, 4, and 5
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`
+- **Owner Roles**: `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+The user did not find the automatic Overview useful. They want to add up the card statements paid in a month, enter the income they used for it, and close the month themselves.
+
+### Contract
+1. **To pay**: each card statement counts with its full amount (purchases, fees, and refunds, without payments) in the month of its **payment date**. October purchases paid in November are in November.
+2. **Payment date**: 10 days after the statement closes, labelled as estimated, until the user enters it. It is within 90 days after closing.
+3. **Paid**: the user marks each statement, and the house loan, as paid or not. Bank movements never do it.
+4. **House loan**: the debit in the bank statement; until it is loaded, the amount of the last of the previous 3 months, labelled as an estimate.
+5. **Income** is entered by hand, in pesos, for a month: salary, bonus, bond coupon, or dividend. No bank or Balanz movement is counted as income here.
+6. **Left over** = income − card statements − house loan.
+7. **Checklist**: statements loaded, amounts match, everything paid, income complete. The user checks each one. Notes name cards without a statement this month and bills not marked as paid.
+8. **Closing** needs every check. A closed month cannot be edited until it is reopened. If its totals change after closing, the page says so and shows the totals it was closed with.
+9. Dollar purchases use the month's rate: the average of its Balanz exchanges, else the last MEP rate entered.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c6-1` | A statement closed Oct 29 with purchases, a refund, and a payment of the previous one | November shows purchases less the refund; the bank payment changes nothing |
+| `003-c6-2` | The payment date changes to another month | The bill moves to that month |
+| `003-c6-3` | A bill is marked as paid and unmarked | Only the unpaid amount changes; the total does not |
+| `003-c6-4` | One income of each type | They add up; an unknown type or an amount of zero or less is rejected |
+| `003-c6-5` | A check is missing | The month cannot be closed |
+| `003-c6-6` | The month is closed | Income, paid marks, payment dates, and checks are rejected until it is reopened |
+| `003-c6-7` | Another statement for a closed month is loaded | The month stays closed and the page shows the totals it was closed with |
+| `003-c6-8` | The loan was paid in October only | November shows it as an estimate |

@@ -8,7 +8,7 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 - Transactions, balances, and upcoming installments must **always** be stored in their native currency (`ARS` or `USD`; `UVA` for UVA loan principal). Never convert currency at ingestion.
 - Never sum `ARS` and `USD` values into a single scalar without applying an explicit rate from `fx_rates`.
 - When the UI FX conversion toggle is enabled, convert on the fly using the **last available manual FX rate** and clearly display the rate and date applied.
-- **Exception (`INT-003 c3`)**: the monthly Overview converts each month at that month's own rate, so past months do not change when a new rate is added. It shows the rate and date used. Dollars exchanged at Balanz use the pesos really received (`INT-003 c4`).
+- **Exception (`INT-003 c6`)**: the monthly Overview converts the dollar purchases of each month at that month's own rate, so past months do not change when a new rate is added. It shows the rate and date used. The rate is the average of the month's exchanges at Balanz, else the last MEP rate entered.
 
 ### `INV-02` — Refunds Offset Spend
 - Positive credit card or bank refunds/rebates (`flow_type = 'refund'`) must reduce net spend rather than inflate spend totals via `ABS(amount)`.
@@ -16,7 +16,7 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 ### `INV-03` — Internal Transfers & Same-Bank TDC Payments Are Neutral
 - Transfers between owned accounts and credit card payments (`flow_type = 'transfer'`, `excluded_from_budget = 1`) must **never** be counted as income or expense.
 - By domain rule, a credit card is assumed to be paid from the checking/savings account at the **same bank**; both the bank-side debit and card-side `"su pago"` credit must be tagged as transfers.
-- The monthly Overview (`INT-003 c3`) uses card payments only to decide when, and for how much, a card bill counts. A bill and its purchases are never both counted.
+- The monthly Overview (`INT-003 c6`) adds up card statements and never counts the payments of those cards.
 
 ### `INV-04` — Deterministic Financial Math Only
 - All sums, percentages, budget comparisons, debt totals, UVA indexation calculations, leakage metrics, and Net Worth figures must be computed strictly by deterministic SQL/Python.
