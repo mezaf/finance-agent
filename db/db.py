@@ -68,7 +68,7 @@ DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
         20,
     ),
     (
-        r"\btransferencia\s+(entre\s+cuentas|a\s+(cuenta|caja\s+de\s+ahorro)\s+propia)\b",
+        r"\btransferencia\s+(entre\s+cuentas|(?:a|de|desde|hacia)\s+(?:cuenta|caja\s+de\s+ahorro|cta\.?)\s+propia)\b",
         "regex",
         "Other/Uncategorized",
         "10% Leisure & Others",
