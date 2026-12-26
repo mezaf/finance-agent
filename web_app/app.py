@@ -55,6 +55,7 @@ if __package__:
     remove_month_income,
     update_card_bill,
     update_month_check,
+    update_month_loan,
     set_month_closed,
         get_budget_targets,
         get_category_rules,
@@ -140,6 +141,7 @@ else:
     remove_month_income,
     update_card_bill,
     update_month_check,
+    update_month_loan,
     set_month_closed,
         get_budget_targets,
         get_category_rules,
@@ -775,6 +777,11 @@ def update_card_bill_route():
 @app.route("/api/month_checks", methods=["PUT"])
 def update_month_check_route():
     return _month_change(update_month_check, _json_object())
+
+
+@app.route("/api/month_loans", methods=["PUT"])
+def update_month_loan_route():
+    return _month_change(update_month_loan, _json_object())
 
 
 @app.route("/api/month_closings/<month>", methods=["PUT", "DELETE"])
