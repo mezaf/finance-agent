@@ -36,6 +36,7 @@ function switchView(view) {
 
   if (activeView === 'triage') {
     loadTriageAndRules();
+    loadOwnTransferSettings();
   } else if (activeView === 'leakage') {
     fetchAndRenderLeakage();
   } else if (activeView === 'investments') {

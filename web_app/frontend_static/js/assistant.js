@@ -224,6 +224,10 @@ async function uploadFile(file) {
   }
 }
 
+function formatSkippedNote(skipped) {
+  return Number(skipped) > 0 ? `, ${Number(skipped)} skipped because they were already stored` : '';
+}
+
 async function processUploadedFileId(fileId, fileName) {
   const safeFileName = fileName || 'statement';
   setAppStatus('processing', `Processing ${safeFileName}...`);
@@ -264,7 +268,7 @@ async function processUploadedFileId(fileId, fileName) {
       lastUploadedFileId = null;
       const txCount = data.transactions_written || 0;
       if (statusEl) statusEl.textContent = `Done: ${txCount} transactions from ${safeFileName}`;
-      const doneMsg = `Successfully processed '${safeFileName}' — ${txCount} transactions committed to database. Charts are updating now.`;
+      const doneMsg = `Successfully processed '${safeFileName}' — ${txCount} transactions committed to database${formatSkippedNote(data.transactions_skipped)}. Charts are updating now.`;
       addChatMessage('assistant', doneMsg);
       appendChatTurn('assistant', doneMsg);
       setAppStatus('success', `${txCount} transactions loaded`);
@@ -313,7 +317,7 @@ async function pollIntakeJob(jobId, fileName = 'statement') {
           statusEl.style.display = 'block';
           statusEl.textContent = `Done: ${txCount} transactions from ${resolvedName}`;
         }
-        const doneMsg = payload.message || `Successfully processed '${resolvedName}' — ${txCount} transactions committed to database. Views updated.`;
+        const doneMsg = payload.message || `Successfully processed '${resolvedName}' — ${txCount} transactions committed to database${formatSkippedNote(payload.transactions_skipped)}. Views updated.`;
         addChatMessage('assistant', doneMsg);
         appendChatTurn('assistant', doneMsg);
         setAppStatus('success', `${txCount} transactions loaded`);

@@ -755,6 +755,60 @@
         </div>
       </section>
 
+      <!-- Own-Transfer Identities (INT-001 c4) -->
+      <section class="triage-card-section">
+        <div class="section-header-row">
+          <div>
+            <div class="section-title">My Names &amp; Accounts</div>
+            <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px;">Used to recognize transfers between your own accounts. Stored only on this computer.</div>
+          </div>
+          <span id="ownerIdentityFeedback" class="triage-status-pill" aria-live="polite"></span>
+        </div>
+        <form class="add-rule-form" onsubmit="handleOwnerIdentitySubmit(event)">
+          <div class="add-rule-grid">
+            <div class="field-group">
+              <label class="field-label" for="ownerIdentityKind">Type</label>
+              <select id="ownerIdentityKind" class="form-select">
+                <option value="name">Name</option>
+                <option value="cuit">CUIT/CUIL</option>
+                <option value="cbu">CBU/CVU</option>
+                <option value="alias">Alias</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ownerIdentityValue">Value</label>
+              <input id="ownerIdentityValue" class="form-input" type="text" autocomplete="off" required />
+            </div>
+          </div>
+          <div class="add-rule-footer">
+            <button type="submit" id="ownerIdentitySubmitBtn" class="btn-primary">Add</button>
+          </div>
+        </form>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead><tr><th>Type</th><th>Value</th><th>Action</th></tr></thead>
+            <tbody id="ownerIdentitiesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Loaded Statements & Reprocessing (INT-001 c4) -->
+      <section class="triage-card-section">
+        <div class="section-header-row">
+          <div>
+            <div class="section-title">Loaded Statements</div>
+            <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px;">Reprocessing adds only missing movements and keeps your changes. Card, BNA, Santander, and Cencopay PDFs are sent to Gemini again.</div>
+          </div>
+          <span id="statementsFeedback" class="triage-status-pill" aria-live="polite"></span>
+        </div>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead><tr><th>Statement</th><th>Bank</th><th>Movements</th><th>Action</th></tr></thead>
+            <tbody id="statementsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
     </main>
 
     <!-- Slim Assistant Tab (Always Visible when Collapsed) -->
