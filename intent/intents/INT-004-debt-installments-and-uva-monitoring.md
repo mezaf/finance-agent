@@ -51,7 +51,7 @@ Understand total debt in one place — combining credit card balances, active in
 
 ## Cycle 2 — Card Payments Reduce Card Debt
 
-- **Cycle status**: `proposed` (pending user approval)
+- **Cycle status**: `approved`
 - **Depends On**: `INT-001 c4`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`, `INV-07`
 - **Owner Roles**: `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`

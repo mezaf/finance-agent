@@ -53,7 +53,7 @@ Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time 
 
 ## Cycle 2 — Net Worth Uses Debt as of Each Date
 
-- **Cycle status**: `proposed` (pending user approval)
+- **Cycle status**: `approved`
 - **Depends On**: `INT-004 c2`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`
 - **Owner Roles**: `analytics-specialist`, `ui-ux-expert`

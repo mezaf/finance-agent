@@ -44,7 +44,7 @@ Establish a concrete monthly 20/70/10 budget anchored to real monthly Net Income
 
 ## Cycle 2 — Investment Moves Are Not Spending or Income
 
-- **Cycle status**: `proposed` (pending user approval)
+- **Cycle status**: `approved`
 - **Depends On**: `INT-001 c4`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-08`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `analytics-specialist`, `ui-ux-expert`

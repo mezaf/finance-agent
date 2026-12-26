@@ -44,7 +44,7 @@ Use a fast, clean, responsive, modular dashboard covering Overview/Budget, Money
 
 ## Cycle 2 — The Assistant Answers the Question Asked
 
-- **Cycle status**: `proposed` (pending user approval)
+- **Cycle status**: `approved`
 - **Depends On**: `INT-003 c2`, `INT-004 c2`, `INT-005 c2`
 - **Invariants**: `INV-01`, `INV-02`, `INV-04`, `INV-05`, `INV-09`
 - **Owner Roles**: `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`

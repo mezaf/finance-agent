@@ -55,7 +55,7 @@ Load Argentine bank and wallet PDF statements reliably without losing legitimate
 
 ## Cycle 4 — Lossless Cross-Account Intake & Own-Transfer Detection
 
-- **Cycle status**: `proposed` (pending user approval)
+- **Cycle status**: `in_progress` (implemented; pending independent verification)
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
 
@@ -69,7 +69,7 @@ Load Argentine bank and wallet PDF statements reliably without losing legitimate
 2. **Recovery (`db-architect`, `backend-api-engineer`)**: rows dropped before this cycle can be recovered by reprocessing an already processed statement. Reprocessing adds only missing rows and preserves every `manual_override`.
 3. **Owner identity (`db-architect`, `backend-api-engineer`, `ui-ux-expert`)**: the user can store their own names, CUIT/CUIL, CBU/CVU, and aliases locally. These values are never logged or committed.
 4. **Own transfers (`intake-engineer`)**: a deposit or wallet movement is an own transfer when either:
-   - its description matches a stored owner identity; or
+   - it reads as a transfer and matches a stored owner identity (salaries, fees, and taxes naming the owner do not count); or
    - it pairs one-to-one with an opposite movement in another owned account: same currency, difference `<= 0.01`, at most 3 days apart, and both descriptions read as transfers.
 5. **No guessing (`INV-05`)**: equal amounts alone never create a pair. If several candidates fit, none is tagged and all are sent to Triage as possible transfers.
 6. **Pairing across files (`intake-engineer`)**: own-transfer and same-bank card-payment pairing also considers persisted movements. Results do not depend on file load order. `manual_override = 1` rows are never changed.
