@@ -44,7 +44,7 @@ Use a fast, clean, responsive, modular dashboard covering Overview/Budget, Money
 
 ## Cycle 2 — The Assistant Answers the Question Asked
 
-- **Cycle status**: `approved`
+- **Cycle status**: `in_progress` (implemented; pending independent verification)
 - **Depends On**: `INT-003 c2`, `INT-004 c2`, `INT-005 c2`
 - **Invariants**: `INV-01`, `INV-02`, `INV-04`, `INV-05`, `INV-09`
 - **Owner Roles**: `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
@@ -57,7 +57,7 @@ The assistant reads credit cards only. When it does not recognize a category or 
 2. **One source of numbers**: answers reuse the dashboard's analytics functions, so both always agree.
 3. **Scope**: spending covers all accounts by default. The user can limit it to cards, one bank, or one account type. Every answer states its scope, period, and currency.
 4. **Categories**: all categories in `domain.md` are recognized.
-5. **No substitution**: if a category, topic, or filter is not understood, the assistant says so and returns no total.
+5. **No substitution**: if a category, topic, or filter is not understood, or the topic cannot apply it, the assistant says so and returns no total. Amounts are answered in their original currency only.
 6. **Fallback route**: `/api/analysis_query` nets refunds and never adds ARS to USD.
 7. **No Gemini dependency**: every answer works without `GEMINI_API_KEY`, and no financial data is sent to an LLM from chat.
 
