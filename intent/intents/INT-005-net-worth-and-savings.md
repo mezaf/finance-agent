@@ -53,7 +53,7 @@ Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time 
 
 ## Cycle 2 — Net Worth Uses Debt as of Each Date
 
-- **Cycle status**: `approved`
+- **Cycle status**: `in_progress` (implemented; pending independent verification)
 - **Depends On**: `INT-004 c2`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`
 - **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
@@ -64,7 +64,8 @@ Net Worth inherits the paid-card error. Its timeline also subtracts today's card
 ### Contract
 1. Net Worth and each timeline month use card balances and installment snapshots known **as of that date**.
 2. Paying a card changes cash and debt equally, so it does not change Net Worth.
-3. If a past manual loan balance cannot be determined from `debt_payments`, the affected month is marked as estimated instead of being shown as exact.
+3. If a past manual loan balance cannot be determined from `debt_payments`, the affected month is marked as estimated instead of being shown as exact. The same applies when a UVA loan has no UVA rate on or before that date.
+4. A loan does not count before its start date.
 
 ### Acceptance Criteria
 | ID | Given | Then |
