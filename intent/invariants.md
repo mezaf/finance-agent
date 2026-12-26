@@ -27,6 +27,7 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 
 ### `INV-06` — Idempotent, Lossless Persistence
 - Re-ingesting the same statement file must never create duplicate transactions or upcoming installments.
+- Identical movements in **different accounts** must all be preserved. Rows skipped as duplicates must be reported, never dropped silently.
 - Two legitimate identical purchases on the same date for the same amount within the same statement must **both** be preserved (statement-scoped occurrence index in `duplicate_key`).
 - Relational and vector writes for a statement commit atomically in a single SQLite transaction.
 

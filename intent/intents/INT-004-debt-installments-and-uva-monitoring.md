@@ -1,6 +1,6 @@
 # INT-004: Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
@@ -46,3 +46,34 @@ Understand total debt in one place — combining credit card balances, active in
 ## Verification Criteria (`tests/intent_evals/`)
 1. A UVA loan of `10,000 UVA` remaining at `ars_per_uva = 1,200` values at `12,000,000 ARS`; when `ars_per_uva` rises to `1,320` (+10%) while USD MEP stays flat at `1,200`, the UVA monitor reports `+1,200,000 ARS` indexation growth and `+1,000 USD` (+10%) real-terms USD debt increase (`INV-04`).
 2. An active `C.06/06` installment plan appears in "cash flow freed next month", while `C.03/06` shows 3 remaining cuotas and payoff month +3 months.
+
+---
+
+## Cycle 2 — Card Payments Reduce Card Debt
+
+- **Cycle status**: `proposed` (pending user approval)
+- **Depends On**: `INT-001 c4`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`, `INV-07`
+- **Owner Roles**: `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+Card debt equals the latest statement's net charges. It ignores later payments, and it ignores any unpaid amount from earlier statements.
+
+### Contract
+1. **Unpaid balance**: for each card and currency, as of a given date, `unpaid = MAX(0, carried balance + statement net charges - payments)`.
+2. **One payment, counted once**: the bank debit and the card's `SU PAGO` credit are the same payment when paired by `INT-001 c4`.
+3. **Assigning a payment**: use the card credit, then the network named in the bank debit, then the bank's only card. If the card is still unclear, do not reduce any balance; return the payment as `unallocated_payments` and show it in the Debt view.
+4. **Partial payments**: any unpaid remainder carries into the next cycle.
+5. **Currency**: a payment reduces only the balance in its own currency. Paying a USD balance in ARS is left unallocated.
+6. **Traceability**: each card balance lists its statement and the payments applied, with source files.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `004-c2-1` | Visa charges `300,000`, closing `2026-07-20`; `PAGO TARJETA VISA -300,000` on `2026-08-05` | Card debt is `300,000` on `2026-08-04` and `0` on `2026-08-05` |
+| `004-c2-2` | The next statement also contains `SU PAGO +300,000` | The payment is applied once |
+| `004-c2-3` | A payment of `100,000` against `300,000` | Card debt is `200,000` |
+| `004-c2-4` | After `004-c2-3`, the next statement adds `50,000` of charges and no other payment | Card debt is `250,000` |
+| `004-c2-5` | Visa and Mastercard at one bank, and an unspecific `PAGO TARJETA` with no paired card credit | Neither balance changes; the payment is reported as unallocated |
+| `004-c2-6` | Balances of `300,000 ARS` and `100 USD`; an ARS payment of `300,000` | `0 ARS` and `100 USD` remain |
+| `004-c2-7` | A payment is applied | Remaining future installments are unchanged |

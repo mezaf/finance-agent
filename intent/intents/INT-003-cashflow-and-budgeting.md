@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -39,3 +39,35 @@ Establish a concrete monthly 20/70/10 budget anchored to real monthly Net Income
 ## Verification Criteria (`tests/intent_evals/`)
 1. Salary (`+2,000,000 ARS`, checking), rent (`-600,000 ARS`, checking), Visa supermarket (`-200,000 ARS`, tdc), and same-bank Visa payment (`-200,000 ARS` checking + `+200,000 ARS` Visa) yield: Net Income `2,000,000`, Total Expenses `800,000`, Savings Rate `60%` (`INV-03`, `INV-04`).
 2. Budget progress bars accurately reflect `actual / target` in both native and FX-converted views.
+
+---
+
+## Cycle 2 — Investment Moves Are Not Spending or Income
+
+- **Cycle status**: `proposed` (pending user approval)
+- **Depends On**: `INT-001 c4`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-08`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+Broker and fund subscriptions are stored as `expense`, and redemptions as `income`. This lowers the savings rate, and Triage does not show these rows because they already have a category.
+
+### Contract
+1. **Classification (`intake-engineer`)**: in deposit and wallet accounts, principal sent to or returned from a broker, FCI, or plazo fijo is `investment_move` in both directions.
+2. **Exceptions**: interest, dividends, and coupons remain `income`. Commissions and taxes remain `expense`.
+3. **Mixed credits**: a credit combining principal and interest is `investment_move` until the user splits or reclassifies it.
+4. **Savings credit (`analytics-specialist`)**: `20% Savings & Invest` shows contributions minus redemptions for the month, never below `0`. Linked investment events never count twice.
+5. **Triage (`ui-ux-expert`)**: unlinked `investment_move` rows appear in Triage so the user can confirm them or link a holding, even though they already have a category.
+6. **Existing data (`db-architect`, `intake-engineer`)**: default rules are updated only if the user has not edited them. The user can re-evaluate historical rows; manual overrides are preserved.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c2-1` | Salary `+2,000,000`, rent `-1,000,000`, `TRANSFERENCIA BALANZ CAPITAL -600,000`, `SUSCRIPCION FCI FIMA -300,000`, `RESCATE FCI FIMA +300,000` | Income `2,000,000`, expenses `1,000,000`, savings rate `50%` |
+| `003-c2-2` | The same month | `20% Savings & Invest` actual is `600,000` |
+| `003-c2-3` | Redemptions exceed contributions | Savings actual is `0`; income does not increase |
+| `003-c2-4` | `COMISION BALANZ -5,000` and `DIVIDENDOS BALANZ +20,000` | Expense `5,000` and income `20,000` |
+| `003-c2-5` | An auto-tagged, unlinked `investment_move` | It appears in Triage and leaves after being confirmed or linked |
+| `003-c2-6` | That row is linked to a holding | The savings credit is unchanged |
+| `003-c2-7` | An existing database has one edited rule and one overridden transaction | Both survive migration and re-evaluation unchanged |
+| `003-c2-8` | The same scenario in ARS and USD | Native totals stay separate; converted totals show the rate and date used |

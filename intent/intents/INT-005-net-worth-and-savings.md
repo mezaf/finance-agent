@@ -1,6 +1,6 @@
 # INT-005: Liquid + Investments − Debt Net Worth & Savings Rate
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`, `INT-004`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
@@ -48,3 +48,29 @@ Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time 
 ---
 
 > **Phase 5 Evolution ([`INT-008`](INT-008-investments-and-wealth-portfolio.md))**: `accounts.asset_class` stays strictly `('liquid', 'investment', 'liability')`, while `INT-008` extends `get_net_worth` with `scope='total'|'liquid'` and dedicated `investments` holdings (`stock`, `bond`, `retirement`, `real_estate`, `fund_deposit`) so **Total Net Worth** includes House (linked to `debts`) & Offshore Retirement while **Liquid & Marketable Net Worth** preserves the accessible runway view.
+
+---
+
+## Cycle 2 — Net Worth Uses Debt as of Each Date
+
+- **Cycle status**: `proposed` (pending user approval)
+- **Depends On**: `INT-004 c2`
+- **Invariants**: `INV-01`, `INV-04`, `INV-07`
+- **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+Net Worth inherits the paid-card error. Its timeline also subtracts today's card balances and installments from every past month.
+
+### Contract
+1. Net Worth and each timeline month use card balances and installment snapshots known **as of that date**.
+2. Paying a card changes cash and debt equally, so it does not change Net Worth.
+3. If a past manual loan balance cannot be determined from `debt_payments`, the affected month is marked as estimated instead of being shown as exact.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `005-c2-1` | Cash `1,000,000` and card debt `300,000`; the card is then paid in full, leaving cash `700,000` | Net Worth is `700,000` before and after payment |
+| `005-c2-2` | A card statement closing in July | It does not change June's Net Worth |
+| `005-c2-3` | A new statement or payment is loaded for August | June and July timeline values do not change |
+| `005-c2-4` | A loan with no payment history | Past months that include it are marked as estimated |
+| `005-c2-5` | The `INT-008` home-equity scenario | `total` and `liquid` results do not regress |

@@ -1,6 +1,6 @@
 # INT-001: Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c4`; earlier cycles remain `verified`)
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
@@ -50,3 +50,41 @@ Load Argentine bank and wallet PDF statements reliably without losing legitimate
 2. A BBVA checking debit `"PAGO TARJETA VISA -100000"` and a BBVA Visa credit `"SU PAGO +100000"` both get `flow_type = 'transfer'` and `excluded_from_budget = 1` (`INV-03`).
 3. A manual category override on a transaction sets `manual_override = 1`, persists across rule re-runs, and updates its `transaction_vectors` entry (`INV-08`).
 4. Running from `web_app/` vs. repo root resolves the exact same SQLite database path.
+
+---
+
+## Cycle 4 — Lossless Cross-Account Intake & Own-Transfer Detection
+
+- **Cycle status**: `proposed` (pending user approval)
+- **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+- `duplicate_key` ignores the account, so equal movements in different accounts are silently dropped.
+- Own transfers between banks are counted as income plus expense.
+- Card payments are paired with their bank debit only when both are in the same intake batch.
+
+### Contract
+1. **Deduplication (`db-architect`)**: movement identity includes the owning account and currency. Any row skipped as a duplicate is counted in the intake result and shown to the user. Migration re-keys existing rows without deleting or merging any.
+2. **Recovery (`db-architect`, `backend-api-engineer`)**: rows dropped before this cycle can be recovered by reprocessing an already processed statement. Reprocessing adds only missing rows and preserves every `manual_override`.
+3. **Owner identity (`db-architect`, `backend-api-engineer`, `ui-ux-expert`)**: the user can store their own names, CUIT/CUIL, CBU/CVU, and aliases locally. These values are never logged or committed.
+4. **Own transfers (`intake-engineer`)**: a deposit or wallet movement is an own transfer when either:
+   - its description matches a stored owner identity; or
+   - it pairs one-to-one with an opposite movement in another owned account: same currency, difference `<= 0.01`, at most 3 days apart, and both descriptions read as transfers.
+5. **No guessing (`INV-05`)**: equal amounts alone never create a pair. If several candidates fit, none is tagged and all are sent to Triage as possible transfers.
+6. **Pairing across files (`intake-engineer`)**: own-transfer and same-bank card-payment pairing also considers persisted movements. Results do not depend on file load order. `manual_override = 1` rows are never changed.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `001-c4-1` | `COMISION MANTENIMIENTO -5000`, same date and close date, in Galicia savings, Galicia checking, and Santander (three files) | 3 rows persist |
+| `001-c4-2` | The same statement loaded again, with the same or a different file ID | 0 new rows; the result reports how many were skipped |
+| `001-c4-3` | Two identical same-day charges in one statement | Both persist (no regression) |
+| `001-c4-4` | An existing `v8` database is migrated | Row count, IDs, categories, and overrides are unchanged |
+| `001-c4-5` | A processed statement with one missing row is reprocessed | Exactly that row is added; overrides are unchanged |
+| `001-c4-6` | Galicia: salary `+2,000,000`, rent `-800,000`, `TRANSFERENCIA A TERCEROS JUAN PEREZ -500,000`; BBVA: `TRANSFERENCIA RECIBIDA JUAN PEREZ +500,000` | Both legs are `transfer`; income `2,000,000`, expenses `800,000`, savings rate `60%` |
+| `001-c4-7` | Only one leg is loaded and it matches a stored owner identity | It is tagged `transfer` |
+| `001-c4-8` | `COMPRA LOCAL -42,000` in one bank and `REINTEGRO +42,000` in another | They are not paired |
+| `001-c4-9` | One outgoing transfer and two equally valid incoming candidates | None is auto-tagged; all three appear in Triage |
+| `001-c4-10` | `DEB AUT VISA 1234 -200,000` (bank PDF) and `SU PAGO EN PESOS +200,000` (card PDF), same bank and date, loaded in either order | Both are `transfer`; expenses are `0` |
+| `001-c4-11` | Either leg of a valid pair has `manual_override = 1` | That row keeps its manual classification |
