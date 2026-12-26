@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1061,6 +1061,48 @@ def _migrate_v13_to_v14(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 14")
 
 
+def _migrate_v14_to_v15(conn: sqlite3.Connection) -> None:
+    """Add what the user enters by hand to close a month (INT-003 c6)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS month_income (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            month       TEXT NOT NULL,
+            income_type TEXT NOT NULL
+                        CHECK (income_type IN ('salary', 'bonus', 'bond_coupon', 'dividend')),
+            amount      REAL NOT NULL CHECK (amount > 0),
+            note        TEXT,
+            created_at  TEXT DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS card_bills (
+            bank       TEXT NOT NULL,
+            network    TEXT NOT NULL,
+            close_date TEXT NOT NULL,
+            due_date   TEXT,
+            paid       INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0, 1)),
+            PRIMARY KEY (bank, network, close_date)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS month_checks (
+            month TEXT NOT NULL,
+            item  TEXT NOT NULL,
+            PRIMARY KEY (month, item)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS month_closings (
+            month     TEXT PRIMARY KEY,
+            received  REAL NOT NULL,
+            to_pay    REAL NOT NULL,
+            closed_at TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("PRAGMA user_version = 15")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1100,6 +1142,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v12_to_v13(conn)
     if current_version < 14:
         _migrate_v13_to_v14(conn)
+    if current_version < 15:
+        _migrate_v14_to_v15(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -4721,3 +4765,83 @@ def delete_investment_event(conn: sqlite3.Connection, event_id: int) -> bool:
 
         conn.execute("DELETE FROM investment_events WHERE id = ?", (clean_event_id,))
         return True
+
+
+INCOME_TYPES = ("salary", "bonus", "bond_coupon", "dividend")
+
+
+def clean_month(value) -> str:
+    text = str(value or "").strip()
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", text) or text < "1900":
+        raise ValueError(f"Invalid month '{text}'. Expected YYYY-MM.")
+    return text
+
+
+def list_month_income(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM month_income ORDER BY month, id")]
+
+
+def create_month_income(
+    conn: sqlite3.Connection, month: str, income_type: str, amount, note: str | None = None
+) -> dict:
+    """Store pesos the user received to pay for a month. The caller commits."""
+    if income_type not in INCOME_TYPES:
+        raise ValueError(f"type must be one of: {', '.join(INCOME_TYPES)}")
+    try:
+        value = round(float(amount), 2)
+    except (TypeError, ValueError):
+        raise ValueError("amount must be a number") from None
+    if isinstance(amount, bool) or not 0 < value < 1e15:
+        raise ValueError("amount must be greater than zero")
+    cur = conn.execute(
+        "INSERT INTO month_income (month, income_type, amount, note) VALUES (?, ?, ?, ?)",
+        (clean_month(month), income_type, value, str(note or "").strip()[:200] or None),
+    )
+    return dict(conn.execute("SELECT * FROM month_income WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def delete_month_income(conn: sqlite3.Connection, income_id: int) -> None:
+    conn.execute("DELETE FROM month_income WHERE id = ?", (income_id,))
+
+
+def list_card_bill_states(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM card_bills")]
+
+
+def save_card_bill_state(
+    conn: sqlite3.Connection, bank: str, network: str, close_date: str,
+    *, due_date: str | None, paid: bool,
+) -> None:
+    """Store the payment date and the paid mark of one card statement. The caller commits."""
+    conn.execute(
+        "INSERT INTO card_bills (bank, network, close_date, due_date, paid) VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(bank, network, close_date) DO UPDATE "
+        "SET due_date = excluded.due_date, paid = excluded.paid",
+        (bank, network, close_date, due_date, int(paid)),
+    )
+
+
+def list_month_checks(conn: sqlite3.Connection) -> set[tuple[str, str]]:
+    return {(r["month"], r["item"]) for r in conn.execute("SELECT month, item FROM month_checks")}
+
+
+def set_month_check(conn: sqlite3.Connection, month: str, item: str, checked: bool) -> None:
+    if checked:
+        conn.execute("INSERT OR IGNORE INTO month_checks (month, item) VALUES (?, ?)", (month, item))
+    else:
+        conn.execute("DELETE FROM month_checks WHERE month = ? AND item = ?", (month, item))
+
+
+def list_month_closings(conn: sqlite3.Connection) -> dict[str, dict]:
+    return {r["month"]: dict(r) for r in conn.execute("SELECT * FROM month_closings")}
+
+
+def create_month_closing(conn: sqlite3.Connection, month: str, received: float, to_pay: float) -> None:
+    conn.execute(
+        "INSERT INTO month_closings (month, received, to_pay) VALUES (?, ?, ?)",
+        (month, received, to_pay),
+    )
+
+
+def delete_month_closing(conn: sqlite3.Connection, month: str) -> None:
+    conn.execute("DELETE FROM month_closings WHERE month = ?", (month,))
