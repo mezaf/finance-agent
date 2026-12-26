@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2`, `c3`, and `c4`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -91,7 +91,7 @@ The landing page does not answer how much came in and how much was spent. It can
 4. **Set aside**: card charges in the `20% Savings & Invest` group.
 5. **Card bills count in the month they are paid**: the user is paid on the first business day, and that salary pays the bills. The bank payment gives the amount; the statement closed up to 35 days earlier gives the detail. While the payment is not loaded, the statement total counts in the month of its usual due date (closing date plus 10 days) and is labelled.
 6. **Nothing hidden (`INV-05`)**: other bank expenses, such as debit card and fees, do not count by the user's decision; the page shows their total. Differences between payment and statement, missing statements, and movements without a category are shown.
-7. **Opening month**: the latest one with both income and card bills.
+7. **Opening month**: the latest one with both income and card bills. Replaced by cycle 4.
 8. **Budget tab**: 20/70/10, targets, and charts move there unchanged. Its card spending still uses the statement closing month.
 9. **Rules (`INV-08`)**: default rules for the house loan, retirement and life insurance, and car plan are added to existing databases. Stored rows change only when the user re-evaluates them.
 
@@ -104,5 +104,38 @@ The landing page does not answer how much came in and how much was spent. It can
 | `003-c3-4` | Two cards at one bank, paid separately | Each payment uses its own statement |
 | `003-c3-5` | A debit card purchase | It is not in spent; it is in the "Not included" total |
 | `003-c3-6` | A new MEP rate is added for a later month | Earlier months do not change |
-| `003-c3-7` | The newest data is a card bill for a month without a salary | The page opens on the previous complete month |
+| `003-c3-7` | The newest data is a card bill for a month without a salary | Replaced by `003-c4-3` |
 | `003-c3-8` | USD income and no MEP rate | The page says dollar amounts are missing |
+
+---
+
+## Cycle 4 — Pay Cycle
+
+- **Cycle status**: `in_progress` (approved by the user; implemented; pending independent verification)
+- **Depends On**: `INT-001 c8`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`
+- **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+The user has the card bills at the start of a month, but the account statements only at its end. The page did not say that a month was incomplete, that its bills pay for the previous month's purchases, or how salary dollars became pesos.
+
+### Contract
+1. **Cycle**: the salary is always paid on the first business day and pays that month's loan and card bills. A pay cycle is therefore a calendar month. Salary received after day 7 is shown as a bonus.
+2. **Salary in dollars** is worth the pesos really received at Balanz, matched oldest first with exchanges from 3 days before to 35 days after. Dollars not exchanged use the month's rate and are shown.
+3. **Month's rate**: the average of its exchanges; without them, the rate rules of cycle 3.
+4. **Pesos back from Balanz are not income.** Exchanged dollars that match no loaded income, and interest paid into Balanz, are shown but not counted.
+5. **Provisional**: a month is provisional while a statement it needs is missing, and the page names it. Salary and house loan are estimated from the last of the previous 3 months that has them, and are labelled. Bonuses are never estimated.
+6. **No false estimates**: if the account statement for that date is loaded and shows no salary or loan, nothing is estimated.
+7. **Opening month**: the latest with card bills and a real or estimated salary.
+8. **History**: complete months, plus the selected one.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c4-1` | USD salary `4,600`; exchanges of `4,000` for `6,000,000` and `1,000` for `1,600,000` | The salary is worth `6,960,000`; the other USD `400` are shown, not counted |
+| `003-c4-2` | A second dollar payment on day 17, exchanged on day 18 | It is a bonus, at the rate of its own exchange |
+| `003-c4-3` | Only the new card statement is loaded | The page opens on that month, provisional, with last month's salary and loan as estimates and the missing statements named. Loading them replaces the estimates |
+| `003-c4-4` | The account statement is loaded and has no salary | Nothing is estimated |
+| `003-c4-5` | Dollar salary without a Balanz statement | It uses the MEP rate and the Balanz statement is listed as missing |
+| `003-c4-6` | An older provisional month | It is not in the history |
+| `003-c4-7` | A card that had a bill last month and none this month | Its statement is listed as missing |

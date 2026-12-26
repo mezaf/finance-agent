@@ -83,6 +83,8 @@ class IntakeOrchestrator:
             write_kwargs["reprocess"] = True
         if close_date is not None:
             write_kwargs["close_date"] = close_date
+        if task1_output.get("currency_exchanges"):
+            write_kwargs["currency_exchanges"] = task1_output["currency_exchanges"]
         if balance_snapshots:
             write_kwargs["balance_snapshots"] = balance_snapshots
         if db_path is not None:

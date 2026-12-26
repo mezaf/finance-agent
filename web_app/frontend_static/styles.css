@@ -2854,7 +2854,7 @@ body {
 .home-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--border-radius-lg); padding: 20px 22px; }
 .home-top, .home-line { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
 .home-line { padding-block: 12px; font-size: 14px; }
-.home-month { display: flex; align-items: center; gap: 12px; }
+.home-month { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .home-month h1 { font-size: 22px; min-width: 190px; text-align: center; }
 .home-month button { font-size: 18px; line-height: 1; padding: 6px 12px; }
 .home-month button:disabled { opacity: 0.35; cursor: default; }
@@ -2870,6 +2870,11 @@ body {
 .home-kpis small { display: block; color: var(--color-text-secondary); font-size: 13px; }
 .home-kpis b { font-size: 25px; }
 .home-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; align-items: start; }
+.home-steps { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.home-side { display: flex; flex-direction: column; gap: 16px; }
+.home-badge { font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #E3F3EC; color: #1C6B4F; }
+.home-badge.provisional { background: #FBF0DA; color: #7A5106; }
+@media (max-width: 900px) { .home-steps { grid-template-columns: minmax(0, 1fr); } }
 .home-card h2 { font-size: 15px; margin-bottom: 8px; }
 .home-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--color-border); font-size: 14px; font-weight: 600; }
 .home-row small { display: block; color: var(--color-text-secondary); font-size: 12.5px; font-weight: 400; }

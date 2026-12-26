@@ -92,7 +92,8 @@ class TestMonthOverview(unittest.TestCase):
         self.card("next", [("2026-11-06", "SU PAGO EN PESOS", 3_300_000), ("2026-11-10", "COTO", -100)],
                   close="2026-11-27")
         self.assertEqual(self.totals("2026-11"), (10_170_000, 3_250_000, 950_000))
-        self.assertEqual(self.totals("2026-12"), (0, 100, 0))
+        # December is estimated until its account statement arrives (INT-003 c4)
+        self.assertEqual(self.totals("2026-12"), (10_170_000, 900_100, 0))
 
     def test_c3_3_one_side_of_the_bill_is_enough(self):
         self.load("bank", NOV_BANK)
@@ -100,7 +101,7 @@ class TestMonthOverview(unittest.TestCase):
         self.assertEqual(self.get("2026-11")["selected"]["cards"]["status"], ["no_statement"])
 
         self.card("dec", NOV_BILL, close="2026-11-27")
-        self.assertEqual(self.totals("2026-12"), (0, 2_350_000, 950_000))
+        self.assertEqual(self.totals("2026-12"), (3_500_000, 3_250_000, 950_000))
         self.assertEqual(self.get("2026-12")["selected"]["cards"]["status"], ["estimated"])
 
     def test_c3_4_each_card_payment_uses_its_own_statement(self):
@@ -130,11 +131,11 @@ class TestMonthOverview(unittest.TestCase):
         self.rate("2026-11-02", 2000)
         self.assertEqual([self.totals(m)[0] for m in ("2026-10", "2026-11")], [10_000, 20_000])
 
-    def test_c3_7_opens_on_the_latest_complete_month(self):
+    def test_c3_7_opens_on_the_latest_month_with_bills(self):
         self.full_november()
         self.card("dec", [("2026-11-10", "COTO", -100)], close="2026-11-27")
         data = self.get()
-        self.assertEqual(data["selected"]["month"], "2026-11")
+        self.assertEqual((data["selected"]["month"], data["selected"]["status"]), ("2026-12", "provisional"))
         self.assertEqual(data["months"], ["2026-11", "2026-12"])
 
     def test_c3_8_missing_rate_is_reported(self):

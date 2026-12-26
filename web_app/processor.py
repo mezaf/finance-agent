@@ -191,6 +191,9 @@ def _intake_message(verb: str, filename: str, result: dict) -> str:
     skipped = result.get("transactions_skipped", 0)
     if skipped:
         message += f", {skipped} skipped because they were already stored"
+    exchanges = result.get("currency_exchanges", 0)
+    if exchanges:
+        message += f", {exchanges} dollar exchanges read"
     duplicates = (result.get("transfers") or {}).get("duplicates_removed", 0)
     if duplicates:
         message += f", {duplicates} duplicates of another file removed"

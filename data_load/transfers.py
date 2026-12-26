@@ -183,7 +183,19 @@ def _card_edge(debit: _Movement, credit: _Movement) -> bool:
     return _same_money(debit, credit, CARD_PAYMENT_MAX_DAYS)
 
 
+def _may_involve_broker(m: _Movement) -> bool:
+    """A bank movement tagged as an investment can be the other side of a broker receipt."""
+    return (
+        not m.manual
+        and m.base_flow == "investment_move"
+        and m.account_type in BANK_INCOME_ACCOUNT_TYPES
+    )
+
+
 def _own_transfer_edge(out: _Movement, into: _Movement) -> bool:
+    brokers = (out.account_type == "broker") + (into.account_type == "broker")
+    if brokers != 1 and (brokers or _may_involve_broker(out) or _may_involve_broker(into)):
+        return False
     return out.row["account_id"] != into.row["account_id"] and _same_money(
         out, into, OWN_TRANSFER_MAX_DAYS
     )
@@ -276,9 +288,15 @@ def reconcile_transfers(conn: sqlite3.Connection) -> dict:
         for m in movements
         if m.pair_id is None
         and not m.possible
-        and m.account_type in BANK_INCOME_ACCOUNT_TYPES
-        and m.open_to_pairing
-        and (m.reads_as_transfer or (m.manual and m.known))
+        and (
+            (m.account_type == "broker" and m.known)
+            or _may_involve_broker(m)
+            or (
+                m.account_type in BANK_INCOME_ACCOUNT_TYPES
+                and m.open_to_pairing
+                and (m.reads_as_transfer or (m.manual and m.known))
+            )
+        )
     ]
     _resolve_pairs(
         [m for m in own if m.amount < 0], [m for m in own if m.amount > 0], _own_transfer_edge
