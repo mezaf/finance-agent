@@ -63,6 +63,28 @@ def matches_owner_identity(description: str, identities: list[dict]) -> bool:
     return False
 
 
+def _reads_as_transfer(row) -> bool:
+    text = _fold(row["description"])
+    return bool(
+        _TRANSFER_TEXT_RE.search(text)
+        and not _NOT_PRINCIPAL_RE.search(text)
+        and not _is_refund_text(row["description"], row["normalized_merchant"] or "")
+    )
+
+
+def triage_group(row) -> str:
+    """
+    Triage list for a movement waiting for review (INT-001 c5).
+
+    "spending" helps find where the money goes. "other" holds income, investment moves, and
+    everything that reads as a transfer, including transfers to other people.
+    """
+    if row["transfer_candidate"] or row["flow_type"] not in ("expense", "refund"):
+        return "other"
+    account_type = (row["account_type"] or "").strip().lower()
+    return "other" if account_type in BANK_INCOME_ACCOUNT_TYPES and _reads_as_transfer(row) else "spending"
+
+
 def _has_iso_date(row: sqlite3.Row) -> bool:
     try:
         datetime.date.fromisoformat(str(row["date"])[:10])
@@ -89,11 +111,7 @@ class _Movement:
         self.account_type = (row["account_type"] or "").strip().lower()
         self.uncategorized = row["category"] == _UNCATEGORIZED
         self.is_refund = _is_refund_text(row["description"], row["normalized_merchant"] or "")
-        self.reads_as_transfer = bool(
-            _TRANSFER_TEXT_RE.search(self.text)
-            and not _NOT_PRINCIPAL_RE.search(self.text)
-            and not self.is_refund
-        )
+        self.reads_as_transfer = _reads_as_transfer(row)
         # "Known" rows are transfers on their own evidence, without needing a pair
         self.known = self.base_flow == "transfer" or (
             not self.manual
