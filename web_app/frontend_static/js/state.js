@@ -17,7 +17,11 @@ const CATEGORY_COLORS = {
   "Leisure": "#C58B2E",
   "Streaming": "#D9A857",
   "Food Delivery": "#B8895F",
-  "Other/Uncategorized": "#8C8378"
+  "Other/Uncategorized": "#8C8378",
+
+  // Outside Budget
+  "Salary": "#2F6B4F",
+  "Transfer": "#5B6B7A"
 };
 
 const MACRO_GROUP_COLORS = {
@@ -79,7 +83,10 @@ let activeLeakageSignalFilter = 'all';
 let showAcknowledgedLeakage = false;
 
 // Triage & Rules State (INT-001)
-let uncategorizedTransactions = [];
+let uncategorizedTransactions = []; // every movement waiting for review, both lists
+let activeTriageGroup = 'spending'; // 'spending' | 'other'
+const MAX_TRIAGE_ROWS = 100;
+const OUTSIDE_BUDGET_GROUP = 'Outside Budget';
 let categoryRules = [];
 let categoryToMacroMap = {
   "Supermarket": "70% Needs/Fixed Pays",
@@ -90,7 +97,9 @@ let categoryToMacroMap = {
   "Leisure": "10% Leisure & Others",
   "Streaming": "10% Leisure & Others",
   "Food Delivery": "10% Leisure & Others",
-  "Other/Uncategorized": "10% Leisure & Others"
+  "Other/Uncategorized": "10% Leisure & Others",
+  "Salary": OUTSIDE_BUDGET_GROUP,
+  "Transfer": OUTSIDE_BUDGET_GROUP
 };
 let availableFlowTypes = ["expense", "income", "refund", "transfer", "investment_move"];
 

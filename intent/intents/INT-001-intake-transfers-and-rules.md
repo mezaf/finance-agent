@@ -1,6 +1,6 @@
 # INT-001: Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules
 
-- **Status**: `in_progress` (reopened for `c4`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c4` and `c5`; earlier cycles remain `verified`)
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
@@ -88,3 +88,32 @@ Load Argentine bank and wallet PDF statements reliably without losing legitimate
 | `001-c4-9` | One outgoing transfer and two equally valid incoming candidates | None is auto-tagged; all three appear in Triage |
 | `001-c4-10` | `DEB AUT VISA 1234 -200,000` (bank PDF) and `SU PAGO EN PESOS +200,000` (card PDF), same bank and date, loaded in either order | Both are `transfer`; expenses are `0` |
 | `001-c4-11` | Either leg of a valid pair has `manual_override = 1` | That row keeps its manual classification |
+
+---
+
+## Cycle 5 — Triage Shows Spending
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-03`, `INV-05`, `INV-08`
+- **Owner Roles**: `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+Triage should help find where the money goes, but transfers in and out are mixed with purchases, and there is no category for them.
+
+### Contract
+1. **Spending list**: Triage opens on uncategorized expenses and refunds. Its counters include only those.
+2. **Transfers & Other list**: movements that read as transfers, income, and investment moves wait in a second list. This includes transfers to other people, which may be real spending such as rent.
+3. **No silent totals (`INV-05`)**: hiding a row does not change its classification. While these rows still count as spending or income, Triage shows how much.
+4. **`Transfer` category**: it always means `flow_type = 'transfer'` and leaves the budget. Any other flow type is rejected.
+5. **`Salary` category**: money received is `income`, even if the description reads as a refund or a transfer. Money paid out stays an `expense`.
+6. **Employers are personal data**: the user links an employer to `Salary` with a rule in their own database. Employer names are never committed.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `001-c5-1` | Uncategorized `KIOSCO -100`, `TRANSFERENCIA A TERCEROS -500`, and `TRANSFERENCIA RECIBIDA +700` | Only `KIOSCO` is in the spending list; the others are in the second list |
+| `001-c5-2` | A transfer is saved with the `Transfer` category | It leaves Triage, spending, income, and the budget |
+| `001-c5-3` | A `Transfer` rule is applied to existing rows | Matching rows are excluded; manual overrides are unchanged |
+| `001-c5-4` | `Transfer` is combined with the `expense` flow type | It is rejected with an explanation |
+| `001-c5-5` | A `Salary` rule for an employer that pays by transfer | Every payment is income in `Salary`, and none is in Triage |
+| `001-c5-6` | A transfer row changes from `Transfer` to `Housing/Rent` | It counts as spending again |

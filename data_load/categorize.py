@@ -32,6 +32,7 @@ from db import db
 MACRO_GROUP_NEEDS = "70% Needs/Fixed Pays"
 MACRO_GROUP_SAVINGS = "20% Savings & Invest"
 MACRO_GROUP_LEISURE = "10% Leisure & Others"
+MACRO_GROUP_NONE = "Outside Budget"
 
 CATEGORY_TO_MACRO_GROUP = {
     "Supermarket": MACRO_GROUP_NEEDS,
@@ -46,7 +47,12 @@ CATEGORY_TO_MACRO_GROUP = {
     "Streaming": MACRO_GROUP_LEISURE,
     "Leisure": MACRO_GROUP_LEISURE,
     "Other/Uncategorized": MACRO_GROUP_LEISURE,
+    "Salary": MACRO_GROUP_NONE,
+    "Transfer": MACRO_GROUP_NONE,
 }
+
+# Categories that say what kind of movement a row is (INT-001 c5)
+CATEGORY_FLOW_TYPES = {"Salary": "income", "Transfer": "transfer"}
 
 BANK_DEPOSIT_ACCOUNT_TYPES = frozenset({"account", "checking", "savings"})
 BANK_INCOME_ACCOUNT_TYPES = frozenset({"account", "checking", "savings", "wallet"})
@@ -103,6 +109,19 @@ _LABELED_REF_RE = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_NUMERIC_REF_RE = re.compile(r"(?:\s+|-)\d{4,}\s*$")
+
+
+def resolve_category_flow_type(category: str | None, flow_type: str | None) -> str | None:
+    """
+    Return the flow type a category implies, or the given one when it implies none.
+
+    Raises ValueError when Transfer is combined with another flow type, since that would
+    leave a transfer counted as spending or income (INV-03).
+    """
+    implied = CATEGORY_FLOW_TYPES.get(category or "")
+    if implied == "transfer" and flow_type not in (None, "transfer"):
+        raise ValueError("The Transfer category requires the Transfer flow type.")
+    return flow_type or implied
 
 
 def normalize_merchant(description: str) -> str:
@@ -470,7 +489,9 @@ def categorize_single_transaction(
             matched_rule.get("macro_group")
             or CATEGORY_TO_MACRO_GROUP.get(category, MACRO_GROUP_LEISURE)
         )
-        rule_flow_type = matched_rule.get("flow_type")
+        rule_flow_type = matched_rule.get("flow_type") or CATEGORY_FLOW_TYPES.get(category)
+        if category == "Transfer":
+            rule_flow_type = "transfer"
     else:
         category = "Other/Uncategorized"
         macro_group = MACRO_GROUP_LEISURE
@@ -509,7 +530,9 @@ def categorize_single_transaction(
         flow_type = "investment_move"
         excluded_from_budget = False
     elif amount is not None and float(amount) > 0:
-        is_refund = acct_norm == "tdc" or _is_refund_text(raw_desc, norm_merchant)
+        is_refund = acct_norm == "tdc" or (
+            rule_flow_type != "income" and _is_refund_text(raw_desc, norm_merchant)
+        )
         if is_refund:
             flow_type = "refund"
             excluded_from_budget = False
@@ -519,6 +542,10 @@ def categorize_single_transaction(
         else:
             flow_type = rule_flow_type if rule_flow_type in db.VALID_FLOW_TYPES else "income"
             excluded_from_budget = flow_type == "transfer"
+    elif rule_flow_type == "income" and amount is not None:
+        # Money going out is never income; keep it visible as an expense
+        flow_type = "expense"
+        excluded_from_budget = False
     else:
         flow_type = rule_flow_type if rule_flow_type in db.VALID_FLOW_TYPES else "expense"
         excluded_from_budget = flow_type == "transfer"

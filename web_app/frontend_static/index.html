@@ -712,7 +712,12 @@
             Transactions to Review
             <span id="triageQueueCount" class="section-count-pill">0 items</span>
           </div>
+          <div class="currency-toggle" role="group" aria-label="Movements to review">
+            <button id="triageSpendingBtn" type="button" class="currency-btn active" aria-pressed="true" onclick="setTriageGroup('spending')">Spending</button>
+            <button id="triageOtherBtn" type="button" class="currency-btn" aria-pressed="false" onclick="setTriageGroup('other')">Transfers &amp; Other</button>
+          </div>
         </div>
+        <div id="triageOtherNote" class="budget-empty-note" style="display: none; margin-bottom: 10px;"></div>
         <div id="triageList" class="triage-list">
           <div class="triage-empty-state">
             <div class="triage-empty-title">Loading transactions...</div>
