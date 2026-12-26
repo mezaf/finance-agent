@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2` to `c7`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c8`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -222,3 +222,21 @@ The user has no statement for the house loan, so its line was missing from the m
 | `003-c7-2` | December has no amount | It repeats November's; entering one for December does not change November |
 | `003-c7-3` | A bank debit and an entered amount | Only the entered amount counts, until it is removed |
 | `003-c7-4` | Zero is entered, or the month is closed | Nothing is left to pay for it; a closed month rejects the change |
+
+## Cycle 8 — Reimbursements
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-003 c6`
+- **Invariants**: `INV-04`, `INV-05`, `INV-06`
+- **Owner Roles**: `db-architect`, `analytics-specialist`, `ui-ux-expert`
+
+### Contract
+1. **Reimbursement** is a type of monthly income: the user paid for someone, who then transferred the money back.
+2. It adds to the month's income, because the full card statement is in the total to pay. The page shows how much of the income is reimbursed.
+3. Income entered before this change is kept.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c8-1` | Salary `1,000` and a reimbursement of `250` | Income is `1,250`, of which `250` is reimbursed |
+| `003-c8-2` | A database with income from before | Nothing is lost and reimbursements can be added |
