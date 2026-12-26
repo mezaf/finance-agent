@@ -28,6 +28,8 @@ try:
 except ImportError:  # pragma: no cover - optional in lightweight test/runtime envs
     PdfReader = None
 
+from data_load.balanz import BANK as BALANZ, extract_balanz_statement
+
 MODEL_NAME = "gemini-3.5-flash"
 SPEC_DIR = os.path.join(os.path.dirname(__file__), "specs")
 
@@ -744,6 +746,8 @@ def extract_statement_data(pdf_path: str, bank: str) -> dict:
     if not bank:
         raise ValueError("Bank identifier must be provided for Task 1 Extraction")
 
+    if bank.lower() == BALANZ:
+        return extract_balanz_statement(pdf_path)
     if bank.lower() == "bbva":
         local_result = _extract_bbva_account_statement(pdf_path)
         if local_result is not None:

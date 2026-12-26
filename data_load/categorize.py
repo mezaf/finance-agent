@@ -469,6 +469,17 @@ def _is_own_account_transfer(
     )
 
 
+def _classify_broker_cash(description: str, amount: float | None) -> tuple[str, str, str]:
+    """(category, macro_group, flow_type) of cash inside a broker account (INT-001 c8)."""
+    if re.match(r"(?:recibo\s+de\s+cobro|comprobante\s+de\s+pago)\b", description, re.IGNORECASE):
+        return "Transfer", MACRO_GROUP_NONE, "transfer"
+    if re.match(r"(?:renta|dividendos?|inter[eé]s(?:es)?)\b", description, re.IGNORECASE):
+        if amount is not None and float(amount) < 0:
+            return "Taxes/Fees", MACRO_GROUP_NEEDS, "expense"
+        return "Investment", MACRO_GROUP_SAVINGS, "income"
+    return "Investment", MACRO_GROUP_SAVINGS, "investment_move"
+
+
 def categorize_single_transaction(
     description: str,
     *,
@@ -515,6 +526,16 @@ def categorize_single_transaction(
         category = "Other/Uncategorized"
         macro_group = MACRO_GROUP_LEISURE
         rule_flow_type = None
+
+    if matched_rule is None and (account_type or "").strip().lower() == "broker":
+        category, macro_group, flow_type = _classify_broker_cash(raw_desc, amount)
+        return {
+            "category": category,
+            "macro_group": macro_group,
+            "flow_type": flow_type,
+            "excluded_from_budget": flow_type == "transfer",
+            "normalized_merchant": norm_merchant,
+        }
 
     # Fixed domain invariant: Food Delivery ALWAYS stays Food Delivery / 10% Leisure & Others
     if category == "Food Delivery" or _is_food_delivery_text(raw_desc, norm_merchant):

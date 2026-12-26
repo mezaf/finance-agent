@@ -14,6 +14,7 @@ try:
 except ImportError:  # pragma: no cover - optional in lightweight test/runtime envs
     PdfReader = None
 
+from data_load.balanz import BANK as BALANZ, is_balanz_statement
 
 _COPY_SUFFIX_RE = re.compile(r"(?:[\s_-]*\(\d+\))+$")
 
@@ -209,6 +210,9 @@ def identify_bank(pdf_path: str, filename: str | None = None) -> dict:
     target_filename = filename or os.path.basename(pdf_path)
     text = extract_first_page_text(pdf_path)
     normalized_text = normalize_pattern(text)
+
+    if is_balanz_statement(text):
+        return {"file": target_filename, "bank": BALANZ}
 
     bank_hits = {bank_key: [] for bank_key in BANK_PATTERNS}
     for bank_key, patterns in BANK_PATTERNS.items():
