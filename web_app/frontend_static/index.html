@@ -321,6 +321,7 @@
         <div class="debt-section-actions">
           <button type="button" class="btn-teal" onclick="openInvestmentCheckinModal()">60s Price Check-In</button>
           <button type="button" class="btn-secondary" onclick="openInvestmentEventModal()">+ Log Contribution / Event</button>
+          <button type="button" class="btn-secondary" onclick="openInvestmentModal(null, 'real_estate')">+ Add House</button>
           <button type="button" class="btn-primary" onclick="openInvestmentModal()">+ Add Holding</button>
         </div>
       </div>
@@ -1238,7 +1239,7 @@
             </div>
             <div class="field-group">
               <label class="field-label" for="debtUnitSelect">Principal Unit</label>
-              <select id="debtUnitSelect" class="form-select">
+              <select id="debtUnitSelect" class="form-select" onchange="updateDebtUvaHint()">
                 <option value="UVA">UVA</option>
                 <option value="ARS">ARS</option>
                 <option value="USD">USD</option>
@@ -1250,12 +1251,12 @@
             </div>
 
             <div class="field-group">
-              <label class="field-label" for="debtOriginalPrincipalInput">Original Principal</label>
-              <input id="debtOriginalPrincipalInput" class="form-input" type="number" step="0.0001" min="0.0001" placeholder="e.g. 12000" required />
+              <label class="field-label" for="debtOriginalPrincipalInput">Original Amount Borrowed</label>
+              <input id="debtOriginalPrincipalInput" class="form-input" type="number" step="0.0001" min="0.0001" placeholder="Same as owed if empty" />
             </div>
             <div class="field-group">
-              <label class="field-label" for="debtRemainingPrincipalInput">Remaining Principal</label>
-              <input id="debtRemainingPrincipalInput" class="form-input" type="number" step="0.0001" min="0" placeholder="Defaults to original" />
+              <label class="field-label" for="debtRemainingPrincipalInput">Total Owed Today</label>
+              <input id="debtRemainingPrincipalInput" class="form-input" type="number" step="0.0001" min="0" placeholder="Same as original if empty" />
             </div>
             <div class="field-group">
               <label class="field-label" for="debtMonthlyPaymentInput">Monthly Payment (Units)</label>
@@ -1276,6 +1277,7 @@
             </div>
           </div>
 
+          <div id="debtUvaHint" style="font-size: 12px; color: var(--color-text-secondary);">For a UVA loan, enter the amounts in UVA, as your bank shows them, not in pesos. The app converts them with your latest UVA rate.</div>
           <div class="rates-form-actions">
             <span id="debtFormFeedback" class="triage-status-pill" aria-live="polite"></span>
             <button id="saveDebtBtn" type="submit" class="btn-primary">Save Loan</button>
@@ -1513,7 +1515,7 @@
               <label class="field-label" for="invNameInput">Name / Label</label>
               <input id="invNameInput" class="form-input" type="text" placeholder="e.g. VOO, YPF ON 2029, Primary Residence" required />
             </div>
-            <div class="field-group">
+            <div class="field-group" data-inv-hide-house>
               <label class="field-label" for="invCustodianInput">Custodian / Broker</label>
               <input id="invCustodianInput" class="form-input" type="text" placeholder="e.g. IBKR, Balanz, IOL" />
             </div>
@@ -1521,11 +1523,11 @@
               <label class="field-label" for="invCurrencySelect">Currency</label>
               <select id="invCurrencySelect" class="form-select"><option value="USD">USD</option><option value="ARS">ARS</option></select>
             </div>
-            <div class="field-group">
+            <div class="field-group" data-inv-hide-house>
               <label class="field-label" for="invJurisdictionSelect">Jurisdiction</label>
               <select id="invJurisdictionSelect" class="form-select"><option value="offshore">Offshore</option><option value="onshore">Onshore</option></select>
             </div>
-            <div class="field-group">
+            <div class="field-group" data-inv-hide-house>
               <label class="field-label" for="invLiquiditySelect">Liquidity Tier</label>
               <select id="invLiquiditySelect" class="form-select">
                 <option value="market_liquid">Market Liquid</option>
@@ -1534,11 +1536,11 @@
               </select>
             </div>
             <div class="field-group">
-              <label class="field-label" for="invCostBasisInput">Cost Basis</label>
+              <label id="invCostBasisLabel" class="field-label" for="invCostBasisInput">Cost Basis</label>
               <input id="invCostBasisInput" class="form-input" type="number" step="0.01" min="0" required />
             </div>
             <div class="field-group">
-              <label class="field-label" for="invCurrentValueInput">Current Value</label>
+              <label id="invCurrentValueLabel" class="field-label" for="invCurrentValueInput">Current Value</label>
               <input id="invCurrentValueInput" class="form-input" type="number" step="0.01" min="0" required />
             </div>
           </div>
@@ -1586,13 +1588,17 @@
 
           <div id="invRealEstateFieldsGroup" class="debt-form-grid" style="display: none;">
             <div class="field-group span-2">
-              <label class="field-label" for="invLinkedDebtSelect">Linked Mortgage / Loan</label>
-              <select id="invLinkedDebtSelect" class="form-select"><option value="">None (Unencumbered)</option></select>
+              <label class="field-label" for="invLinkedDebtSelect">Mortgage</label>
+              <div style="display: flex; gap: 8px;">
+                <select id="invLinkedDebtSelect" class="form-select" style="flex: 1; min-width: 0;"><option value="">No mortgage</option></select>
+                <button id="invAddMortgageBtn" type="button" class="btn-secondary" style="white-space: nowrap;" onclick="addMortgageForHouse()">+ Add mortgage</button>
+              </div>
+              <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 4px;">What you still owe is subtracted from the value of the house.</div>
             </div>
           </div>
 
           <div class="debt-form-grid">
-            <div class="field-group">
+            <div class="field-group" data-inv-hide-house>
               <label class="field-label" for="invLinkedAccountSelect">Linked Account (Optional)</label>
               <select id="invLinkedAccountSelect" class="form-select"><option value="">None (Standalone Holding)</option></select>
             </div>
