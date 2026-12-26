@@ -142,7 +142,7 @@ class TestMonthOverview(unittest.TestCase):
         self.load("usd", [("2026-11-02", "TR ACME", 10)], currency="USD")
         month = self.get("2026-11")["selected"]
         self.assertTrue(month["fx_missing"])
-        self.assertEqual((month["received"], month["received_items"][0]["native"]), (0, 10))
+        self.assertEqual((month["received"], month["accounts"][0]["amount"]), (0, 10))
 
     def test_empty_database_and_invalid_month(self):
         self.assertEqual(self.get()["months"], [])
