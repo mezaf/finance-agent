@@ -31,9 +31,10 @@ from data_load.categorize import (
     detect_category_rule_conflicts,
     normalize_merchant,
     reapply_category_rules,
+    resolve_category_flow_type,
 )
 from data_load.embeddings import encode_transaction
-from data_load.transfers import reconcile_transfers
+from data_load.transfers import reconcile_transfers, triage_group
 from db import db
 
 DEFAULT_UPLOAD_FOLDER = ROOT_DIR / "uploaded_pdfs"
@@ -490,7 +491,7 @@ def get_transactions(
     clamped_offset = max(0, int(offset))
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
-        return db.list_transactions(
+        rows = db.list_transactions(
             conn,
             limit=clamped_limit,
             offset=clamped_offset,
@@ -499,6 +500,10 @@ def get_transactions(
             account_type=account_type or None,
             bank=bank or None,
         )
+    if uncategorized_only:
+        for row in rows:
+            row["triage_group"] = triage_group(row)
+    return rows
 
 
 def get_recent_transactions(
@@ -602,6 +607,8 @@ def override_transaction(
         if excluded_from_budget is None:
             excluded_from_budget = False
 
+    flow_type = resolve_category_flow_type(category, flow_type)
+
     if category is not None and macro_group is None:
         derived_macro = CATEGORY_TO_MACRO_GROUP.get(category)
         if derived_macro is None:
@@ -636,6 +643,13 @@ def override_transaction(
         existing = db.get_transaction_by_id(conn, txn_id)
         if existing is None:
             return (None, None) if include_link else None
+
+        leaves_transfer = category not in (None, "Transfer") and existing["category"] == "Transfer"
+        if leaves_transfer and flow_type is None:
+            if float(existing["amount"]) < 0:
+                flow_type = "expense"
+            else:
+                flow_type = "refund" if existing["account_type"] == "tdc" else "income"
 
         merged_txn = dict(existing)
         if category is not None:
@@ -776,6 +790,7 @@ def create_category_rule_entry(
 
     if flow_type is not None and flow_type not in db.VALID_FLOW_TYPES:
         raise ValueError(f"Invalid flow_type: {flow_type}")
+    flow_type = resolve_category_flow_type(category, flow_type)
 
     raw_priority = payload.get("priority", 100)
     if raw_priority is None or raw_priority == "":
@@ -1177,6 +1192,10 @@ def create_manual_transaction_entry(
         category = raw_category.strip()
     else:
         raise ValueError("category must be a string.")
+
+    if raw_flow_type is None and category == "Transfer":
+        flow_type = "transfer"
+    resolve_category_flow_type(category, flow_type)
 
     raw_macro_group = payload.get("macro_group")
     if raw_macro_group is None or (isinstance(raw_macro_group, str) and not raw_macro_group.strip()):
