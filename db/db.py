@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -979,6 +979,17 @@ def _migrate_v9_to_v10(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 10")
 
 
+def _migrate_v10_to_v11(conn: sqlite3.Connection) -> None:
+    """Add the other party's tax ID, when the statement prints it (INT-001 c6)."""
+    existing_columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(transactions)").fetchall()
+    }
+    if "counterparty_id" not in existing_columns:
+        conn.execute("ALTER TABLE transactions ADD COLUMN counterparty_id TEXT")
+
+    conn.execute("PRAGMA user_version = 11")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1010,6 +1021,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v8_to_v9(conn)
     if current_version < 10:
         _migrate_v9_to_v10(conn)
+    if current_version < 11:
+        _migrate_v10_to_v11(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -3292,6 +3305,13 @@ def write_intake_payload(
                 if conn.execute(
                     "SELECT 1 FROM transactions WHERE duplicate_key = ?", (duplicate_key,)
                 ).fetchone():
+                    if txn.get("counterparty_id"):
+                        # Rows stored before v11 learn it when the statement is read again
+                        conn.execute(
+                            "UPDATE transactions SET counterparty_id = ? "
+                            "WHERE duplicate_key = ? AND counterparty_id IS NULL",
+                            (txn["counterparty_id"], duplicate_key),
+                        )
                     skipped_count += 1
                     continue
                 currency, _, sig_date, _, sig_amount = item["signature"]
@@ -3313,8 +3333,9 @@ def write_intake_payload(
                         source_file_id, file_name, bank, account_type, card_network,
                         account_id, close_date, date, description, normalized_merchant,
                         amount, currency, installment, category, macro_group,
-                        flow_type, excluded_from_budget, notes, manual_override, duplicate_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        flow_type, excluded_from_budget, notes, manual_override, duplicate_key,
+                        counterparty_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         target_file_id,
@@ -3337,6 +3358,7 @@ def write_intake_payload(
                         notes,
                         manual_override,
                         duplicate_key,
+                        txn.get("counterparty_id"),
                     ),
                 )
                 txn_id = cur.lastrowid
