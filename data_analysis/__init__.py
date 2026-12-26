@@ -1,5 +1,6 @@
 """Data Analysis Middleware package."""
 
+from .card_debt import get_card_balances
 from .analysis import (
     resolve_fx_context,
     convert_amount,
@@ -34,6 +35,7 @@ __all__ = [
     "get_active_installment_ledger",
     "get_cost_of_debt",
     "get_uva_loan_monitor",
+    "get_card_balances",
     "get_debt_summary",
     "get_net_worth",
     "get_investment_portfolio_summary",

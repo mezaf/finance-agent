@@ -35,6 +35,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
+from data_analysis.card_debt import get_card_balances
 from data_load.embeddings import (
     encode_text,
     encode_transaction,
@@ -1885,50 +1886,20 @@ def get_debt_summary(
 ) -> dict:
     """
     Unified Debt Summary combining:
-      (a) latest statement cycle unpaid credit card balances,
+      (a) unpaid credit card balances after payments,
       (b) latest-snapshot remaining upcoming credit card installments (INV-07), and
       (c) active manually tracked loans (standard ARS/USD + UVA-indexed loans).
     Embeds enriched debts, uva_monitor, installment_ledger, and cost_of_debt (INT-004).
     """
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
 
-    # (a) Card balances: latest statement cycle net spend per TDC card
-    card_rows = conn.execute(
-        """
-        WITH latest_card_cycles AS (
-            SELECT bank,
-                   COALESCE(account_id, 0) AS account_key,
-                   COALESCE(card_network, '') AS network_key,
-                   MAX(COALESCE(close_date, date)) AS latest_cycle_date
-            FROM transactions
-            WHERE account_type = 'tdc'
-            GROUP BY bank, COALESCE(account_id, 0), COALESCE(card_network, '')
-        )
-        SELECT t.bank,
-               COALESCE(t.account_id, 0) AS account_key,
-               COALESCE(t.card_network, '') AS network_key,
-               UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS')) AS currency,
-               MAX(0.0, ROUND(-SUM(t.amount), 2)) AS balance
-        FROM transactions t
-        JOIN latest_card_cycles lc
-          ON t.bank = lc.bank
-         AND COALESCE(t.account_id, 0) = lc.account_key
-         AND COALESCE(t.card_network, '') = lc.network_key
-         AND COALESCE(t.close_date, t.date) = lc.latest_cycle_date
-        WHERE t.account_type = 'tdc'
-          AND t.excluded_from_budget = 0
-          AND COALESCE(t.category, '') != 'Payment'
-          AND COALESCE(t.flow_type, 'expense') IN ('expense', 'refund')
-        GROUP BY t.bank, COALESCE(t.account_id, 0), COALESCE(t.card_network, ''),
-                 UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS'))
-        """
-    ).fetchall()
+    # (a) Card balances: statements minus payments, per card and currency (INT-004 c2)
+    card_status = get_card_balances(conn)
     card_bal_by_curr: dict[str, float] = {}
-    for r in card_rows:
-        bal = float(r["balance"] or 0.0)
-        if bal > 0.0:
-            curr = r["currency"]
-            card_bal_by_curr[curr] = card_bal_by_curr.get(curr, 0.0) + bal
+    for card in card_status["cards"]:
+        if card["unpaid"] > 0.0:
+            curr = card["currency"]
+            card_bal_by_curr[curr] = card_bal_by_curr.get(curr, 0.0) + card["unpaid"]
 
     # (b) Upcoming installments: latest statement snapshot per card (INV-07)
     upcoming_by_curr: dict[str, float] = {}
@@ -2038,6 +2009,8 @@ def get_debt_summary(
             "manual_loans": manual_loans,
         },
         "card_balances": card_balances,
+        "cards": card_status["cards"],
+        "unallocated_payments": card_status["unallocated_payments"],
         "upcoming_installments": upcoming_installments,
         "manual_loans": manual_loans,
         "debts": enriched_debts,
