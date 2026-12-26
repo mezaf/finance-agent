@@ -35,6 +35,7 @@ from data_load.categorize import (
     reapply_category_rules,
     resolve_category_flow_type,
 )
+from data_load.duplicates import clean_duplicates, find_duplicates
 from data_load.embeddings import encode_transaction
 from data_load.transfers import reconcile_transfers, triage_group
 from db import db
@@ -190,7 +191,87 @@ def _intake_message(verb: str, filename: str, result: dict) -> str:
     skipped = result.get("transactions_skipped", 0)
     if skipped:
         message += f", {skipped} skipped because they were already stored"
+    duplicates = (result.get("transfers") or {}).get("duplicates_removed", 0)
+    if duplicates:
+        message += f", {duplicates} duplicates of another file removed"
     return message + "."
+
+
+_DUPLICATE_FIELDS = (
+    "id", "bank", "card_network", "close_date", "date", "description", "amount", "currency",
+    "category", "file_name",
+)
+
+
+def _duplicate_view(row: dict) -> dict:
+    return {field: row.get(field) for field in _DUPLICATE_FIELDS}
+
+
+def get_duplicates(*, db_path: str | None = None) -> dict:
+    """List duplicates that can be removed now, unclear pairs, and past removals."""
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        found = find_duplicates(conn)
+        removed = db.list_removed_duplicates(conn)
+    return {
+        **{
+            kind: [{"keep": _duplicate_view(a), "extra": _duplicate_view(b)} for a, b in pairs]
+            for kind, pairs in found.items()
+        },
+        "removed": [{**item, "transaction": _duplicate_view(item["transaction"])} for item in removed],
+    }
+
+
+def _change_duplicates(change, db_path: str | None) -> None:
+    """Apply a change and re-evaluate transfers in one transaction."""
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            change(conn)
+            reconcile_transfers(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+
+def remove_all_duplicates(*, db_path: str | None = None) -> dict:
+    counts: list[int] = []
+    _change_duplicates(lambda conn: counts.append(clean_duplicates(conn)), db_path)
+    return {"removed_count": counts[0], **get_duplicates(db_path=db_path)}
+
+
+def resolve_duplicate(payload: dict, *, db_path: str | None = None) -> dict:
+    """Settle one unclear pair: action "remove" deletes extra_id, "keep" keeps both."""
+    action = payload.get("action") if isinstance(payload, dict) else None
+    if action not in ("remove", "keep"):
+        raise ValueError("action must be 'remove' or 'keep'.")
+    wanted = (payload.get("keep_id"), payload.get("extra_id"))
+
+    def change(conn):
+        for keep, extra in find_duplicates(conn)["unclear"]:
+            if wanted in ((keep["id"], extra["id"]), (extra["id"], keep["id"])):
+                if action == "remove":
+                    db.remove_duplicate_transaction(conn, wanted[1], wanted[0])
+                else:
+                    db.add_duplicate_exception(conn, keep["duplicate_key"], extra["duplicate_key"])
+                return
+        raise LookupError("This pair is no longer waiting for review.")
+
+    _change_duplicates(change, db_path)
+    return get_duplicates(db_path=db_path)
+
+
+def restore_duplicate(removal_id: int, *, db_path: str | None = None) -> dict:
+    def change(conn):
+        row = db.restore_duplicate_transaction(conn, removal_id)
+        embedding = encode_transaction(row)
+        if embedding:
+            db.upsert_transaction_vector(conn, row["id"], embedding)
+
+    _change_duplicates(change, db_path)
+    return get_duplicates(db_path=db_path)
 
 
 def get_statements(*, db_path: str | None = None) -> list[dict]:
