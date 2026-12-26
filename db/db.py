@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -97,6 +97,20 @@ _INVESTMENT_EXCEPTION_RULES: list[tuple[str, str, str, str, str | None, int]] = 
         "20% Savings & Invest",
         None,
         66,
+    ),
+]
+
+# Lines of the monthly overview (INT-003 c3). They run before the generic insurance rule.
+_OVERVIEW_RULES: list[tuple[str, str, str, str, str | None, int]] = [
+    (r"\bdebito\s+cuota\b", "regex", "House Loan", "70% Needs/Fixed Pays", None, 36),
+    (r"\bzurich\b", "regex", "Retirement & Life Insurance", "20% Savings & Invest", None, 43),
+    (
+        r"\b(toyota\s+plan|plan\s+(de\s+ahorro\s+)?toyota)\b",
+        "regex",
+        "Car Plan",
+        "20% Savings & Invest",
+        None,
+        44,
     ),
 ]
 
@@ -186,6 +200,7 @@ DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
         None,
         60,
     ),
+    *_OVERVIEW_RULES,
     # 5. 20% Savings & Invest — principal moves are neither spending nor income
     *_INVESTMENT_EXCEPTION_RULES,
     (
@@ -990,6 +1005,22 @@ def _migrate_v10_to_v11(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 11")
 
 
+def _migrate_v11_to_v12(conn: sqlite3.Connection) -> None:
+    """Add the overview rules (INT-003 c3). Stored transactions are not reclassified here."""
+    for rule in _OVERVIEW_RULES:
+        if conn.execute("SELECT 1 FROM category_rules WHERE pattern = ?", (rule[0],)).fetchone():
+            continue
+        conn.execute(
+            """
+            INSERT INTO category_rules (pattern, match_type, category, macro_group, flow_type, priority, enabled)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+            """,
+            rule,
+        )
+
+    conn.execute("PRAGMA user_version = 12")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1023,6 +1054,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v9_to_v10(conn)
     if current_version < 11:
         _migrate_v10_to_v11(conn)
+    if current_version < 12:
+        _migrate_v11_to_v12(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
