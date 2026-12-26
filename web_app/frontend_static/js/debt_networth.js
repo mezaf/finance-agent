@@ -493,9 +493,18 @@ function handleDebtTypeChange() {
   } else if (unitSelect.value === 'UVA') {
     unitSelect.value = 'ARS';
   }
+  updateDebtUvaHint();
 }
 
-function openDebtModal(debtId = null) {
+function updateDebtUvaHint() {
+  const hint = document.getElementById('debtUvaHint');
+  if (hint) hint.style.display = document.getElementById('debtUnitSelect').value === 'UVA' ? '' : 'none';
+}
+
+let onDebtCreated = null; // set while the house form waits for a new mortgage
+
+function openDebtModal(debtId = null, { forHouse = null } = {}) {
+  onDebtCreated = forHouse;
   const modal = document.getElementById('debtModal');
   if (!modal) return;
 
@@ -534,10 +543,10 @@ function openDebtModal(debtId = null) {
     startInput.value = existing.start_date || '';
     notesInput.value = existing.notes || '';
   } else {
-    if (titleEl) titleEl.textContent = 'Add Loan / UVA Debt';
-    if (saveBtn) saveBtn.textContent = 'Save Loan';
+    if (titleEl) titleEl.textContent = forHouse ? 'Add Mortgage' : 'Add Loan / UVA Debt';
+    if (saveBtn) saveBtn.textContent = forHouse ? 'Save Mortgage' : 'Save Loan';
     editIdInput.value = '';
-    nameInput.value = '';
+    nameInput.value = forHouse ? 'Mortgage' : '';
     lenderInput.value = '';
     typeSelect.value = 'uva_loan';
     unitSelect.value = 'UVA';
@@ -550,10 +559,12 @@ function openDebtModal(debtId = null) {
     notesInput.value = '';
   }
 
+  updateDebtUvaHint();
   modal.classList.add('open');
 }
 
 function closeDebtModal() {
+  onDebtCreated = null;
   const modal = document.getElementById('debtModal');
   if (modal) modal.classList.remove('open');
 }
@@ -572,8 +583,9 @@ async function handleSaveDebt(event) {
   const debtType = document.getElementById('debtTypeSelect').value || 'personal_loan';
   const principalUnit = document.getElementById('debtUnitSelect').value || 'ARS';
   const isUva = debtType === 'uva_loan' || principalUnit === 'UVA';
-  const origPrincipal = parseFloat(document.getElementById('debtOriginalPrincipalInput').value);
+  const origRaw = document.getElementById('debtOriginalPrincipalInput').value;
   const remRaw = (document.getElementById('debtRemainingPrincipalInput').value || '').trim();
+  const origPrincipal = parseFloat(origRaw !== '' ? origRaw : remRaw);
   const tnaRaw = (document.getElementById('debtTnaInput').value || '').trim();
   const monthlyRaw = (document.getElementById('debtMonthlyPaymentInput').value || '').trim();
   const instRaw = (document.getElementById('debtRemainingInstInput').value || '').trim();
@@ -582,7 +594,7 @@ async function handleSaveDebt(event) {
   const submitBtn = document.getElementById('saveDebtBtn');
 
   if (!name || !lender || !Number.isFinite(origPrincipal) || origPrincipal <= 0) {
-    showInlineFeedback('debtFormFeedback', 'Name, lender, and positive original principal are required.', true);
+    showInlineFeedback('debtFormFeedback', 'Enter the name, the lender, and the total owed today.', true);
     return;
   }
 
@@ -619,6 +631,7 @@ async function handleSaveDebt(event) {
 
     showInlineFeedback('debtFormFeedback', editId ? 'Loan updated' : 'Loan added', false);
     setAppStatus('success', editId ? 'Loan updated' : 'Loan added');
+    if (!editId && onDebtCreated) onDebtCreated(data.debt);
     await Promise.all([
       fetchAndRenderDebt({ silent: true }),
       fetchAndRenderNetWorth({ silent: true })

@@ -630,7 +630,7 @@ function renderRealEstateCards(properties) {
   if (!properties.length) {
     const note = (netWorthScope === 'liquid')
       ? 'Hidden in "Liquid & Marketable Only" scope. Switch to Total Wealth to view House / Real Estate equity.'
-      : 'No house or real estate tracked yet. Click + Add Holding and choose Real Estate to link your mortgage & track home equity.';
+      : 'No house or real estate tracked yet. Click + Add House to enter it with its mortgage.';
     container.innerHTML = `<div class="budget-empty-note" style="grid-column: 1 / -1;">${escapeHtml(note)}</div>`;
     return;
   }
@@ -641,8 +641,8 @@ function renderRealEstateCards(properties) {
     const eqPct = (h.equity_pct != null && Number.isFinite(Number(h.equity_pct))) ? Math.max(0, Math.min(100, Number(h.equity_pct))) : null;
     const ltvPct = (h.ltv_pct != null && Number.isFinite(Number(h.ltv_pct))) ? Math.max(0, Math.min(100, Number(h.ltv_pct))) : null;
 
-    let debtText = 'Unencumbered (No linked debt)';
-    let debtSub = '100% ownership equity';
+    let debtText = 'No mortgage';
+    let debtSub = '';
     if (ld) {
       if (ld.uva_missing) {
         debtText = 'Add UVA Rate';
@@ -700,7 +700,7 @@ function renderRealEstateCards(properties) {
           <div class="uva-metric-tile">
             <div class="uva-metric-label">Linked Mortgage</div>
             <div class="uva-metric-val" style="color: ${ld ? 'var(--color-danger)' : 'var(--color-text-secondary)'};">${escapeHtml(debtText)}</div>
-            <div class="uva-metric-sub">${escapeHtml(debtSub)}</div>
+            <div class="uva-metric-sub">${ld ? escapeHtml(debtSub) : `<button type="button" class="btn-secondary" style="margin-top: 4px;" onclick="openInvestmentModal(${id})">Link a mortgage</button>`}</div>
           </div>
           <div class="uva-metric-tile">
             <div class="uva-metric-label">Net Home Equity</div>
@@ -803,6 +803,12 @@ function setInvestmentModalVehicleType(vtype) {
   if (bondGroup) bondGroup.style.display = (investmentsModalVehicleType === 'bond') ? 'grid' : 'none';
   if (retGroup) retGroup.style.display = (investmentsModalVehicleType === 'retirement' || investmentsModalVehicleType === 'stock' || investmentsModalVehicleType === 'bond' || investmentsModalVehicleType === 'fund_deposit') ? 'grid' : 'none';
   if (reGroup) reGroup.style.display = (investmentsModalVehicleType === 'real_estate') ? 'grid' : 'none';
+  const isHouse = investmentsModalVehicleType === 'real_estate';
+  document.querySelectorAll('[data-inv-hide-house]').forEach(el => { el.style.display = isHouse ? 'none' : ''; });
+  document.getElementById('invCostBasisLabel').textContent = isHouse ? 'Purchase Price' : 'Cost Basis';
+  document.getElementById('invCurrentValueLabel').textContent = isHouse ? 'Value Today' : 'Current Value';
+  document.getElementById('saveInvestmentBtn').textContent =
+    `${document.getElementById('invEditIdInput').value ? 'Update' : 'Save'} ${isHouse ? 'House' : 'Holding'}`;
   if (qtyGroup) qtyGroup.style.display = (investmentsModalVehicleType === 'real_estate') ? 'none' : 'grid';
 
   if (liqSelect) {
@@ -816,7 +822,23 @@ function setInvestmentModalVehicleType(vtype) {
   }
 }
 
-async function openInvestmentModal(invId = null) {
+function mortgageOption(debt) {
+  return `<option value="${escapeHtml(debt.id)}">${escapeHtml(debt.name)} (${escapeHtml(debt.lender)} · ${escapeHtml(formatRateNumber(debt.principal_remaining))} ${escapeHtml(debt.principal_unit)})</option>`;
+}
+
+// Opens the loan form over the house form, then selects the new mortgage
+function addMortgageForHouse() {
+  openDebtModal(null, {
+    forHouse: debt => {
+      const select = document.getElementById('invLinkedDebtSelect');
+      select.insertAdjacentHTML('beforeend', mortgageOption(debt));
+      select.value = String(debt.id);
+      showInlineFeedback('invFormFeedback', 'Mortgage added. Save the house to link it.');
+    }
+  });
+}
+
+async function openInvestmentModal(invId = null, vehicleType = 'stock') {
   const modal = document.getElementById('investmentModal');
   if (!modal) return;
 
@@ -839,9 +861,7 @@ async function openInvestmentModal(invId = null) {
     if (debtsRes.ok && debtSelect) {
       const dData = await debtsRes.json();
       const debts = Array.isArray(dData.debts) ? dData.debts : [];
-      debtSelect.innerHTML = '<option value="">None (Unencumbered)</option>' + debts.map(d =>
-        `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)} (${escapeHtml(d.lender)} · ${escapeHtml(formatRateNumber(d.principal_remaining))} ${escapeHtml(d.principal_unit)})</option>`
-      ).join('');
+      debtSelect.innerHTML = '<option value="">No mortgage</option>' + debts.map(mortgageOption).join('');
     }
     if (acctsRes.ok && acctSelect) {
       const aData = await acctsRes.json();
@@ -859,7 +879,6 @@ async function openInvestmentModal(invId = null) {
     : null;
 
   const titleEl = document.getElementById('investmentModalTitle');
-  const saveBtn = document.getElementById('saveInvestmentBtn');
   document.getElementById('invEditIdInput').value = existing ? String(existing.id) : '';
   document.getElementById('invNameInput').value = existing ? (existing.name || '') : '';
   document.getElementById('invCustodianInput').value = existing ? (existing.custodian || '') : '';
@@ -879,13 +898,12 @@ async function openInvestmentModal(invId = null) {
   document.getElementById('invLinkedAccountSelect').value = existing && existing.account_id != null ? String(existing.account_id) : '';
   document.getElementById('invNotesInput').value = existing ? (existing.notes || '') : '';
 
-  setInvestmentModalVehicleType(existing ? existing.vehicle_type : 'stock');
+  setInvestmentModalVehicleType(existing ? existing.vehicle_type : vehicleType);
   if (existing && existing.liquidity_tier) {
     document.getElementById('invLiquiditySelect').value = existing.liquidity_tier;
   }
 
   if (titleEl) titleEl.textContent = existing ? `Edit Holding — ${existing.name}` : 'Add Investment Holding';
-  if (saveBtn) saveBtn.textContent = existing ? 'Update Holding' : 'Save Holding';
 
   modal.classList.add('open');
 }
@@ -925,7 +943,7 @@ async function handleSaveInvestment(event) {
   const submitBtn = document.getElementById('saveInvestmentBtn');
 
   if (!name || !Number.isFinite(costBasis) || costBasis < 0 || !Number.isFinite(currentValue) || currentValue < 0) {
-    showInlineFeedback('invFormFeedback', 'Name, non-negative Cost Basis, and Current Value are required.', true);
+    showInlineFeedback('invFormFeedback', investmentsModalVehicleType === 'real_estate' ? 'Enter the name, the purchase price, and the value today.' : 'Name, non-negative Cost Basis, and Current Value are required.', true);
     return;
   }
 

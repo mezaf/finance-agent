@@ -1327,6 +1327,9 @@ body {
   z-index: 500;
 }
 
+/* The mortgage form opens on top of the house form */
+#debtModal { z-index: 510; }
+
 .modal-backdrop.open {
   display: flex;
 }
