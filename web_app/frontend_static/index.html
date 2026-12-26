@@ -493,6 +493,7 @@
           Add an asset account and record your first <b>2-Min Balance Check-In</b> to track your Net Worth over time.
         </div>
         <div id="netWorthTimelineChart" class="nw-chart-wrapper"></div>
+        <div id="netWorthEstimatedNote" class="budget-empty-note" style="display: none;"></div>
 
         <div style="border-top: 1px solid var(--color-bg); padding-top: 10px;">
           <div class="section-title" style="font-size: 13px; margin-bottom: 10px;">
@@ -512,7 +513,7 @@
           <div id="debtKpiCardsValue" class="kpi-value-stack">
             <div class="kpi-value">—</div>
           </div>
-          <div id="debtKpiCardsSub" class="kpi-sub">Latest statement cycle balances</div>
+          <div id="debtKpiCardsSub" class="kpi-sub">Unpaid after payments</div>
         </article>
 
         <article class="kpi-card">
@@ -541,6 +542,39 @@
           </div>
           <div id="debtKpiTotalSub" class="kpi-sub">Cards + future cuotas + manual loans</div>
         </article>
+      </section>
+
+      <!-- Card Balances & Payments (INT-004 c2) -->
+      <section class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">Card Balances &amp; Payments</span>
+          </div>
+        </div>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead>
+              <tr>
+                <th>Card &amp; Statement</th>
+                <th>Carried Over</th>
+                <th>Statement Charges</th>
+                <th>Payments</th>
+                <th>Unpaid</th>
+              </tr>
+            </thead>
+            <tbody id="cardBalancesBody"></tbody>
+          </table>
+        </div>
+        <div id="unallocatedPaymentsWrap" style="display: none;">
+          <div class="section-title" style="margin: 14px 0 4px;">Payments Not Applied <span id="unallocatedPaymentsCount" class="section-count-pill">0</span></div>
+          <div style="font-size: 11px; color: var(--color-text-secondary); margin-bottom: 8px;">These did not reduce any balance. Loading the card statement that lists the payment usually resolves it.</div>
+          <div class="rules-table-wrapper">
+            <table class="rules-table">
+              <thead><tr><th>Date</th><th>Payment</th><th>Reason</th><th>Amount</th></tr></thead>
+              <tbody id="unallocatedPaymentsBody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- UVA Loan Monitor & Manual Loans -->
@@ -624,13 +658,14 @@
       <!-- Workspace Header & Global Actions -->
       <section class="triage-topbar">
         <div class="triage-heading">
-          <h1>Uncategorized Transaction Triage &amp; Rules</h1>
-          <p>Classify uncategorized charges in their native currency and save reusable deterministic rules. Manual overrides are always preserved.</p>
+          <h1>Transaction Triage &amp; Rules</h1>
+          <p>Classify new charges, confirm investment moves, and save reusable deterministic rules. Manual overrides are always preserved.</p>
         </div>
         <div class="triage-topbar-actions">
           <span id="triageApplyFeedback" class="triage-status-pill" aria-live="polite"></span>
           <button type="button" class="btn-secondary" onclick="loadTriageAndRules()">Refresh</button>
           <button type="button" id="applyRulesNowBtn" class="btn-teal" onclick="applyRulesNow()">Apply Rules Now</button>
+          <button type="button" id="reevaluateAllBtn" class="btn-secondary" title="Apply the current rules to past transactions that already have a category" onclick="applyRulesNow(false)">Re-evaluate All</button>
         </div>
       </section>
 
@@ -670,17 +705,17 @@
         <div id="semanticSearchResults" class="semantic-results-panel" aria-live="polite"></div>
       </section>
 
-      <!-- Uncategorized Transactions Queue -->
+      <!-- Triage Queue -->
       <section class="triage-card-section">
         <div class="section-header-row">
           <div class="section-title">
-            Uncategorized Transactions
+            Transactions to Review
             <span id="triageQueueCount" class="section-count-pill">0 items</span>
           </div>
         </div>
         <div id="triageList" class="triage-list">
           <div class="triage-empty-state">
-            <div class="triage-empty-title">Loading uncategorized transactions...</div>
+            <div class="triage-empty-title">Loading transactions...</div>
           </div>
         </div>
       </section>
@@ -755,6 +790,60 @@
         </div>
       </section>
 
+      <!-- Own-Transfer Identities (INT-001 c4) -->
+      <section class="triage-card-section">
+        <div class="section-header-row">
+          <div>
+            <div class="section-title">My Names &amp; Accounts</div>
+            <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px;">Used to recognize transfers between your own accounts. Stored only on this computer.</div>
+          </div>
+          <span id="ownerIdentityFeedback" class="triage-status-pill" aria-live="polite"></span>
+        </div>
+        <form class="add-rule-form" onsubmit="handleOwnerIdentitySubmit(event)">
+          <div class="add-rule-grid">
+            <div class="field-group">
+              <label class="field-label" for="ownerIdentityKind">Type</label>
+              <select id="ownerIdentityKind" class="form-select">
+                <option value="name">Name</option>
+                <option value="cuit">CUIT/CUIL</option>
+                <option value="cbu">CBU/CVU</option>
+                <option value="alias">Alias</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ownerIdentityValue">Value</label>
+              <input id="ownerIdentityValue" class="form-input" type="text" autocomplete="off" required />
+            </div>
+          </div>
+          <div class="add-rule-footer">
+            <button type="submit" id="ownerIdentitySubmitBtn" class="btn-primary">Add</button>
+          </div>
+        </form>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead><tr><th>Type</th><th>Value</th><th>Action</th></tr></thead>
+            <tbody id="ownerIdentitiesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Loaded Statements & Reprocessing (INT-001 c4) -->
+      <section class="triage-card-section">
+        <div class="section-header-row">
+          <div>
+            <div class="section-title">Loaded Statements</div>
+            <div style="font-size: 11px; color: var(--color-text-secondary); margin-top: 2px;">Reprocessing adds only missing movements and keeps your changes. Card, BNA, Santander, and Cencopay PDFs are sent to Gemini again.</div>
+          </div>
+          <span id="statementsFeedback" class="triage-status-pill" aria-live="polite"></span>
+        </div>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead><tr><th>Statement</th><th>Bank</th><th>Movements</th><th>Action</th></tr></thead>
+            <tbody id="statementsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
     </main>
 
     <!-- Slim Assistant Tab (Always Visible when Collapsed) -->
@@ -799,12 +888,12 @@
         <div class="chat-container">
           <div id="chatMessages" class="chat-messages">
             <div class="chat-bubble assistant">
-              Hello! I'm your Personal Finance Assistant. You can upload PDF bank statements or ask me questions about your spending patterns.
+              Hello! I'm your Personal Finance Assistant. Upload PDF bank statements, or ask me in English or Spanish about spending, income, savings, budget, debt, or net worth.
             </div>
           </div>
 
           <div class="chat-input-wrapper">
-            <input type="text" id="chatInput" class="chat-input" placeholder="Ask about spending or insights..." onkeypress="handleKeyPress(event)" />
+            <input type="text" id="chatInput" class="chat-input" placeholder="Ask about spending, budget, debt..." onkeypress="handleKeyPress(event)" />
             <button class="send-btn" onclick="sendMessage()">Send</button>
           </div>
         </div>
@@ -1225,7 +1314,7 @@
           <div class="rates-form-actions">
             <label class="checkbox-label">
               <input id="debtPayDecrementCb" type="checkbox" checked />
-              Decrement remaining installments by 1
+              Subtract from the current balance and installments (uncheck for past payments it already includes)
             </label>
             <div style="display: flex; align-items: center; gap: 10px;">
               <span id="debtPaymentFeedback" class="triage-status-pill" aria-live="polite"></span>

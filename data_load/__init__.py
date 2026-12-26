@@ -10,6 +10,7 @@ from data_load.categorize import (
     normalize_merchant,
     reapply_category_rules,
 )
+from data_load.transfers import reconcile_transfers
 from data_load.embeddings import (
     generate_embeddings_for_transactions,
     encode_text,
@@ -28,6 +29,7 @@ __all__ = [
     "detect_category_rule_conflicts",
     "normalize_merchant",
     "reapply_category_rules",
+    "reconcile_transfers",
     "generate_embeddings_for_transactions",
     "encode_text",
     "encode_transaction",

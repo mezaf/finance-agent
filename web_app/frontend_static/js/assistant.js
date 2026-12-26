@@ -1,7 +1,7 @@
 // js/assistant.js — Collapsible Assistant panel, multi-turn chat history & async PDF intake (INT-007)
 
 const DEFAULT_ASSISTANT_GREETING =
-  "Hello! I'm your Personal Finance Assistant. You can upload PDF bank statements or ask me questions about your spending patterns.";
+  "Hello! I'm your Personal Finance Assistant. Upload PDF bank statements, or ask me in English or Spanish about spending, income, savings, budget, debt, or net worth.";
 
 // ==========================================================================
 // SIDE PANEL & INPUT / INDICATOR HELPERS
@@ -27,7 +27,7 @@ function setChatInputEnabled(enabled) {
   if (!wrapper || !inputEl) return;
   if (enabled) {
     wrapper.classList.remove('disabled');
-    inputEl.placeholder = 'Ask about spending or insights...';
+    inputEl.placeholder = 'Ask about spending, budget, debt...';
   } else {
     wrapper.classList.add('disabled');
     inputEl.placeholder = 'Waiting for response...';
@@ -224,6 +224,10 @@ async function uploadFile(file) {
   }
 }
 
+function formatSkippedNote(skipped) {
+  return Number(skipped) > 0 ? `, ${Number(skipped)} skipped because they were already stored` : '';
+}
+
 async function processUploadedFileId(fileId, fileName) {
   const safeFileName = fileName || 'statement';
   setAppStatus('processing', `Processing ${safeFileName}...`);
@@ -264,7 +268,7 @@ async function processUploadedFileId(fileId, fileName) {
       lastUploadedFileId = null;
       const txCount = data.transactions_written || 0;
       if (statusEl) statusEl.textContent = `Done: ${txCount} transactions from ${safeFileName}`;
-      const doneMsg = `Successfully processed '${safeFileName}' — ${txCount} transactions committed to database. Charts are updating now.`;
+      const doneMsg = `Successfully processed '${safeFileName}' — ${txCount} transactions committed to database${formatSkippedNote(data.transactions_skipped)}. Charts are updating now.`;
       addChatMessage('assistant', doneMsg);
       appendChatTurn('assistant', doneMsg);
       setAppStatus('success', `${txCount} transactions loaded`);
@@ -313,7 +317,7 @@ async function pollIntakeJob(jobId, fileName = 'statement') {
           statusEl.style.display = 'block';
           statusEl.textContent = `Done: ${txCount} transactions from ${resolvedName}`;
         }
-        const doneMsg = payload.message || `Successfully processed '${resolvedName}' — ${txCount} transactions committed to database. Views updated.`;
+        const doneMsg = payload.message || `Successfully processed '${resolvedName}' — ${txCount} transactions committed to database${formatSkippedNote(payload.transactions_skipped)}. Views updated.`;
         addChatMessage('assistant', doneMsg);
         appendChatTurn('assistant', doneMsg);
         setAppStatus('success', `${txCount} transactions loaded`);
@@ -384,7 +388,7 @@ async function sendMessage() {
   appendChatTurn('user', query);
   inputEl.value = '';
   setChatInputEnabled(false);
-  setAppStatus('loading', 'Waiting for AI response...');
+  setAppStatus('loading', 'Waiting for response...');
   showTypingIndicator();
 
   if (!isPanelOpen) {
@@ -443,7 +447,7 @@ async function sendMessage() {
       });
       removeTypingIndicator();
       const insight = await fallbackRes.json();
-      const fallbackText = insight.answer_summary || 'Analysis query complete.';
+      const fallbackText = insight.answer_summary || insight.error || 'Analysis query complete.';
       const fallbackSources = Array.isArray(insight.sources) ? insight.sources : null;
       addChatMessage('assistant', fallbackText, null, null, fallbackSources);
       appendChatTurn('assistant', fallbackText, fallbackSources);
@@ -516,8 +520,8 @@ function renderSupportingDataCard(data) {
     row.className = 'insight-card-row';
     const label = item.description || item.category || 'Item';
     const amt = item.total_amount || item.amount || 0;
-    const curr = item.currency ? `${escapeHtml(item.currency)} ` : '$';
-    row.innerHTML = `<span><b>${escapeHtml(label)}</b></span><span>${curr}${parseFloat(amt).toFixed(2)}</span>`;
+    const curr = item.currency ? `${escapeHtml(item.currency)} ` : '';
+    row.innerHTML = `<span><b>${escapeHtml(label)}</b></span><span>${curr}${parseFloat(amt).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>`;
     card.appendChild(row);
   });
 

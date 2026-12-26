@@ -93,6 +93,12 @@ from db.db import (
     upsert_transaction_vector,
     upsert_uva_rate,
     write_intake_payload,
+    create_owner_identity,
+    delete_owner_identity,
+    list_owner_identities,
+    list_processed_files,
+    update_transfer_state,
+    VALID_IDENTITY_KINDS,
 )
 
 __all__ = [
@@ -188,4 +194,10 @@ __all__ = [
     "upsert_transaction_vector",
     "upsert_uva_rate",
     "write_intake_payload",
+    "create_owner_identity",
+    "delete_owner_identity",
+    "list_owner_identities",
+    "list_processed_files",
+    "update_transfer_state",
+    "VALID_IDENTITY_KINDS",
 ]

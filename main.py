@@ -33,6 +33,11 @@ def ensure_local_dirs() -> None:
     os.makedirs(LOCAL_PROCESSED_DIR, exist_ok=True)
 
 
+def skipped_note(result: dict) -> str:
+    skipped = result.get("transactions_skipped", 0)
+    return f", {skipped} skipped as already stored" if skipped else ""
+
+
 def process_single_file(service, file_meta: dict) -> None:
     file_id = file_meta["id"]
     file_name = file_meta["name"]
@@ -56,7 +61,7 @@ def process_single_file(service, file_meta: dict) -> None:
 
             try:
                 result = run_intake(pdf_path, file_id=file_id, filename=file_name)
-                print(f"[OK] Processed {file_name}: {result['transactions_written']} transactions ({result['status']})")
+                print(f"[OK] Processed {file_name}: {result['transactions_written']} transactions ({result['status']}){skipped_note(result)}")
             except Exception as e:
                 with db.fresh_connection() as conn:
                     db.log_error(conn, file_name, "intake_orchestrator", str(e))
@@ -89,7 +94,7 @@ def process_single_file(service, file_meta: dict) -> None:
 
         try:
             result = run_intake(local_path, file_id=file_id, filename=file_name)
-            print(f"[OK] Processed {file_name}: {result['transactions_written']} transactions ({result['status']})")
+            print(f"[OK] Processed {file_name}: {result['transactions_written']} transactions ({result['status']}){skipped_note(result)}")
         except Exception as e:
             with db.fresh_connection() as conn:
                 db.log_error(conn, file_name, "intake_orchestrator", str(e))
@@ -116,6 +121,28 @@ def process_single_file(service, file_meta: dict) -> None:
             return
 
 
+def reprocess_local_files() -> None:
+    """Re-read archived local statements and add only the movements that are missing."""
+    ensure_local_dirs()
+    names = sorted(n for n in os.listdir(LOCAL_PROCESSED_DIR) if n.lower().endswith(".pdf"))
+    if not names:
+        print(f"No statements found in {LOCAL_PROCESSED_DIR}/.")
+        return
+    for name in names:
+        path = os.path.join(LOCAL_PROCESSED_DIR, name)
+        file_id = f"sha256:{local_client.compute_file_sha256(path)}"
+        try:
+            result = run_intake(path, file_id=file_id, filename=name, reprocess=True)
+            print(
+                f"[OK] Reprocessed {name}: {result['transactions_written']} added, "
+                f"{result['transactions_skipped']} already stored"
+            )
+        except Exception as e:
+            with db.fresh_connection() as conn:
+                db.log_error(conn, name, "reprocess", str(e))
+            print(f"[ERROR] Reprocess failed for {name}: {e}")
+
+
 def load_files(service) -> None:
     ensure_local_dirs()
     files = source.list_input_files(service)
@@ -134,14 +161,18 @@ def main() -> None:
         "mode",
         nargs="?",
         default="load",
-        choices=["load", "all"],
-        help="Run mode: load statement files into DB",
+        choices=["load", "all", "reprocess"],
+        help="load: load new statements; reprocess: re-read local_processed/ and add missing movements",
     )
     args = parser.parse_args()
 
     # Ensure database file & tables are initialized unconditionally on start
     with db.fresh_connection() as conn:
         db.init_db(conn)
+
+    if args.mode == "reprocess":
+        reprocess_local_files()
+        return
 
     service = source.get_drive_service() if DATA_SOURCE == "drive" else None
     load_files(service)

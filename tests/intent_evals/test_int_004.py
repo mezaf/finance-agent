@@ -326,7 +326,22 @@ class TestINV01TotalDebtAggregation(unittest.TestCase, _IsolatedFlaskMixin):
                     "flow_type": "expense",
                     "excluded_from_budget": False,
                     "embedding": [0.1] * 384,
-                }
+                },
+                # The June statement was paid, so nothing carries over (INT-004 c2)
+                {
+                    "account_type": "tdc",
+                    "card_network": "visa",
+                    "close_date": "2026-07-30",
+                    "date": "2026-07-10",
+                    "description": "SU PAGO EN PESOS",
+                    "amount": 999999.0,
+                    "currency": "ARS",
+                    "category": "Other/Uncategorized",
+                    "macro_group": "10% Leisure & Others",
+                    "flow_type": "transfer",
+                    "excluded_from_budget": True,
+                    "embedding": [0.1] * 384,
+                },
             ],
             upcoming_installments=[
                 {"month": "2026-08", "amount": 100000.0, "currency": "ARS", "card_network": "visa"},

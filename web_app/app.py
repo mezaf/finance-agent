@@ -62,7 +62,9 @@ if __package__:
         get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
+        get_owner_identities,
         get_recent_transactions,
+        get_statements,
         get_transactions,
         get_uploaded_pdf_info,
         get_uva_rates,
@@ -81,10 +83,13 @@ if __package__:
         remove_investment_event,
         remove_leakage_acknowledgment,
         remove_manual_transaction,
+        remove_owner_identity,
         remove_uva_rate,
+        reprocess_statement,
         save_balance_snapshots,
         save_budget_target,
         save_fx_rate,
+        save_owner_identity,
         save_uploaded_pdf,
         save_uva_rate,
         search_transactions_semantic,
@@ -132,7 +137,9 @@ else:
         get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
+        get_owner_identities,
         get_recent_transactions,
+        get_statements,
         get_transactions,
         get_uploaded_pdf_info,
         get_uva_rates,
@@ -151,10 +158,13 @@ else:
         remove_investment_event,
         remove_leakage_acknowledgment,
         remove_manual_transaction,
+        remove_owner_identity,
         remove_uva_rate,
+        reprocess_statement,
         save_balance_snapshots,
         save_budget_target,
         save_fx_rate,
+        save_owner_identity,
         save_uploaded_pdf,
         save_uva_rate,
         search_transactions_semantic,
@@ -394,7 +404,10 @@ def chat():
         return jsonify(result), 200
     except Exception as exc:
         logger.exception(f"Exception during /api/chat: {exc}")
-        return jsonify({"reply": "I couldn't query the transaction data just now. Please try again."}), 500
+        return jsonify({
+            "reply": "No pude consultar tus datos. Inténtalo de nuevo. / "
+                     "I couldn't query your data just now. Please try again."
+        }), 500
 
 
 @app.route("/api/summary", methods=["GET"])
@@ -527,6 +540,57 @@ def apply_category_rules_route():
         "applied": stats,
         "charts": get_all_chart_data(),
     }), 200
+
+
+@app.route("/api/statements", methods=["GET"])
+def list_statements_route():
+    return jsonify({"statements": get_statements()}), 200
+
+
+@app.route("/api/statements/<file_id>/reprocess", methods=["POST"])
+def reprocess_statement_route(file_id):
+    try:
+        return jsonify(reprocess_statement(file_id)), 200
+    except FileNotFoundError:
+        return jsonify({"error": "The PDF for this statement is no longer available."}), 404
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception reprocessing statement {file_id}: {exc}")
+        return jsonify({"error": f"Failed to reprocess statement: {str(exc)}"}), 500
+
+
+@app.route("/api/owner_identities", methods=["GET"])
+def list_owner_identities_route():
+    return jsonify({"identities": get_owner_identities()}), 200
+
+
+@app.route("/api/owner_identities", methods=["POST"])
+def create_owner_identity_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = save_owner_identity(data)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        # Log the type only: the message could contain personal data
+        logger.error(f"Exception during POST /api/owner_identities: {type(exc).__name__}")
+        return jsonify({"error": "Failed to save identity."}), 500
+    result["charts"] = get_all_chart_data()
+    return jsonify(result), 201
+
+
+@app.route("/api/owner_identities/<int:identity_id>", methods=["DELETE"])
+def delete_owner_identity_route(identity_id):
+    result = remove_owner_identity(identity_id)
+    if result is None:
+        return jsonify({"error": f"Identity {identity_id} not found."}), 404
+    result["charts"] = get_all_chart_data()
+    return jsonify(result), 200
 
 
 @app.route("/api/fx_rates", methods=["GET"])
@@ -1295,8 +1359,10 @@ def analysis():
 
 @app.route("/api/analysis_query", methods=["POST"])
 def analysis_query():
-    data = request.get_json(force=True)
-    prompt = data.get("prompt") or data.get("message") or ""
+    data = request.get_json(force=True, silent=True)
+    prompt = (data.get("prompt") or data.get("message")) if isinstance(data, dict) else None
+    if not isinstance(prompt, str) or not prompt.strip():
+        return jsonify({"error": "Prompt text is required."}), 400
     logger.info(f"Received /api/analysis_query prompt: '{prompt}'")
     from data_analysis import query_insights
     from db import db as db_mod
@@ -1307,7 +1373,7 @@ def analysis_query():
         return jsonify(result)
     except Exception as exc:
         logger.exception(f"Exception during /api/analysis_query: {exc}")
-        return jsonify({"error": f"Query execution failed: {str(exc)}"}), 500
+        return jsonify({"error": "Query execution failed."}), 500
 
 
 @app.route("/api/pdf/<file_id>", methods=["GET"])

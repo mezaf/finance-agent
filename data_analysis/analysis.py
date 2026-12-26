@@ -21,20 +21,20 @@ TIER 1: Layout & Budgeting Queries (100% deterministic SQL, no LLM reasoning)
   - suggest_category_for_transaction()
   - get_money_leakage()
 
-TIER 2: Natural-Language Insight Queries (Hybrid SQL + vector + LLM judgment)
+TIER 2: Natural-Language Questions (deterministic, no LLM; see assistant.py)
   - query_insights()
   - answer_chat_query()
 """
 
 import calendar
 import math
-import os
 import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
+from data_analysis.card_debt import get_card_balances, load_card_history
 from data_load.embeddings import (
     encode_text,
     encode_transaction,
@@ -55,12 +55,6 @@ from db.db import (
     search_transaction_vectors,
 )
 
-try:
-    from google import genai
-except ImportError:
-    genai = None
-
-MODEL_NAME = "gemini-3.5-flash"
 SUPPORTED_CURRENCIES = ("ARS", "USD")
 VALID_ACCOUNT_SCOPES = ("all", "tdc")
 VALID_WEALTH_SCOPES = ("total", "liquid")
@@ -87,18 +81,6 @@ DEFAULT_CATEGORY_MACRO_MAP: dict[str, str] = {
     "Other/Uncategorized": "10% Leisure & Others",
 }
 _ISO_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
-_client: Any = None
-
-
-def get_client() -> Any:
-    global _client
-    if genai is None:
-        return None
-    if _client is None:
-        api_key = os.environ.get("GEMINI_API_KEY")
-        if api_key:
-            _client = genai.Client(api_key=api_key)
-    return _client
 
 
 # =====================================================================
@@ -1007,54 +989,69 @@ def get_budget_status(
         if existing is None or (row["month"] == target_month and existing["month"] != target_month):
             effective_targets[key] = row
 
-    # Actual unified net spend + Triage-confirmed investment_move outflows by (macro_group, currency)
-    macro_rows = conn.execute(
-        f"""
-        SELECT COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
-               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-               MAX(0.0, ROUND(-SUM(amount), 2)) AS actual
-        FROM transactions
-        WHERE excluded_from_budget = 0
-          AND COALESCE(category, '') != 'Payment'
-          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
-          AND {BUDGET_MONTH_EXPR} = ?
-        GROUP BY macro_group, currency
-        """,
-        (target_month,),
-    ).fetchall()
-    macro_actuals: dict[tuple[str, str], float] = {}
-    for r in macro_rows:
-        val = float(r["actual"] or 0.0)
-        if val > 0.0:
-            key = (r["macro_group"], r["currency"])
-            macro_actuals[key] = round(macro_actuals.get(key, 0.0) + val, 2)
+    # Net actuals by (category, macro_group, currency): spending net of refunds, plus
+    # investment contributions minus redemptions. Investment moves always belong to the
+    # savings group. Savings amounts keep their sign until the end so that redemptions can
+    # offset contributions; every reported actual is clamped at 0.
+    savings_macro = "20% Savings & Invest"
+    net_rows = [
+        (r["category"], r["macro_group"], r["currency"], float(r["net"] or 0.0))
+        for r in conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
+                   CASE WHEN flow_type = 'investment_move' THEN '{savings_macro}'
+                        ELSE COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others')
+                   END AS macro_group,
+                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   ROUND(-SUM(amount), 2) AS net
+            FROM transactions
+            WHERE excluded_from_budget = 0
+              AND COALESCE(category, '') != 'Payment'
+              AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
+              AND {BUDGET_MONTH_EXPR} = ?
+            GROUP BY 1, 2, 3
+            """,
+            (target_month,),
+        )
+    ]
 
-    # Actual unified net spend + Triage-confirmed investment_move outflows by (category, macro_group, currency)
-    cat_rows = conn.execute(
-        f"""
-        SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
-               COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
-               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-               MAX(0.0, ROUND(-SUM(amount), 2)) AS actual
-        FROM transactions
-        WHERE excluded_from_budget = 0
-          AND COALESCE(category, '') != 'Payment'
-          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
-          AND {BUDGET_MONTH_EXPR} = ?
-        GROUP BY category, macro_group, currency
-        """,
-        (target_month,),
-    ).fetchall()
+    # Standalone investment events (INT-008: events linked to a bank row never count twice)
+    try:
+        net_rows.extend(
+            ("Investment", savings_macro, r["currency"], float(r["net"] or 0.0))
+            for r in conn.execute(
+                """
+                SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                       ROUND(SUM(CASE event_type WHEN 'contribution' THEN amount ELSE -amount END), 2) AS net
+                FROM investment_events
+                WHERE event_type IN ('contribution', 'withdrawal')
+                  AND linked_transaction_id IS NULL
+                  AND strftime('%Y-%m', event_date) = ?
+                GROUP BY 1
+                """,
+                (target_month,),
+            )
+        )
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    macro_actuals: dict[tuple[str, str], float] = {}
+    cat_macro_net: dict[tuple[str, str, str], float] = {}
+    for cat, macro, curr, net in net_rows:
+        macro_actuals[(macro, curr)] = round(macro_actuals.get((macro, curr), 0.0) + net, 2)
+        key = (cat, macro, curr)
+        cat_macro_net[key] = round(cat_macro_net.get(key, 0.0) + net, 2)
+    macro_actuals = {
+        key: val for key, val in macro_actuals.items() if val > 0.0 or key[0] == savings_macro
+    }
+
     cat_actuals: dict[tuple[str, str], float] = {}
     cat_macro_best: dict[tuple[str, str], tuple[float, str]] = {}
     cat_macro_any: dict[str, tuple[float, str]] = {}
-    for r in cat_rows:
-        val = float(r["actual"] or 0.0)
-        if val <= 0.0:
+    for (cat, macro, curr), val in cat_macro_net.items():
+        if val <= 0.0 and macro != savings_macro:
             continue
-        cat = r["category"]
-        macro = r["macro_group"]
-        curr = r["currency"]
         cat_actuals[(cat, curr)] = round(cat_actuals.get((cat, curr), 0.0) + val, 2)
         prev = cat_macro_best.get((cat, curr))
         if prev is None or val > prev[0]:
@@ -1062,47 +1059,6 @@ def get_budget_status(
         prev_any = cat_macro_any.get(cat)
         if prev_any is None or val > prev_any[0]:
             cat_macro_any[cat] = (val, macro)
-
-    # Standalone unlinked investment contributions (INT-008: linked events never double-count)
-    try:
-        standalone_inv_rows = conn.execute(
-            """
-            SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-                   ROUND(SUM(amount), 2) AS total
-            FROM investment_events
-            WHERE event_type = 'contribution'
-              AND linked_transaction_id IS NULL
-              AND strftime('%Y-%m', event_date) = ?
-            GROUP BY UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
-            """,
-            (target_month,),
-        ).fetchall()
-        for r in standalone_inv_rows:
-            val = float(r["total"] or 0.0)
-            if val <= 0.0:
-                continue
-            curr = r["currency"]
-            macro_actuals[("20% Savings & Invest", curr)] = round(
-                macro_actuals.get(("20% Savings & Invest", curr), 0.0) + val, 2
-            )
-            cat_actuals[("Investment", curr)] = round(
-                cat_actuals.get(("Investment", curr), 0.0) + val, 2
-            )
-            prev_best = cat_macro_best.get(("Investment", curr))
-            if prev_best is None or val >= prev_best[0]:
-                cat_macro_best[("Investment", curr)] = (
-                    cat_actuals[("Investment", curr)],
-                    "20% Savings & Invest",
-                )
-            prev_any = cat_macro_any.get("Investment")
-            if prev_any is None or val >= prev_any[0]:
-                cat_macro_any["Investment"] = (
-                    cat_actuals[("Investment", curr)],
-                    "20% Savings & Invest",
-                )
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
 
     macro_results: list[dict[str, Any]] = []
     category_results: list[dict[str, Any]] = []
@@ -1116,7 +1072,7 @@ def get_budget_status(
             for (m_name, curr), val in macro_actuals.items():
                 if m_name == macro_name:
                     actual_converted += convert_amount(val, curr, target_currency, rate)
-            actual_val = round(actual_converted, 2)
+            actual_val = max(0.0, round(actual_converted, 2))
 
             matching_targets = [
                 row
@@ -1195,7 +1151,7 @@ def get_budget_status(
                 for (c_name, curr), val in cat_actuals.items()
                 if c_name == cat
             )
-            actual_val = round(actual_converted, 2)
+            actual_val = max(0.0, round(actual_converted, 2))
             matching_targets = [
                 row
                 for (s_type, s_name, _curr), row in effective_targets.items()
@@ -1271,7 +1227,7 @@ def get_budget_status(
         for curr in active_currencies:
             curr_income = float(cf_by_curr.get(curr, {}).get("income", 0.0))
             for macro_name, share_pct in CANONICAL_MACRO_GROUPS:
-                actual_val = round(macro_actuals.get((macro_name, curr), 0.0), 2)
+                actual_val = max(0.0, round(macro_actuals.get((macro_name, curr), 0.0), 2))
                 explicit = effective_targets.get(("macro_group", macro_name, curr))
                 if explicit is not None:
                     target_val = round(float(explicit["target_amount"]), 2)
@@ -1315,7 +1271,7 @@ def get_budget_status(
             if s_type == "category"
         }
         for cat, curr in cat_curr_pairs:
-            actual_val = round(cat_actuals.get((cat, curr), 0.0), 2)
+            actual_val = max(0.0, round(cat_actuals.get((cat, curr), 0.0), 2))
             explicit = effective_targets.get(("category", cat, curr))
             if explicit is not None:
                 target_val = round(float(explicit["target_amount"]), 2)
@@ -1905,87 +1861,65 @@ def get_uva_loan_monitor(
     }
 
 
+def _unpaid_by_currency(cards: list[dict[str, Any]]) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for card in cards:
+        if card["unpaid"] > 0.0:
+            totals[card["currency"]] = totals.get(card["currency"], 0.0) + card["unpaid"]
+    return totals
+
+
+def _upcoming_installments_as_of(conn, as_of_date: str | None = None) -> dict[str, float]:
+    """Future installments from each card's latest statement on or before a date (INV-07)."""
+    try:
+        rows = conn.execute(
+            """
+            WITH known AS (
+                SELECT bank,
+                       COALESCE(account_id, 0) AS account_key,
+                       COALESCE(statement_close_date, '') AS close_date,
+                       UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                       amount
+                FROM upcoming_installments
+                WHERE :as_of IS NULL OR COALESCE(statement_close_date, '') <= :as_of
+            )
+            SELECT k.currency, ROUND(SUM(ABS(k.amount)), 2) AS total
+            FROM known k
+            JOIN (SELECT bank, account_key, MAX(close_date) AS close_date
+                  FROM known GROUP BY bank, account_key) latest
+              ON k.bank = latest.bank
+             AND k.account_key = latest.account_key
+             AND k.close_date = latest.close_date
+            GROUP BY k.currency
+            """,
+            {"as_of": as_of_date},
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return {}
+        raise
+    return {r["currency"]: float(r["total"]) for r in rows if float(r["total"] or 0.0) > 0.0}
+
+
 def get_debt_summary(
     conn,
     convert_to: str | None = None,
 ) -> dict:
     """
     Unified Debt Summary combining:
-      (a) latest statement cycle unpaid credit card balances,
+      (a) unpaid credit card balances after payments,
       (b) latest-snapshot remaining upcoming credit card installments (INV-07), and
       (c) active manually tracked loans (standard ARS/USD + UVA-indexed loans).
     Embeds enriched debts, uva_monitor, installment_ledger, and cost_of_debt (INT-004).
     """
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
 
-    # (a) Card balances: latest statement cycle net spend per TDC card
-    card_rows = conn.execute(
-        """
-        WITH latest_card_cycles AS (
-            SELECT bank,
-                   COALESCE(account_id, 0) AS account_key,
-                   COALESCE(card_network, '') AS network_key,
-                   MAX(COALESCE(close_date, date)) AS latest_cycle_date
-            FROM transactions
-            WHERE account_type = 'tdc'
-            GROUP BY bank, COALESCE(account_id, 0), COALESCE(card_network, '')
-        )
-        SELECT t.bank,
-               COALESCE(t.account_id, 0) AS account_key,
-               COALESCE(t.card_network, '') AS network_key,
-               UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS')) AS currency,
-               MAX(0.0, ROUND(-SUM(t.amount), 2)) AS balance
-        FROM transactions t
-        JOIN latest_card_cycles lc
-          ON t.bank = lc.bank
-         AND COALESCE(t.account_id, 0) = lc.account_key
-         AND COALESCE(t.card_network, '') = lc.network_key
-         AND COALESCE(t.close_date, t.date) = lc.latest_cycle_date
-        WHERE t.account_type = 'tdc'
-          AND t.excluded_from_budget = 0
-          AND COALESCE(t.category, '') != 'Payment'
-          AND COALESCE(t.flow_type, 'expense') IN ('expense', 'refund')
-        GROUP BY t.bank, COALESCE(t.account_id, 0), COALESCE(t.card_network, ''),
-                 UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS'))
-        """
-    ).fetchall()
-    card_bal_by_curr: dict[str, float] = {}
-    for r in card_rows:
-        bal = float(r["balance"] or 0.0)
-        if bal > 0.0:
-            curr = r["currency"]
-            card_bal_by_curr[curr] = card_bal_by_curr.get(curr, 0.0) + bal
+    # (a) Card balances: statements minus payments, per card and currency (INT-004 c2)
+    card_status = get_card_balances(conn)
+    card_bal_by_curr = _unpaid_by_currency(card_status["cards"])
 
     # (b) Upcoming installments: latest statement snapshot per card (INV-07)
-    upcoming_by_curr: dict[str, float] = {}
-    try:
-        upcoming_rows = conn.execute(
-            """
-            WITH latest_snapshots AS (
-                SELECT bank,
-                       COALESCE(account_id, 0) AS account_key,
-                       MAX(COALESCE(statement_close_date, '')) AS latest_close_date
-                FROM upcoming_installments
-                GROUP BY bank, COALESCE(account_id, 0)
-            )
-            SELECT UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS')) AS currency,
-                   ROUND(SUM(ABS(u.amount)), 2) AS total
-            FROM upcoming_installments u
-            JOIN latest_snapshots ls
-              ON u.bank = ls.bank
-             AND COALESCE(u.account_id, 0) = ls.account_key
-             AND COALESCE(u.statement_close_date, '') = ls.latest_close_date
-            GROUP BY UPPER(COALESCE(NULLIF(TRIM(u.currency), ''), 'ARS'))
-            """
-        ).fetchall()
-        for r in upcoming_rows:
-            tot = float(r["total"] or 0.0)
-            if tot > 0.0:
-                curr = r["currency"]
-                upcoming_by_curr[curr] = upcoming_by_curr.get(curr, 0.0) + tot
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
+    upcoming_by_curr = _upcoming_installments_as_of(conn)
 
     # (c) Manual loans (ARS, USD, and UVA valued at latest_uva)
     uva_monitor = get_uva_loan_monitor(conn, convert_to=convert_to)
@@ -2064,6 +1998,8 @@ def get_debt_summary(
             "manual_loans": manual_loans,
         },
         "card_balances": card_balances,
+        "cards": card_status["cards"],
+        "unallocated_payments": card_status["unallocated_payments"],
         "upcoming_installments": upcoming_installments,
         "manual_loans": manual_loans,
         "debts": enriched_debts,
@@ -2376,17 +2312,79 @@ def _latest_investment_balances_as_of(
     return scoped_inv, scoped_re, market_inv, retirement_inv, re_gross
 
 
-def _native_debt_by_currency_at_uva(
-    base_non_uva_debt_by_curr: dict[str, float],
-    active_uva_debts: list[dict[str, Any]],
-    uva_rate_val: float | None,
-) -> dict[str, float]:
-    debt_by_curr = dict(base_non_uva_debt_by_curr)
-    if uva_rate_val is not None:
-        for debt in active_uva_debts:
-            ars_val = round(float(debt["principal_remaining"]) * uva_rate_val, 2)
-            debt_by_curr["ARS"] = debt_by_curr.get("ARS", 0.0) + ars_val
-    return debt_by_curr
+def _load_loan_payments(conn) -> dict[int, list[dict[str, Any]]]:
+    """Return every recorded loan payment, oldest first, keyed by loan ID."""
+    payments: dict[int, list[dict[str, Any]]] = {}
+    try:
+        rows = conn.execute(
+            "SELECT debt_id, payment_date, principal_reduced_units FROM debt_payments "
+            "ORDER BY payment_date ASC, id ASC"
+        ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return payments
+        raise
+    for r in rows:
+        payments.setdefault(int(r["debt_id"]), []).append(dict(r))
+    return payments
+
+
+def _loan_principal_as_of(
+    debt: dict[str, Any], payments: list[dict[str, Any]], as_of_date: str
+) -> tuple[float, bool]:
+    """
+    Return (principal owed on a date, whether it is exact).
+
+    Only today's principal is stored, so a past one is rebuilt by adding back the principal
+    paid since then. It is exact when the recorded payments cover that whole period.
+    """
+    current = float(debt["principal_remaining"])
+    start_date = str(debt.get("start_date") or "")[:10]
+    if start_date and as_of_date < start_date:
+        return 0.0, True
+
+    later = [p["principal_reduced_units"] for p in payments if str(p["payment_date"])[:10] > as_of_date]
+    original = float(debt["original_principal"])
+    principal = min(max(original, current), current + sum(float(v or 0.0) for v in later))
+    if None in later:
+        return principal, False
+    if as_of_date >= str(debt.get("updated_at") or "9999")[:10]:
+        return principal, True
+    if not payments:
+        return principal, False
+    all_reduced = sum(float(p["principal_reduced_units"] or 0.0) for p in payments)
+    explains_whole_loan = abs(original - all_reduced - current) <= 0.01
+    return principal, explains_whole_loan or as_of_date >= str(payments[0]["payment_date"])[:10]
+
+
+def _loan_debt_as_of(
+    debts: list[dict[str, Any]],
+    payments_by_debt: dict[int, list[dict[str, Any]]],
+    as_of_date: str,
+    uva_row: dict | None,
+) -> tuple[dict[str, float], list[str]]:
+    """Value loans on a date. Returns (total by currency, names of loans that are estimated)."""
+    totals: dict[str, float] = {}
+    estimated: list[str] = []
+    for debt in debts:
+        principal, exact = _loan_principal_as_of(
+            debt, payments_by_debt.get(int(debt["id"]), []), as_of_date
+        )
+        if principal <= 0.0 and exact:
+            continue
+        unit = (debt.get("principal_unit") or "ARS").strip().upper()
+        if bool(debt.get("is_uva_indexed")) or unit == "UVA":
+            if uva_row is None:
+                continue
+            # Without an older UVA rate, a later one is used
+            exact = exact and str(uva_row["as_of_date"])[:10] <= as_of_date
+            unit, value = "ARS", round(principal * float(uva_row["ars_per_uva"]), 2)
+        else:
+            value = round(principal, 2)
+        totals[unit] = totals.get(unit, 0.0) + value
+        if not exact:
+            estimated.append(str(debt["name"]))
+    return totals, estimated
 
 
 def _extract_savings_rate(cf_payload: dict) -> tuple[float | None, dict[str, float]]:
@@ -2525,57 +2523,37 @@ def get_net_worth(
             market_investments_tier_by_curr.get(curr, 0.0) + val
         )
 
-    native_debt_summary = get_debt_summary(conn, convert_to=None)
-
-    # Pre-split non-UVA vs UVA debt for consistent cutoff_date & timeline UVA valuation
-    non_uva_debt_by_curr: dict[str, float] = {}
-    for comp_key in ("card_balances", "upcoming_installments"):
-        for curr, val in native_debt_summary[comp_key].get("by_currency", {}).items():
-            non_uva_debt_by_curr[curr] = non_uva_debt_by_curr.get(curr, 0.0) + float(val)
-
+    # Debt as known on each date: cards, installments, and loans (INT-005 c2)
     active_debts = _safe_list_debts(conn, active_only=True)
-    active_uva_debts: list[dict[str, Any]] = []
-    re_linked_non_uva_by_curr: dict[str, float] = {}
-    re_linked_uva_debts: list[dict[str, Any]] = []
-
-    for debt in active_debts:
-        debt_id = int(debt["id"])
-        is_linked_mortgage = debt_id in linked_mortgage_debt_ids
-        unit = (debt.get("principal_unit") or "ARS").strip().upper()
-        is_uva = bool(debt.get("is_uva_indexed")) or unit == "UVA"
-
-        if is_linked_mortgage:
-            if is_uva:
-                re_linked_uva_debts.append(debt)
-            elif unit in ("ARS", "USD"):
-                re_linked_non_uva_by_curr[unit] = re_linked_non_uva_by_curr.get(unit, 0.0) + round(
-                    float(debt["principal_remaining"]), 2
-                )
-
-        if clean_scope == "liquid" and is_linked_mortgage:
-            continue
-
-        if is_uva:
-            active_uva_debts.append(debt)
-        elif unit in ("ARS", "USD"):
-            non_uva_debt_by_curr[unit] = non_uva_debt_by_curr.get(unit, 0.0) + round(
-                float(debt["principal_remaining"]), 2
-            )
-
+    linked_debts = [d for d in active_debts if int(d["id"]) in linked_mortgage_debt_ids]
+    scoped_debts = (
+        [d for d in active_debts if int(d["id"]) not in linked_mortgage_debt_ids]
+        if clean_scope == "liquid"
+        else active_debts
+    )
+    loan_payments = _load_loan_payments(conn)
+    card_history = load_card_history(conn)
     fallback_uva_row = _safe_get_latest_uva_rate(conn)
-    cutoff_uva_row = (
-        _safe_get_latest_uva_rate(conn, on_or_before=cutoff_date) or fallback_uva_row
+
+    def debt_as_of(date: str) -> tuple[dict[str, float], list[str], dict | None]:
+        uva_row = _safe_get_latest_uva_rate(conn, on_or_before=date) or fallback_uva_row
+        totals, estimated = _loan_debt_as_of(scoped_debts, loan_payments, date, uva_row)
+        for source in (
+            _unpaid_by_currency(get_card_balances(conn, date, history=card_history)["cards"]),
+            _upcoming_installments_as_of(conn, date),
+        ):
+            for curr, val in source.items():
+                totals[curr] = totals.get(curr, 0.0) + val
+        return totals, estimated, uva_row
+
+    debt_by_curr, estimated_loans, cutoff_uva_row = debt_as_of(cutoff_date)
+    re_linked_debt_by_curr, _ = _loan_debt_as_of(
+        linked_debts, loan_payments, cutoff_date, cutoff_uva_row
     )
-    cutoff_uva_val = (
-        float(cutoff_uva_row["ars_per_uva"]) if cutoff_uva_row is not None else None
+    uva_missing = cutoff_uva_row is None and any(
+        bool(d.get("is_uva_indexed")) or (d.get("principal_unit") or "").strip().upper() == "UVA"
+        for d in scoped_debts
     )
-    debt_by_curr = _native_debt_by_currency_at_uva(
-        non_uva_debt_by_curr, active_uva_debts, cutoff_uva_val
-    )
-    re_linked_debt_by_curr = _native_debt_by_currency_at_uva(
-        re_linked_non_uva_by_curr, re_linked_uva_debts, cutoff_uva_val
-    )
-    uva_missing = bool(active_uva_debts and cutoff_uva_row is None)
 
     active_currencies = sorted(
         set(liquid_by_curr.keys())
@@ -2714,11 +2692,7 @@ def get_net_worth(
         for curr, val in m_inv_h.items():
             m_inv[curr] = m_inv.get(curr, 0.0) + val
 
-        m_uva_row = _safe_get_latest_uva_rate(conn, on_or_before=month_end) or fallback_uva_row
-        m_uva_val = float(m_uva_row["ars_per_uva"]) if m_uva_row is not None else None
-        m_debt_map = _native_debt_by_currency_at_uva(
-            non_uva_debt_by_curr, active_uva_debts, m_uva_val
-        )
+        m_debt_map, m_estimated_loans, _ = debt_as_of(month_end)
 
         m_currencies = sorted(
             set(m_liq.keys()) | set(m_inv.keys()) | set(m_re.keys()) | set(m_debt_map.keys())
@@ -2786,6 +2760,8 @@ def get_net_worth(
             "delta_vs_prev": delta_vs_prev,
             "savings_rate": m_sr,
             "savings_rate_by_currency": m_sr_by_curr,
+            "estimated": bool(m_estimated_loans),
+            "estimated_loans": m_estimated_loans,
         }
         timeline.append(entry)
         prev_entry = entry
@@ -2848,6 +2824,8 @@ def get_net_worth(
         "mom_delta": mom_delta,
         "latest_savings_rate": latest_savings_rate,
         "accounts_latest": accounts_latest,
+        "estimated": bool(estimated_loans),
+        "estimated_loans": estimated_loans,
         "timeline": timeline,
     }
 
@@ -4593,430 +4571,20 @@ def get_money_leakage(
 
 
 # =====================================================================
-# TIER 2: Natural-Language Insight Queries (hybrid SQL + vector + LLM)
+# TIER 2: Natural-Language Questions (deterministic, no LLM)
 # =====================================================================
 
 def query_insights(conn, query: str) -> dict:
-    """
-    Tier 2 Function: query_insights()
-    Routes questions to SQL only, SQL + recurrence, or Hybrid LLM judgment.
-    Always includes 'answer_summary' and 'supporting_data'.
-    """
-    q_lower = (query or "").lower().strip()
-
-    # Route 1: Stopped charges / cadence changes ("stopped", "no longer", "used to", "dejo de")
-    if any(kw in q_lower for kw in ["stopped", "no longer", "used to", "dejo de", "ya no"]):
-        return _route_stopped_charges(conn, query)
-
-    # Route 2: Single deterministic fact ("largest", "highest", "uncategorized", "max", "sin categoria")
-    if any(kw in q_lower for kw in ["largest", "highest", "max", "biggest", "uncategorized", "no category", "sin categoria"]):
-        return _route_largest_uncategorized(conn, query)
-
-    # Route 3: Hierarchical cut review (macro group -> category -> stored description)
-    if _chat_requests_spend_review(q_lower):
-        review = _answer_spend_review(conn, query, q_lower)
-        return {
-            "query": query,
-            "route": "spend_review",
-            "answer_summary": review["answer"],
-            "supporting_data": review["supporting_data"],
-        }
-
-    # Route 4: Hybrid judgment ("leisure", "remove", "easier to remove", "cut", "reduce", "discretionary")
-    if any(kw in q_lower for kw in ["leisure", "remove", "cut", "easier", "eliminate", "discretionary", "gastos"]):
-        return _route_leisure_removal_insights(conn, query)
-
-    # Default fallback Tier 2 query handler
-    return _route_general_insight(conn, query)
+    """Tier 2 Function: answer one question with the local assistant (INT-007 c2)."""
+    result = answer_chat_query(conn, query)
+    return {**result, "query": query, "answer_summary": result["answer"]}
 
 
 def answer_chat_query(conn, query: str, history: list | None = None) -> dict:
-    """Answer a chat question from read-only TDC transaction data."""
-    question = (query or "").strip()
-    normalized = _normalize_chat_text(question)
-    if normalized in {"hi", "hello", "hey", "hola", "buenos dias", "buenas"}:
-        answer = "Hi. Ask me about your credit-card leisure or uncategorized spending."
-        return {"reply": answer, "answer": answer, "sources": [], "supporting_data": []}
+    """Answer a chat question from local data, without any LLM (INT-007 c2)."""
+    from data_analysis.assistant import answer_question  # imports this module
 
-    if _chat_requests_spend_review(normalized):
-        return _answer_spend_review(conn, query, normalized)
-
-    effective_question, context_used = _resolve_chat_follow_up(question, history or [])
-    normalized = _normalize_chat_text(effective_question)
-    if not context_used and _asks_for_non_tdc_data(normalized):
-        answer = "I can currently answer questions about credit-card (TDC) transactions only."
-        return {"reply": answer, "answer": answer, "sources": [], "supporting_data": []}
-    if not context_used and not _is_supported_spending_question(normalized):
-        answer = "I can answer questions about TDC spending, including leisure, uncategorized items, totals, and transaction details. What would you like to check?"
-        return {"reply": answer, "answer": answer, "sources": [], "supporting_data": []}
-
-    category_names, macro_group = _chat_category_scope(normalized)
-    month = _chat_month_filter(normalized)
-
-    where = [
-        "account_type = 'tdc'",
-        "excluded_from_budget = 0",
-        "COALESCE(category, '') != 'Payment'",
-        "COALESCE(flow_type, 'expense') IN ('expense', 'refund')",
-    ]
-    params: list[str] = []
-    if category_names:
-        placeholders = ", ".join("?" for _ in category_names)
-        where.append(f"COALESCE(category, 'Other/Uncategorized') IN ({placeholders})")
-        params.extend(category_names)
-    elif macro_group:
-        where.append("macro_group = ?")
-        params.append(macro_group)
-    if month:
-        where.append("strftime('%Y-%m', COALESCE(close_date, date)) = ?")
-        params.append(month)
-    where_sql = " AND ".join(where)
-
-    totals = conn.execute(
-        f"""SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-                   MAX(0.0, ROUND(-SUM(amount), 2)) AS total,
-                   COUNT(*) AS count
-            FROM transactions
-            WHERE {where_sql}
-            GROUP BY UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
-            HAVING MAX(0.0, ROUND(-SUM(amount), 2)) > 0
-            ORDER BY currency""",
-        params,
-    ).fetchall()
-    if not totals:
-        scope_label = _chat_scope_label(category_names, macro_group)
-        period_label = f" in {month}" if month else ""
-        answer = f"I couldn't find eligible TDC charges for {scope_label}{period_label}."
-        return {
-            "reply": answer,
-            "answer": answer,
-            "filters_applied": {"account_type": "tdc", "categories": category_names, "macro_group": macro_group, "month": month},
-            "sources": [],
-            "supporting_data": [],
-            "conversation_context_used": context_used,
-        }
-
-    items = conn.execute(
-        f"""SELECT COALESCE(category, 'Other/Uncategorized') AS category,
-                   description,
-                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-                   MAX(0.0, ROUND(-SUM(amount), 2)) AS total,
-                   COUNT(*) AS count,
-                   GROUP_CONCAT(DISTINCT file_name) AS source_files
-            FROM transactions
-            WHERE {where_sql}
-            GROUP BY category, description, UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
-            HAVING MAX(0.0, ROUND(-SUM(amount), 2)) > 0
-            ORDER BY total DESC LIMIT 8""",
-        params,
-    ).fetchall()
-    sources = conn.execute(
-        f"SELECT DISTINCT file_name FROM transactions WHERE {where_sql} ORDER BY file_name",
-        params,
-    ).fetchall()
-    source_names = [row["file_name"] for row in sources if row["file_name"]]
-    total_labels = [f"{row['currency']} {float(row['total'] or 0):,.2f}" for row in totals]
-    total_count = sum(int(row["count"] or 0) for row in totals)
-    scope_label = _chat_scope_label(category_names, macro_group)
-    period_label = f" for {month}" if month else ""
-    answer = f"Your TDC {scope_label} charges{period_label} total {', '.join(total_labels)} across {total_count} transactions."
-
-    if _chat_requests_details(normalized):
-        item_labels = [
-            f"{row['description']} ({row['currency']} {float(row['total'] or 0):,.2f})"
-            for row in items[:5]
-        ]
-        if item_labels:
-            answer += " Top items: " + "; ".join(item_labels) + "."
-    if source_names:
-        shown_sources = source_names[:3]
-        answer += " Source statement" + ("s" if len(shown_sources) != 1 else "") + ": " + ", ".join(shown_sources)
-        if len(source_names) > len(shown_sources):
-            answer += f" and {len(source_names) - len(shown_sources)} more"
-        answer += "."
-
-    return {
-        "reply": answer,
-        "answer": answer,
-        "filters_applied": {"account_type": "tdc", "categories": category_names, "macro_group": macro_group, "month": month},
-        "sources": source_names,
-        "supporting_data": {
-            "totals": [
-                {"currency": row["currency"], "total": float(row["total"] or 0), "count": int(row["count"] or 0)}
-                for row in totals
-            ],
-            "items": [
-                {
-                    "category": row["category"],
-                    "description": row["description"],
-                    "currency": row["currency"],
-                    "total": float(row["total"] or 0),
-                    "count": int(row["count"] or 0),
-                    "source_files": (row["source_files"] or "").split(",") if row["source_files"] else [],
-                }
-                for row in items
-            ],
-        },
-        "conversation_context_used": context_used,
-    }
-
-
-def _normalize_chat_text(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value or "")
-    return "".join(char for char in normalized if not unicodedata.combining(char)).lower().strip()
-
-
-def _chat_category_scope(query: str) -> tuple[list[str], str | None]:
-    has_leisure = any(word in query for word in ("leisure", "ocio", "streaming", "food delivery", "delivery", "discretionary"))
-    has_other = any(word in query for word in ("uncategorized", "uncategorised", "sin categoria", "sin categorizar", "other/uncategorized", "other expenses", "other category", "otros"))
-    if any(word in query for word in ("10%", "leisure & others", "leisure and others", "macro group")):
-        return [], "10% Leisure & Others"
-    categories = []
-    if has_leisure:
-        categories.extend(("Leisure", "Streaming", "Food Delivery"))
-    if has_other:
-        categories.append("Other/Uncategorized")
-    return categories, None
-
-
-def _chat_scope_label(categories: list[str], macro_group: str | None) -> str:
-    if macro_group:
-        return "10% Leisure & Others"
-    if categories:
-        if "Other/Uncategorized" in categories and len(categories) > 1:
-            return "leisure and uncategorized"
-        if "Other/Uncategorized" in categories:
-            return "uncategorized"
-        return "leisure"
-    return "credit-card"
-
-
-def _chat_month_filter(query: str) -> str | None:
-    today = datetime.now()
-    if any(phrase in query for phrase in ("last month", "previous month", "past month", "mes pasado", "mes anterior")):
-        month_number = today.month - 1 or 12
-        year = today.year - (1 if today.month == 1 else 0)
-        return f"{year:04d}-{month_number:02d}"
-    if any(phrase in query for phrase in ("this month", "current month", "este mes")):
-        return today.strftime("%Y-%m")
-
-    explicit_months = re.findall(r"\b(20\d{2})-(0[1-9]|1[0-2])\b", query)
-    if explicit_months:
-        year, month = explicit_months[-1]
-        return f"{year}-{month}"
-
-    month_numbers = {
-        "january": 1, "jan": 1, "enero": 1,
-        "february": 2, "feb": 2, "febrero": 2,
-        "march": 3, "mar": 3, "marzo": 3,
-        "april": 4, "apr": 4, "abril": 4,
-        "may": 5, "mayo": 5,
-        "june": 6, "jun": 6, "junio": 6,
-        "july": 7, "jul": 7, "julio": 7,
-        "august": 8, "aug": 8, "agosto": 8, "ago": 8,
-        "september": 9, "sep": 9, "septiembre": 9, "setiembre": 9,
-        "october": 10, "oct": 10, "octubre": 10,
-        "november": 11, "nov": 11, "noviembre": 11,
-        "december": 12, "dec": 12, "diciembre": 12,
-    }
-    mentioned_months = [(match.start(), month_numbers[match.group()]) for match in re.finditer(r"\b(?:" + "|".join(sorted(month_numbers, key=len, reverse=True)) + r")\b", query) if match.group() in month_numbers]
-    if mentioned_months:
-        month_number = mentioned_months[-1][1]
-        years = re.findall(r"\b(20\d{2})\b", query)
-        year = int(years[-1]) if years else datetime.now().year
-        return f"{year:04d}-{month_number:02d}"
-
-    return None
-
-
-def _resolve_chat_follow_up(query: str, history: list) -> tuple[str, bool]:
-    normalized = _normalize_chat_text(query)
-    follow_up = any(
-        phrase in normalized
-        for phrase in ("what about", "how about", "and ", "those", "these", "them", "show me", "list them", "what were")
-    )
-    if not follow_up or _chat_category_scope(normalized)[0] or _chat_category_scope(normalized)[1]:
-        return query, False
-    for message in reversed(history[-12:]):
-        if not isinstance(message, dict) or message.get("role") != "user":
-            continue
-        previous = str(message.get("text") or message.get("content") or "").strip()
-        if _chat_category_scope(_normalize_chat_text(previous))[0] or _chat_category_scope(_normalize_chat_text(previous))[1]:
-            return f"{previous} {query}", True
-    return query, False
-
-
-def _chat_requests_details(query: str) -> bool:
-    return any(word in query for word in ("show", "list", "which", "breakdown", "details", "transactions", "items", "largest", "biggest", "top"))
-
-
-def _asks_for_non_tdc_data(query: str) -> bool:
-    return any(phrase in query for phrase in ("checking account", "bank account", "savings account", "account statement", "debit card"))
-
-
-def _is_supported_spending_question(query: str) -> bool:
-    if _chat_category_scope(query)[0] or _chat_category_scope(query)[1] or _chat_month_filter(query):
-        return True
-    return any(
-        word in query
-        for word in (
-            "spend", "spent", "spending", "expense", "expenses", "transaction", "transactions",
-            "charge", "charges", "merchant", "category", "categories", "budget", "total", "amount",
-            "paid", "purchase", "purchases", "consumo", "consumos", "gasto", "gastos", "pague",
-        )
-    )
-
-
-def _route_stopped_charges(conn, query: str) -> dict:
-    """Route: SQL + recurrence check for stopped charges on TDC."""
-    latest_row = conn.execute("SELECT MAX(date) as max_d FROM transactions WHERE account_type = 'tdc'").fetchone()
-    latest_date_str = latest_row["max_d"] if latest_row and latest_row["max_d"] else datetime.now().strftime("%Y-%m-%d")
-
-    rows = conn.execute("""
-        SELECT description, category, COUNT(*) as frequency,
-               MAX(date) as last_date, ROUND(SUM(ABS(amount)), 2) as total_amount
-        FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc'
-        GROUP BY description
-        HAVING frequency >= 2
-        ORDER BY last_date ASC
-    """).fetchall()
-
-    stopped = []
-    latest_dt = datetime.strptime(latest_date_str, "%Y-%m-%d") if len(latest_date_str) == 10 else datetime.now()
-
-    for r in rows:
-        last_dt_str = r["last_date"]
-        if len(last_dt_str) == 10:
-            last_dt = datetime.strptime(last_dt_str, "%Y-%m-%d")
-            days_ago = (latest_dt - last_dt).days
-            if days_ago >= 45:
-                stopped.append({
-                    "description": r["description"],
-                    "category": r["category"],
-                    "frequency": int(r["frequency"]),
-                    "last_charged": r["last_date"],
-                    "total_amount": float(r["total_amount"]),
-                })
-
-    if stopped:
-        summary = f"Identified {len(stopped)} recurring credit card charges that have stopped appearing in recent cycles."
-    else:
-        summary = "No recurring credit card charges appear to have stopped recently."
-
-    return {
-        "query": query,
-        "route": "sql_recurrence",
-        "answer_summary": summary,
-        "supporting_data": stopped,
-    }
-
-
-def _route_largest_uncategorized(conn, query: str) -> dict:
-    """Route: SQL only for largest uncategorized spend on TDC."""
-    row = conn.execute("""
-        SELECT description, category, ROUND(ABS(amount), 2) as amount, date, bank
-        FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc' AND (category = 'Other/Uncategorized' OR category IS NULL)
-        ORDER BY ABS(amount) DESC
-        LIMIT 1
-    """).fetchone()
-
-    if row:
-        summary = f"The largest uncategorized credit card expense is '{row['description']}' for ${float(row['amount']):.2f} on {row['date']}."
-        data = [{
-            "description": row["description"],
-            "category": row["category"] or "Other/Uncategorized",
-            "amount": float(row["amount"]),
-            "date": row["date"],
-            "bank": row["bank"],
-        }]
-    else:
-        summary = "No uncategorized credit card spend records were found."
-        data = []
-
-    return {
-        "query": query,
-        "route": "sql_only",
-        "answer_summary": summary,
-        "supporting_data": data,
-    }
-
-
-def _route_leisure_removal_insights(conn, query: str) -> dict:
-    """Route: Hybrid SQL + Vector grouping + LLM judgment on TDC discretionary spend."""
-    rows = conn.execute("""
-        SELECT description, category, COUNT(*) as frequency, ROUND(SUM(ABS(amount)), 2) as total_amount
-        FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc' AND macro_group = '10% Leisure & Others'
-        GROUP BY description
-        ORDER BY total_amount DESC
-    """).fetchall()
-
-    supporting_data = []
-    for r in rows:
-        freq = int(r["frequency"])
-        cat = r["category"]
-        if cat in ["Food Delivery", "Leisure"]:
-            ease = "easy"
-        elif cat == "Streaming":
-            ease = "medium"
-        else:
-            ease = "easy" if freq < 3 else "medium"
-
-        supporting_data.append({
-            "description": r["description"],
-            "category": cat,
-            "frequency": freq,
-            "total_amount": float(r["total_amount"]),
-            "removal_ease": ease,
-        })
-
-    client = get_client()
-    summary = "Discretionary food delivery and dining out expenses on credit cards are easiest to remove immediately."
-    if client and supporting_data:
-        try:
-            items_desc = ", ".join([f"{item['description']} (${item['total_amount']:.2f})" for item in supporting_data[:5]])
-            prompt = (
-                f"User asked: '{query}'.\n"
-                f"Top leisure items: {items_desc}.\n"
-                "Give a concise 1-2 sentence recommendation on which items are easiest to eliminate to save money."
-            )
-            response = client.models.generate_content(
-                model=MODEL_NAME,
-                contents=prompt,
-            )
-            summary = (response.text or "").strip()
-        except Exception:
-            pass
-
-    return {
-        "query": query,
-        "route": "hybrid",
-        "answer_summary": summary,
-        "supporting_data": supporting_data,
-    }
-
-
-def _route_general_insight(conn, query: str) -> dict:
-    """Fallback Tier 2 route for general questions on TDC spend."""
-    rows = conn.execute("""
-        SELECT category, ROUND(SUM(ABS(amount)), 2) as total_amount, COUNT(*) as count
-        FROM transactions
-        WHERE excluded_from_budget = 0 AND account_type = 'tdc'
-        GROUP BY category
-        ORDER BY total_amount DESC
-    """).fetchall()
-
-    data = [{"category": r["category"], "total_amount": float(r["total_amount"]), "count": int(r["count"])} for r in rows]
-    summary = f"Summary of credit card spending across {len(data)} active categories."
-
-    return {
-        "query": query,
-        "route": "sql_only",
-        "answer_summary": summary,
-        "supporting_data": data,
-    }
+    return answer_question(conn, query, history)
 
 
 def analyze_prompt(conn, prompt: str, start_date: str | None = None, end_date: str | None = None) -> dict:
@@ -5035,158 +4603,3 @@ def analyze_prompt(conn, prompt: str, start_date: str | None = None, end_date: s
         return get_installments(conn)
 
     return query_insights(conn, prompt)
-
-
-def _chat_requests_spend_review(query: str) -> bool:
-    return any(phrase in query for phrase in (
-        "where am i spending", "where i'm spending", "out of the plan", "outside the plan",
-        "could be cut", "can be cut", "reduce spending", "cut spending", "where to cut",
-        "what should i cut", "donde puedo recortar", "gastos para recortar", "fuera del plan",
-    ))
-
-
-def _answer_spend_review(conn, original_query: str, normalized_query: str) -> dict:
-    """Build a macro-group -> category -> description spending review."""
-    month = _chat_month_filter(normalized_query)
-    where = [
-        "account_type = 'tdc'",
-        "excluded_from_budget = 0",
-        "COALESCE(category, '') != 'Payment'",
-        "COALESCE(flow_type, 'expense') IN ('expense', 'refund')",
-    ]
-    params: list[str] = []
-    if month:
-        where.append("strftime('%Y-%m', COALESCE(close_date, date)) = ?")
-        params.append(month)
-
-    where_sql = " AND ".join(where)
-    rows = conn.execute(
-        f"""SELECT COALESCE(macro_group, 'Unknown') AS macro_group,
-                   COALESCE(category, 'Other/Uncategorized') AS category,
-                   description,
-                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-                   ROUND(-SUM(amount), 2) AS total,
-                   COUNT(*) AS count,
-                   GROUP_CONCAT(DISTINCT file_name) AS source_files
-            FROM transactions
-            WHERE {where_sql}
-            GROUP BY macro_group, category, description, UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
-            ORDER BY CASE macro_group
-                         WHEN '10% Leisure & Others' THEN 0
-                         WHEN '70% Needs/Fixed Pays' THEN 1
-                         WHEN '20% Savings & Invest' THEN 2
-                         ELSE 3 END,
-                     total DESC""",
-        params,
-    ).fetchall()
-
-    hierarchy: dict[str, dict[str, list[dict]]] = {}
-    source_names: set[str] = set()
-    totals: dict[tuple[str, str], float] = {}
-    counts: dict[tuple[str, str], int] = {}
-
-    for row in rows:
-        macro = row["macro_group"]
-        category = row["category"]
-        description = row["description"] or "Unknown"
-        currency = row["currency"]
-        raw_total = float(row["total"] or 0)
-        count = int(row["count"] or 0)
-        key = (macro, currency)
-        totals[key] = totals.get(key, 0.0) + raw_total
-        counts[key] = counts.get(key, 0) + count
-        if raw_total > 0.0:
-            hierarchy.setdefault(macro, {}).setdefault(category, []).append({
-                "description": description,
-                "currency": currency,
-                "total": raw_total,
-                "count": count,
-                "source_files": (row["source_files"] or "").split(",") if row["source_files"] else [],
-            })
-            if row["source_files"]:
-                source_names.update(row["source_files"].split(","))
-
-    macro_totals = [
-        {"macro_group": macro, "currency": currency, "total": round(total, 2), "count": counts[(macro, currency)]}
-        for (macro, currency), total in sorted(totals.items(), key=lambda item: item[1], reverse=True)
-        if round(total, 2) > 0.0
-    ]
-
-    if not macro_totals:
-        period_label = f" in {month}" if month else ""
-        answer = f"I couldn't find eligible TDC charges to review{period_label}."
-        return {
-            "reply": answer,
-            "answer": answer,
-            "query": original_query,
-            "route": "spend_review",
-            "filters_applied": {"account_type": "tdc", "month": month},
-            "sources": [],
-            "supporting_data": {"hierarchy": [], "totals_by_macro_group": []},
-        }
-
-    first_items = []
-    for macro, categories in hierarchy.items():
-        for category, items in categories.items():
-            for item in items:
-                if macro == "10% Leisure & Others":
-                    first_items.append((item["total"], macro, category, item))
-    first_items.sort(reverse=True, key=lambda entry: entry[0])
-
-    period_label = f" for {month}" if month else " across the stored TDC statements"
-    macro_labels = [
-        f"{row['macro_group']} — {row['currency']} {row['total']:,.2f}"
-        for row in macro_totals[:4]
-    ]
-    answer = f"I found spending worth reviewing{period_label}. Start with the big groups: " + "; ".join(macro_labels) + "."
-
-    unidentified_count = sum(
-        len(items)
-        for categories in hierarchy.values()
-        for category, items in categories.items()
-        if category in {"Other/Uncategorized", "Unknown"}
-    )
-    answer += f" I highlighted {unidentified_count} unidentified item groups that could affect the monthly budget."
-
-    sources = sorted(source_names)
-    review_candidates = []
-    seen_candidates = set()
-    for macro, categories in hierarchy.items():
-        for category, items in categories.items():
-            for item in items:
-                unidentified = category in {"Other/Uncategorized", "Unknown"}
-                discretionary = macro == "10% Leisure & Others"
-                if not unidentified and not discretionary:
-                    continue
-                key = (item["currency"], item["description"])
-                if key in seen_candidates:
-                    continue
-                seen_candidates.add(key)
-                review_candidates.append({
-                    "description": item["description"],
-                    "macro_group": macro,
-                    "category": category,
-                    "currency": item["currency"],
-                    "total": item["total"],
-                    "count": item["count"],
-                    "unidentified": unidentified,
-                    "discretionary": discretionary,
-                    "source_files": item["source_files"],
-                })
-
-    review_candidates.sort(key=lambda item: (not item["unidentified"], -item["total"]))
-
-    return {
-        "reply": answer,
-        "answer": answer,
-        "query": original_query,
-        "route": "spend_review",
-        "filters_applied": {"account_type": "tdc", "month": month},
-        "sources": sources,
-        "supporting_data": {
-            "hierarchy": hierarchy,
-            "totals_by_macro_group": macro_totals,
-            "review_candidates": review_candidates,
-        },
-        "review_level": "macro_group->category->description",
-    }

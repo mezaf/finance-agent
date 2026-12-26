@@ -20,6 +20,7 @@ from data_load.bank import identify_bank
 from data_load.extractor import extract_statement_data
 from data_load.categorize import categorize_transactions
 from data_load.embeddings import generate_embeddings_for_transactions
+from data_load.transfers import reconcile_transfers
 from db import db
 from db.db import write_intake_payload
 
@@ -33,6 +34,7 @@ class IntakeOrchestrator:
         file_id: str | None = None,
         filename: str | None = None,
         db_path: str | None = None,
+        reprocess: bool = False,
     ) -> dict:
         target_filename = filename or os.path.basename(pdf_path)
 
@@ -53,19 +55,25 @@ class IntakeOrchestrator:
             rules = db.list_category_rules(conn, enabled_only=True)
 
         # TASK 2: Categorization
-        task2_output = categorize_transactions(transactions, rules=rules)
+        # (card payments are paired in Task 4, across all stored statements)
+        task2_output = categorize_transactions(
+            transactions, rules=rules, pair_card_payments=False
+        )
 
         # TASK 3: Embedding
         task3_output = generate_embeddings_for_transactions(task2_output)
 
-        # TASK 4: Database Write
+        # TASK 4: Database Write + transfer detection, in one transaction
         write_kwargs = {
             "file_name": target_filename,
             "bank": bank,
             "transactions": task3_output,
             "upcoming_installments": upcoming_installments,
             "file_id": file_id or target_filename,
+            "on_persisted": reconcile_transfers,
         }
+        if reprocess:
+            write_kwargs["reprocess"] = True
         if close_date is not None:
             write_kwargs["close_date"] = close_date
         if balance_snapshots:
@@ -82,12 +90,18 @@ def run_intake(
     file_id: str | None = None,
     filename: str | None = None,
     db_path: str | None = None,
+    reprocess: bool = False,
 ) -> dict:
-    """Helper function to run the Intake Orchestrator on a single PDF statement."""
+    """
+    Helper function to run the Intake Orchestrator on a single PDF statement.
+
+    reprocess=True re-reads an already loaded statement and adds only missing movements.
+    """
     orchestrator = IntakeOrchestrator()
     return orchestrator.process_file(
         pdf_path,
         file_id=file_id,
         filename=filename,
         db_path=db_path,
+        reprocess=reprocess,
     )

@@ -25,13 +25,26 @@ No code change is valid unless it maps to an approved intent in `intent/intents/
 
 | ID | Title | Phase | Owner Role(s) | Status |
 |---|---|---|---|---|
-| [`INT-001`](intent/intents/INT-001-intake-transfers-and-rules.md) | Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules | Phase 1 | `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
+| [`INT-001`](intent/intents/INT-001-intake-transfers-and-rules.md) | Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules | Phase 1 | `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` (`c4`) |
 | [`INT-002`](intent/intents/INT-002-multicurrency-fx-and-accuracy.md) | Multi-Currency Native Storage, Manual FX Toggle & Accounting Accuracy | Phase 1 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
-| [`INT-003`](intent/intents/INT-003-cashflow-and-budgeting.md) | Unified Cash Flow & 20/70/10 Budgeting | Phase 2 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
-| [`INT-004`](intent/intents/INT-004-debt-installments-and-uva-monitoring.md) | Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
-| [`INT-005`](intent/intents/INT-005-net-worth-and-savings.md) | Liquid + Investments − Debt Net Worth & Savings Rate | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
+| [`INT-003`](intent/intents/INT-003-cashflow-and-budgeting.md) | Unified Cash Flow & 20/70/10 Budgeting | Phase 2 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` (`c2`) |
+| [`INT-004`](intent/intents/INT-004-debt-installments-and-uva-monitoring.md) | Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` (`c2`) |
+| [`INT-005`](intent/intents/INT-005-net-worth-and-savings.md) | Liquid + Investments − Debt Net Worth & Savings Rate | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` (`c2`) |
 | [`INT-006`](intent/intents/INT-006-money-leakage-and-semantic-search.md) | Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`) | Phase 4 | `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
-| [`INT-007`](intent/intents/INT-007-dashboard-ux-and-workspace-hygiene.md) | Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene | Phase 4 | `backend-api-engineer`, `ui-ux-expert`, `qa-verifier` | `verified` |
+| [`INT-007`](intent/intents/INT-007-dashboard-ux-and-workspace-hygiene.md) | Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene | Phase 4 | `backend-api-engineer`, `ui-ux-expert`, `qa-verifier` | `in_progress` (`c2`) |
 | [`INT-008`](intent/intents/INT-008-investments-and-wealth-portfolio.md) | Investments & Two-Tier Wealth Portfolio (House, Bonds, Stocks, Offshore Retirement) | Phase 5 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 
 > Status lifecycle: `proposed` → `approved` → `in_progress` → `verified` (only `qa-verifier` evidence can promote an intent to `verified`).
+
+---
+
+## Reliability Cycle — Order & Release Gate
+
+New capabilities, including `INT-008 c2`, wait until this cycle is `verified`.
+
+1. `INT-001 c4` — no lost movements; own transfers and card payments recognized across files.
+2. `INT-003 c2` — investments separated from spending and income.
+3. `INT-004 c2`, then `INT-005 c2` — correct debt and Net Worth on every date.
+4. `INT-007 c2` — the assistant answers from those corrected numbers.
+
+**Release gate**: besides the automated criteria, one real month covering at least two banks and one credit card must match totals the user calculated by hand, within `0.01` per currency: income, expenses, savings, card debt, and Net Worth. The check runs locally. Real statements and personal data are never committed; only the pass/fail result is recorded.

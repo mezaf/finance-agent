@@ -96,6 +96,7 @@ async function fetchAndRenderDebt(options = {}) {
 
 function renderDebtView() {
   renderDebtKpiStrip();
+  renderCardBalances();
   renderUvaAndManualLoans();
   renderInstallmentLedger();
   renderCostOfDebtBreakdown();
@@ -143,6 +144,56 @@ function renderDebtKpiStrip() {
       latestUvaBadge.textContent = 'No UVA rate entered';
     }
   }
+}
+
+const UNALLOCATED_REASON_LABELS = {
+  card_unclear: 'More than one card could match',
+  card_not_loaded: 'No statement loaded for this card',
+  other_currency: 'Exceeds the balance in this currency'
+};
+
+function renderSourceFileLinks(files) {
+  return (files || []).map(name =>
+    `<a class="triage-pdf-link" style="font-size: 10px;" href="/api/source_pdf?name=${encodeURIComponent(name)}" target="_blank" rel="noopener">${escapeHtml(name)}</a>`
+  ).join(' ');
+}
+
+function renderCardBalances() {
+  const tbody = document.getElementById('cardBalancesBody');
+  const wrap = document.getElementById('unallocatedPaymentsWrap');
+  if (!tbody || !wrap) return;
+  const cards = (debtSummaryData && debtSummaryData.cards) || [];
+  const unallocated = (debtSummaryData && debtSummaryData.unallocated_payments) || [];
+  const note = text => `<div style="font-size: 11px; color: var(--color-text-secondary);">${escapeHtml(text)}</div>`;
+
+  tbody.innerHTML = cards.length ? cards.map(card => {
+    const money = value => escapeHtml(formatCurrencyScalar(value, card.currency));
+    const name = [card.bank, card.card_network].filter(Boolean).join(' ').toUpperCase();
+    const payments = card.payments.map(p => `
+      <div>${money(p.applied)} <span style="font-size: 11px; color: var(--color-text-secondary);">${escapeHtml(p.date)}</span> ${renderSourceFileLinks(p.source_files)}</div>`).join('');
+    return `
+      <tr>
+        <td><b>${escapeHtml(name)}</b> (${escapeHtml(card.currency)})
+          ${note(`Closed ${card.statement_close_date}`)}
+          ${renderSourceFileLinks(card.source_files)}
+          ${card.missing_statement_after ? note(`Statement missing after ${card.missing_statement_after}; earlier balance not included`) : ''}
+        </td>
+        <td>${money(card.carried_balance)}${card.carried_balance > 0 ? note('No payment found for this part before closing') : ''}</td>
+        <td>${money(card.statement_charges)}</td>
+        <td>${payments || '—'}</td>
+        <td><b>${money(card.unpaid)}</b>${card.credit > 0 ? note(`${formatCurrencyScalar(card.credit, card.currency)} in your favor`) : ''}</td>
+      </tr>`;
+  }).join('') : '<tr><td colspan="5">No card statements loaded yet.</td></tr>';
+
+  wrap.style.display = unallocated.length ? 'block' : 'none';
+  document.getElementById('unallocatedPaymentsCount').textContent = String(unallocated.length);
+  document.getElementById('unallocatedPaymentsBody').innerHTML = unallocated.map(p => `
+    <tr>
+      <td>${escapeHtml(p.date)}</td>
+      <td>${escapeHtml(p.description)}<div>${escapeHtml(String(p.bank || '').toUpperCase())} ${renderSourceFileLinks(p.source_files)}</div></td>
+      <td>${escapeHtml(UNALLOCATED_REASON_LABELS[p.reason] || p.reason)}</td>
+      <td>${escapeHtml(formatCurrencyScalar(p.amount, p.currency))}</td>
+    </tr>`).join('');
 }
 
 function renderUvaAndManualLoans() {
@@ -910,6 +961,7 @@ function renderNetWorthKpiStrip() {
     debtSubEl.textContent = scope === 'liquid'
       ? 'Non-mortgage debt only (cards + cuotas + loans)'
       : 'Cards + cuotas + manual, UVA & mortgage loans';
+    if (netWorthData.estimated) debtSubEl.textContent += ' · Estimated';
   }
 
   if (metaEl) {
@@ -947,9 +999,15 @@ function renderNetWorthKpiStrip() {
 function renderNetWorthTimelineChart() {
   const chartEl = document.getElementById('netWorthTimelineChart');
   const emptyEl = document.getElementById('netWorthTimelineEmpty');
+  const estimatedEl = document.getElementById('netWorthEstimatedNote');
   if (!chartEl) return;
 
   const timeline = (netWorthData && Array.isArray(netWorthData.timeline)) ? netWorthData.timeline : [];
+  if (estimatedEl) {
+    const loans = [...new Set(timeline.flatMap(t => t.estimated_loans || []))];
+    estimatedEl.style.display = loans.length ? 'block' : 'none';
+    estimatedEl.textContent = `Months marked "est." use an estimated debt for: ${loans.join(', ')}. Add the missing UVA rates, and log past loan payments with "Subtract from the current balance" unchecked if the balance already includes them.`;
+  }
   if (!timeline.length) {
     if (emptyEl) emptyEl.style.display = 'block';
     chartEl.style.display = 'none';
@@ -963,7 +1021,7 @@ function renderNetWorthTimelineChart() {
 
   const mode = netWorthData.mode || 'native';
   const targetCurr = netWorthData.currency || null;
-  const months = timeline.map(t => t.month);
+  const months = timeline.map(t => t.estimated ? `${t.month} est.` : t.month);
   const srLabels = timeline.map(t => (t.savings_rate != null && Number.isFinite(Number(t.savings_rate))) ? `${Number(t.savings_rate).toFixed(1)}%` : '—');
 
   let traces = [];

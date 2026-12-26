@@ -1,6 +1,6 @@
 # INT-007: Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
 - **Phase**: Phase 4 — UX Polish & Operational Hardening
 - **Depends On**: `INT-001` through `INT-006`
 - **Invariants**: `INV-04`, `INV-05`, `INV-09`, `INV-10`
@@ -39,3 +39,39 @@ Use a fast, clean, responsive, modular dashboard covering Overview/Budget, Money
 2. Sending `"yes"` in chat after a PDF finishes processing does **not** attempt to re-process an already-moved file.
 3. `/api/pdf/<file_id>` serves the uploaded PDF without `KeyError`.
 4. Non-PDF upload to `/api/upload` is rejected server-side with HTTP `400`.
+
+---
+
+## Cycle 2 — The Assistant Answers the Question Asked
+
+- **Cycle status**: `in_progress` (implemented; pending independent verification)
+- **Depends On**: `INT-003 c2`, `INT-004 c2`, `INT-005 c2`
+- **Invariants**: `INV-01`, `INV-02`, `INV-04`, `INV-05`, `INV-09`
+- **Owner Roles**: `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+The assistant reads credit cards only. When it does not recognize a category or topic, it can answer with the total card spend instead.
+
+### Contract
+1. **Topics**: spending, income, savings, budget, debt, and Net Worth, in Spanish and English. The reply uses the language of the question.
+2. **One source of numbers**: answers reuse the dashboard's analytics functions, so both always agree.
+3. **Scope**: spending covers all accounts by default. The user can limit it to cards, one bank, or one account type. Every answer states its scope, period, and currency.
+4. **Categories**: all categories in `domain.md` are recognized.
+5. **No substitution**: if a category, topic, or filter is not understood, or the topic cannot apply it, the assistant says so and returns no total. Amounts are answered in their original currency only.
+6. **Fallback route**: `/api/analysis_query` nets refunds and never adds ARS to USD.
+7. **No Gemini dependency**: every answer works without `GEMINI_API_KEY`, and no financial data is sent to an LLM from chat.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `007-c2-1` | Only Steam charges exist; "¿Cuánto gasté en supermercado en julio 2026?" | Replies in Spanish that there is no supermarket spend; no Steam amount is shown |
+| `007-c2-2` | Supermarket spend of `50,000` by card and `30,000` from checking | Replies `80,000 ARS`; "solo con tarjeta" gives `50,000 ARS` |
+| `007-c2-3` | "¿Cuánto debo en total?" | Matches `get_debt_summary` |
+| `007-c2-4` | "¿Cuál es mi patrimonio neto?" / "What is my net worth?" | Both match `get_net_worth`, each in its own language |
+| `007-c2-5` | "¿Cuánto me queda del presupuesto?" | Matches `get_budget_status` for the stated month |
+| `007-c2-6` | "¿Cuánto gasté en xyz?" | Says `xyz` was not recognized and gives no total |
+| `007-c2-7` | Steam `-100,000 ARS`, `-100 USD`, and a `+50,000 ARS` refund, through `/api/analysis_query` | `50,000 ARS` and `100 USD`; never `100,100` or `150,100` |
+| `007-c2-8` | Gemini is configured but its client raises if called | Every question above still succeeds |
+
+### QA Handoff
+This cycle replaces the card-only scope. `qa-verifier` must update `test_chat_explains_tdc_only_scope_for_bank_account_questions` and `tests/CHAT_ACCURACY_CHECKLIST.md`.

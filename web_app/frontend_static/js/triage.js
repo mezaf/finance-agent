@@ -73,7 +73,7 @@ function updateTriageBadge(count) {
   }
   if (kpiTriageSub) {
     kpiTriageSub.textContent = safeCount === 0
-      ? 'All caught up — zero uncategorized items'
+      ? 'All caught up — nothing to review'
       : 'Click to triage & save rules';
   }
 }
@@ -159,8 +159,8 @@ function renderTriageList() {
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
         </div>
-        <div class="triage-empty-title">All transactions categorized!</div>
-        <div class="triage-empty-sub">There are no uncategorized transactions waiting for triage right now.</div>
+        <div class="triage-empty-title">Nothing to review!</div>
+        <div class="triage-empty-sub">There are no transactions waiting for triage right now.</div>
       </div>`;
     return;
   }
@@ -193,6 +193,8 @@ function renderTriageList() {
               <span class="triage-date">${escapeHtml(tx.date || '—')}</span>
               <span class="triage-bank-pill">${escapeHtml(bankLabel)}</span>
               ${pdfLinkMarkup}
+              ${tx.transfer_candidate ? '<span class="rule-pill flow-transfer" title="More than one movement could match. Choose Transfer if this is between your own accounts.">Possible own transfer</span>' : ''}
+              ${tx.flow_type === 'investment_move' ? '<span class="rule-pill flow-transfer" title="Not counted as spending or income. Save to confirm, or link it to one of your investments.">Investment move: confirm or link</span>' : ''}
             </div>
             <div class="triage-merchant">${escapeHtml(merchant)}</div>
             <div class="triage-raw-desc" title="Original statement description">${escapeHtml(rawDesc)}</div>
@@ -669,16 +671,19 @@ async function resolveRuleConflict(decision) {
   }
 }
 
-async function applyRulesNow() {
-  const btn = document.getElementById('applyRulesNowBtn');
-  if (btn) btn.disabled = true;
+async function applyRulesNow(uncategorizedOnly = true) {
+  if (!uncategorizedOnly && !window.confirm(
+    'Re-evaluate every stored transaction with the current rules? Categories and totals of past months may change. Your manual changes are kept.'
+  )) return;
+  const buttons = ['applyRulesNowBtn', 'reevaluateAllBtn'].map(id => document.getElementById(id)).filter(Boolean);
+  buttons.forEach(btn => { btn.disabled = true; });
   setAppStatus('loading', 'Applying category rules...');
 
   try {
     const res = await fetch('/api/category_rules/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uncategorized_only: true })
+      body: JSON.stringify({ uncategorized_only: uncategorizedOnly })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -704,7 +709,7 @@ async function applyRulesNow() {
     showInlineFeedback('triageApplyFeedback', err.message || 'Apply rules failed.', true);
     setAppStatus('error', 'Apply rules failed');
   } finally {
-    if (btn) btn.disabled = false;
+    buttons.forEach(btn => { btn.disabled = false; });
   }
 }
 
@@ -870,4 +875,117 @@ function renderSemanticSearchResults(data) {
         <tbody>${rowsHtml}</tbody>
       </table>
     </div>`;
+}
+
+// ==========================================================================
+// OWN-TRANSFER IDENTITIES & STATEMENT REPROCESSING (INT-001 c4)
+// ==========================================================================
+const IDENTITY_KIND_LABELS = { name: 'Name', cuit: 'CUIT/CUIL', cbu: 'CBU/CVU', alias: 'Alias' };
+
+async function requestJson(url, options = {}) {
+  const res = await fetch(url, options);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+
+async function loadOwnTransferSettings() {
+  try {
+    const [identityData, statementData] = await Promise.all([
+      requestJson('/api/owner_identities'),
+      requestJson('/api/statements')
+    ]);
+    renderOwnerIdentities(identityData.identities || []);
+    renderStatements(statementData.statements || []);
+  } catch (err) {
+    showInlineFeedback('ownerIdentityFeedback', err.message || 'Could not load account settings.', true);
+  }
+}
+
+function renderOwnerIdentities(identities) {
+  const tbody = document.getElementById('ownerIdentitiesBody');
+  if (!tbody) return;
+  tbody.innerHTML = identities.length
+    ? identities.map(item => `
+      <tr>
+        <td><span class="rule-pill">${escapeHtml(IDENTITY_KIND_LABELS[item.kind] || item.kind)}</span></td>
+        <td>${escapeHtml(item.value)}</td>
+        <td><button type="button" class="btn-danger-ghost" onclick="deleteOwnerIdentity(${Number(item.id)}, this)">Delete</button></td>
+      </tr>`).join('')
+    : '<tr><td colspan="3">Nothing saved yet. Add your name or CUIT to recognize your own transfers.</td></tr>';
+}
+
+function renderStatements(statements) {
+  const tbody = document.getElementById('statementsBody');
+  if (!tbody) return;
+  tbody.innerHTML = statements.length
+    ? statements.map(item => `
+      <tr>
+        <td>${escapeHtml(item.file_name)}</td>
+        <td>${escapeHtml(String(item.bank || '—').toUpperCase())}</td>
+        <td>${escapeHtml(item.transaction_count)}</td>
+        <td>${item.can_reprocess
+          ? `<button type="button" class="btn-secondary" data-file-id="${escapeHtml(item.file_id)}" onclick="reprocessStatement(this)">Reprocess</button>`
+          : 'PDF not available here'}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="4">No statements loaded yet.</td></tr>';
+}
+
+function describeTransferChanges(transfers) {
+  const stats = transfers || {};
+  return `${stats.changed || 0} movements updated, ${stats.possible || 0} to review`;
+}
+
+async function handleOwnerIdentitySubmit(event) {
+  event.preventDefault();
+  const kindSelect = document.getElementById('ownerIdentityKind');
+  const valueInput = document.getElementById('ownerIdentityValue');
+  const submitBtn = document.getElementById('ownerIdentitySubmitBtn');
+  submitBtn.disabled = true;
+  try {
+    const data = await requestJson('/api/owner_identities', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: kindSelect.value, value: valueInput.value })
+    });
+    valueInput.value = '';
+    showInlineFeedback('ownerIdentityFeedback', `Saved: ${describeTransferChanges(data.transfers)}`);
+    refreshAllViewsAfterIntake(data.charts || null);
+    await loadOwnTransferSettings();
+  } catch (err) {
+    showInlineFeedback('ownerIdentityFeedback', err.message, true);
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+async function deleteOwnerIdentity(identityId, btnEl) {
+  btnEl.disabled = true;
+  try {
+    const data = await requestJson(`/api/owner_identities/${identityId}`, { method: 'DELETE' });
+    showInlineFeedback('ownerIdentityFeedback', `Deleted: ${describeTransferChanges(data.transfers)}`);
+    refreshAllViewsAfterIntake(data.charts || null);
+    await loadOwnTransferSettings();
+  } catch (err) {
+    btnEl.disabled = false;
+    showInlineFeedback('ownerIdentityFeedback', err.message, true);
+  }
+}
+
+async function reprocessStatement(btnEl) {
+  btnEl.disabled = true;
+  btnEl.textContent = 'Reprocessing...';
+  try {
+    const data = await requestJson(
+      `/api/statements/${encodeURIComponent(btnEl.dataset.fileId)}/reprocess`,
+      { method: 'POST' }
+    );
+    showInlineFeedback('statementsFeedback', data.message);
+    refreshAllViewsAfterIntake(data.charts || null);
+    await loadOwnTransferSettings();
+  } catch (err) {
+    btnEl.disabled = false;
+    btnEl.textContent = 'Reprocess';
+    showInlineFeedback('statementsFeedback', err.message, true);
+  }
 }

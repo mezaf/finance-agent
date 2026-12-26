@@ -867,8 +867,8 @@ class TestMigrationV7ToV8(unittest.TestCase):
 
             with db.fresh_connection(path) as conn:
                 db.init_db(conn)
-                self.assertEqual(db.SCHEMA_VERSION, 8)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
+                self.assertGreaterEqual(db.SCHEMA_VERSION, 8)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
                 tables = {
                     r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 }
@@ -891,7 +891,7 @@ class TestMigrationV7ToV8(unittest.TestCase):
                     )
                 # idempotent re-init
                 db.init_db(conn)
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], db.SCHEMA_VERSION)
                 created = db.create_investment(
                     conn, name="ETF", vehicle_type="stock", currency="USD",
                     cost_basis=1.0, current_value=1.0,
