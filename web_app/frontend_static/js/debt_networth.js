@@ -96,6 +96,7 @@ async function fetchAndRenderDebt(options = {}) {
 
 function renderDebtView() {
   renderDebtKpiStrip();
+  renderCardBalances();
   renderUvaAndManualLoans();
   renderInstallmentLedger();
   renderCostOfDebtBreakdown();
@@ -143,6 +144,56 @@ function renderDebtKpiStrip() {
       latestUvaBadge.textContent = 'No UVA rate entered';
     }
   }
+}
+
+const UNALLOCATED_REASON_LABELS = {
+  card_unclear: 'More than one card could match',
+  card_not_loaded: 'No statement loaded for this card',
+  other_currency: 'Exceeds the balance in this currency'
+};
+
+function renderSourceFileLinks(files) {
+  return (files || []).map(name =>
+    `<a class="triage-pdf-link" style="font-size: 10px;" href="/api/source_pdf?name=${encodeURIComponent(name)}" target="_blank" rel="noopener">${escapeHtml(name)}</a>`
+  ).join(' ');
+}
+
+function renderCardBalances() {
+  const tbody = document.getElementById('cardBalancesBody');
+  const wrap = document.getElementById('unallocatedPaymentsWrap');
+  if (!tbody || !wrap) return;
+  const cards = (debtSummaryData && debtSummaryData.cards) || [];
+  const unallocated = (debtSummaryData && debtSummaryData.unallocated_payments) || [];
+  const note = text => `<div style="font-size: 11px; color: var(--color-text-secondary);">${escapeHtml(text)}</div>`;
+
+  tbody.innerHTML = cards.length ? cards.map(card => {
+    const money = value => escapeHtml(formatCurrencyScalar(value, card.currency));
+    const name = [card.bank, card.card_network].filter(Boolean).join(' ').toUpperCase();
+    const payments = card.payments.map(p => `
+      <div>${money(p.applied)} <span style="font-size: 11px; color: var(--color-text-secondary);">${escapeHtml(p.date)}</span> ${renderSourceFileLinks(p.source_files)}</div>`).join('');
+    return `
+      <tr>
+        <td><b>${escapeHtml(name)}</b> (${escapeHtml(card.currency)})
+          ${note(`Closed ${card.statement_close_date}`)}
+          ${renderSourceFileLinks(card.source_files)}
+          ${card.missing_statement_after ? note(`Statement missing after ${card.missing_statement_after}; earlier balance not included`) : ''}
+        </td>
+        <td>${money(card.carried_balance)}${card.carried_balance > 0 ? note('No payment found for this part before closing') : ''}</td>
+        <td>${money(card.statement_charges)}</td>
+        <td>${payments || '—'}</td>
+        <td><b>${money(card.unpaid)}</b>${card.credit > 0 ? note(`${formatCurrencyScalar(card.credit, card.currency)} in your favor`) : ''}</td>
+      </tr>`;
+  }).join('') : '<tr><td colspan="5">No card statements loaded yet.</td></tr>';
+
+  wrap.style.display = unallocated.length ? 'block' : 'none';
+  document.getElementById('unallocatedPaymentsCount').textContent = String(unallocated.length);
+  document.getElementById('unallocatedPaymentsBody').innerHTML = unallocated.map(p => `
+    <tr>
+      <td>${escapeHtml(p.date)}</td>
+      <td>${escapeHtml(p.description)}<div>${escapeHtml(String(p.bank || '').toUpperCase())} ${renderSourceFileLinks(p.source_files)}</div></td>
+      <td>${escapeHtml(UNALLOCATED_REASON_LABELS[p.reason] || p.reason)}</td>
+      <td>${escapeHtml(formatCurrencyScalar(p.amount, p.currency))}</td>
+    </tr>`).join('');
 }
 
 function renderUvaAndManualLoans() {
