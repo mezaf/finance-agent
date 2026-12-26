@@ -1358,6 +1358,117 @@ def create_category_rule(
     return dict(row)
 
 
+_UNSET = object()
+
+
+def update_category_rule(
+    conn: sqlite3.Connection,
+    rule_id: int,
+    *,
+    pattern: str | None = None,
+    category: str | None = None,
+    macro_group: str | None = None,
+    match_type: str | None = None,
+    flow_type: object = _UNSET,
+    priority: int | None = None,
+    enabled: bool | None = None,
+) -> dict | None:
+    """
+    Update an existing category rule by ID after validating all provided fields.
+
+    Uses module-level `_UNSET` sentinel for `flow_type` so callers can
+    distinguish omitting `flow_type` from explicitly clearing it to `None`.
+    Returns updated rule dict, or None if `rule_id` does not exist.
+    """
+    existing_row = conn.execute(
+        "SELECT * FROM category_rules WHERE id = ?", (rule_id,)
+    ).fetchone()
+    if existing_row is None:
+        return None
+    existing = dict(existing_row)
+
+    updates: dict[str, object] = {}
+
+    if pattern is not None:
+        cleaned_pattern = pattern.strip() if isinstance(pattern, str) else ""
+        if not cleaned_pattern:
+            raise ValueError("pattern must be non-empty")
+        updates["pattern"] = cleaned_pattern
+
+    if category is not None:
+        cleaned_category = category.strip() if isinstance(category, str) else ""
+        if not cleaned_category:
+            raise ValueError("category must be non-empty")
+        updates["category"] = cleaned_category
+
+    if macro_group is not None:
+        cleaned_macro_group = macro_group.strip() if isinstance(macro_group, str) else ""
+        if not cleaned_macro_group:
+            raise ValueError("macro_group must be non-empty")
+        updates["macro_group"] = cleaned_macro_group
+
+    if match_type is not None:
+        cleaned_match_type = (
+            match_type.strip().lower() if isinstance(match_type, str) else ""
+        )
+        if cleaned_match_type not in VALID_MATCH_TYPES:
+            raise ValueError(f"Invalid match_type: {match_type}")
+        updates["match_type"] = cleaned_match_type
+
+    effective_match_type = str(updates.get("match_type", existing["match_type"]))
+    effective_pattern = str(updates.get("pattern", existing["pattern"]))
+    if effective_match_type == "regex" and (
+        "pattern" in updates or "match_type" in updates
+    ):
+        try:
+            re.compile(effective_pattern)
+        except re.error as exc:
+            raise ValueError(
+                f"Invalid regex pattern '{effective_pattern}': {exc}"
+            ) from exc
+
+    if flow_type is not _UNSET:
+        if flow_type is None:
+            updates["flow_type"] = None
+        else:
+            cleaned_flow = flow_type.strip() if isinstance(flow_type, str) else ""
+            if cleaned_flow not in VALID_FLOW_TYPES:
+                raise ValueError(f"Invalid flow_type: {flow_type}")
+            updates["flow_type"] = cleaned_flow
+
+    if priority is not None:
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise ValueError("priority must be an integer")
+        updates["priority"] = priority
+
+    if enabled is not None:
+        if isinstance(enabled, bool):
+            updates["enabled"] = 1 if enabled else 0
+        elif isinstance(enabled, int) and enabled in (0, 1):
+            updates["enabled"] = enabled
+        else:
+            raise ValueError("enabled must be a boolean")
+
+    if not updates:
+        return existing
+
+    assignments = [f"{col} = ?" for col in updates]
+    params = list(updates.values()) + [rule_id]
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        f"UPDATE category_rules SET {', '.join(assignments)} WHERE id = ?",
+        params,
+    )
+    if not already_in_tx:
+        conn.commit()
+
+    row = conn.execute(
+        "SELECT * FROM category_rules WHERE id = ?", (rule_id,)
+    ).fetchone()
+    return dict(row)
+
+
 def delete_category_rule(conn: sqlite3.Connection, rule_id: int) -> bool:
     """Delete a category rule by ID. Returns True if a row was deleted."""
     already_in_tx = conn.in_transaction
@@ -2443,6 +2554,7 @@ def list_transactions(
             " AND category = 'Other/Uncategorized'"
             " AND excluded_from_budget = 0"
             " AND flow_type != 'transfer'"
+            " AND COALESCE(manual_override, 0) = 0"
         )
     if account_type is not None:
         query += " AND account_type = ?"
