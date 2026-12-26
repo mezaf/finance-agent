@@ -3,7 +3,7 @@
 A local-first, free-first personal finance system for Argentina built with **Intent-Driven Development (IDD)** and strict **Segregation of Duties**.
 
 It is designed around five outcomes:
-1. **Load Financial Data** — ingest Argentine bank statements (BBVA, Galicia, BNA, Santander) and wallets (Cencopay) via PDF upload, local folder, or Google Drive, plus manual income/debt/balance entries.
+1. **Load Financial Data** — ingest Argentine bank statements (BBVA, Galicia, BNA, Santander), wallets (Cencopay), and the Balanz account statement via PDF upload, local folder, or Google Drive, plus manual income/debt/balance entries.
 2. **Establish a 20/70/10 Budget** — track Needs/Fixed Pays (70%), Savings & Invest (20%), and Leisure & Others (10%) against real monthly income across checking/savings accounts and credit cards.
 3. **Understand Net Worth** — track **Liquid Assets + Investments − Total Debt** in native `ARS` / `USD` with an on-the-fly UI FX conversion toggle powered by manual `fx_rates`.
 4. **Understand Debt** — combine credit card balances, active installment plans (`cuotas`), and manually aggregated loans, including **UVA-indexed loan** (`interest + UVA indexation`) monitoring.

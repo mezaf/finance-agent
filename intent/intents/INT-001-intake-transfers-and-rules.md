@@ -1,6 +1,6 @@
 # INT-001: Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules
 
-- **Status**: `in_progress` (reopened for `c4` to `c7`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c4` to `c8`; earlier cycles remain `verified`)
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
@@ -175,3 +175,34 @@ Card PDFs are read by a model. Two files with the same bill can produce slightly
 | `001-c7-6` | One matching purchase in two otherwise different bills | It is listed, not removed |
 | `001-c7-7` | The removed copy had a manual category | The kept copy has it |
 | `001-c7-8` | A removed movement is restored | It returns and later loads do not remove it |
+
+---
+
+## Cycle 8 — Balanz Account Statement
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-01`, `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`
+
+### Problem
+The user sends salary dollars to Balanz, exchanges them for pesos by buying and selling a bond, and sends the pesos back to the banks. Without the Balanz statement, the pesos received had to be estimated with a typed rate.
+
+### Contract
+1. **Local parser**: the monthly statement ("Cuenta Corriente por Concertación") is read without any external service. A bank statement that only mentions Balanz is not a Balanz statement.
+2. **Checked**: every printed running balance must add up. If a line is not understood, nothing is stored.
+3. **Exchange**: a bond bought with dollars and fully sold for pesos within 5 days. Dollars and pesos are the net amounts, after costs. Other trades are investment moves.
+4. **Receipts and payments** (`Recibo de Cobro`, `Comprobante de Pago`) are own transfers, never income or spending. They are paired with the bank movement of equal amount within 3 days, also when a default rule tagged it as an investment.
+5. **Interest and dividends** are investment income; their costs are fees. User rules win.
+6. **Closing cash** is stored as a balance per currency. Holdings are not read, because the statement has no prices.
+7. **Repeated loads**: movements and trades are numbered by Balanz, so statements with overlapping periods add nothing twice.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `001-c8-1` | A bond bought with USD and sold for ARS on one day | One exchange, with net USD and ARS; moves between dollar balances are ignored |
+| `001-c8-2` | A wrong amount, balance, column, or an unsupported currency | The load stops with an error |
+| `001-c8-3` | The bank and Balanz sides of one transfer, in any load order | Both are transfers; an unrelated credit stays income |
+| `001-c8-4` | A second statement with an overlapping period | Nothing is stored twice |
+
+### Known Limit
+A bond bought in one statement and sold in the next is stored as investment moves, not as an exchange.

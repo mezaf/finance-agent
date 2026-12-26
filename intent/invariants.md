@@ -8,7 +8,7 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 - Transactions, balances, and upcoming installments must **always** be stored in their native currency (`ARS` or `USD`; `UVA` for UVA loan principal). Never convert currency at ingestion.
 - Never sum `ARS` and `USD` values into a single scalar without applying an explicit rate from `fx_rates`.
 - When the UI FX conversion toggle is enabled, convert on the fly using the **last available manual FX rate** and clearly display the rate and date applied.
-- **Exception (`INT-003 c3`)**: the monthly Overview converts each month at that month's own rate, so past months do not change when a new rate is added. It shows the rate and date used.
+- **Exception (`INT-003 c3`)**: the monthly Overview converts each month at that month's own rate, so past months do not change when a new rate is added. It shows the rate and date used. Dollars exchanged at Balanz use the pesos really received (`INT-003 c4`).
 
 ### `INV-02` — Refunds Offset Spend
 - Positive credit card or bank refunds/rebates (`flow_type = 'refund'`) must reduce net spend rather than inflate spend totals via `ABS(amount)`.
