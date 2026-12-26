@@ -228,6 +228,9 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
                 abs(closing["received"] - received) >= 1 or abs(closing["to_pay"] - to_pay) >= 1
             ) else None,  # only when the data changed after closing
             "received": round(received, 2),
+            "reimbursed": round(
+                sum(i["amount"] for i in entered if i["income_type"] == "reimbursement"), 2
+            ),
             "to_pay": round(to_pay, 2),
             "pending": round(sum(b["amount"] for b in to_settle if not b["paid"]), 2),
             "left_over": round(received - to_pay, 2),
