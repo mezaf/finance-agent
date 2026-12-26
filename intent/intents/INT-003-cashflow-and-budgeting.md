@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2`, `c3`, and `c4`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c5`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -139,3 +139,29 @@ The user has the card bills at the start of a month, but the account statements 
 | `003-c4-5` | Dollar salary without a Balanz statement | It uses the MEP rate and the Balanz statement is listed as missing |
 | `003-c4-6` | An older provisional month | It is not in the history |
 | `003-c4-7` | A card that had a bill last month and none this month | Its statement is listed as missing |
+
+## Cycle 5 — Money by Account and Card
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-001 c8`, `INT-003 c4`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`
+- **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+The page listed income by type and spending by category. The user thinks in accounts and cards: what came into each account this month, and what each card asks for from it. The bills paid in November are for October's purchases.
+
+### Contract
+1. **Two lists**: money into each account (`BBVA Account ARS`, `BBVA Account USD`) and what to pay on each card (`BBVA Visa`) plus the house loan. Categories stay behind a collapsed detail.
+2. **Pesos count when they reach a peso account.** This replaces points 2 and 4 of cycle 4 for the month's total: dollars are shown in their own account and are not added; the pesos that come back from Balanz are.
+3. **No double counting**: transfers between the user's own banks are shown in the receiving account and subtracted once. A Balanz payment is matched to the bank movement of the same amount and dates, whatever its description.
+4. **Pesos still to come**: without the month's Balanz statement, salary dollars are estimated at the month's rate, less the pesos other than salary already received.
+5. **Pesos sent by Balanz to an account that is not loaded** are counted under `Account not loaded`, and the month stays provisional.
+6. **Each card** shows its total, the last day of its purchases, and the payment date, or a usual due date (10 days after closing) when no payment is loaded.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c5-1` | Salary `3,500,000`, USD `4,600` sent to Balanz, `5,000,000` and `2,000,000` back in two banks | The total is `10,500,000`; dollars are not added |
+| `003-c5-2` | `900,000` moved between two own banks | Shown in the receiving account; the total does not change |
+| `003-c5-3` | Three cards, one of them paid | Each has its own line and date, ordered by date |
+| `003-c5-4` | Salary dollars without a Balanz statement, and part of the pesos already received | Only the rest is still to come |
