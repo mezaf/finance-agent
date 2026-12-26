@@ -961,6 +961,7 @@ async function loadOwnTransferSettings() {
     ]);
     renderOwnerIdentities(identityData.identities || []);
     renderStatements(statementData.statements || []);
+    renderDuplicates(await requestJson('/api/duplicates'));
   } catch (err) {
     showInlineFeedback('ownerIdentityFeedback', err.message || 'Could not load account settings.', true);
   }
@@ -1051,5 +1052,74 @@ async function reprocessStatement(btnEl) {
     btnEl.disabled = false;
     btnEl.textContent = 'Reprocess';
     showInlineFeedback('statementsFeedback', err.message, true);
+  }
+}
+
+// ==========================================================================
+// DUPLICATE CARD MOVEMENTS (INT-001 c7)
+// ==========================================================================
+function duplicateCells(row) {
+  const amount = formatNativeAmount(row.amount, row.currency);
+  const card = [row.bank, row.card_network].filter(Boolean).join(' ').toUpperCase();
+  return `<td style="white-space: nowrap;">${escapeHtml(row.date)}</td><td>${escapeHtml(card)}</td><td>${escapeHtml(row.description)}</td><td style="white-space: nowrap;">${escapeHtml(amount.currency)} ${escapeHtml(amount.formatted)}</td>`;
+}
+
+function duplicateTable(title, headers, rows) {
+  return `<div style="font-weight: 600; font-size: 13px; margin: 12px 0 6px;">${title}</div>
+    <div class="rules-table-wrapper"><table class="rules-table">
+      <thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>
+    </table></div>`;
+}
+
+function renderDuplicates(data) {
+  const root = document.getElementById('duplicatesBody');
+  if (!root) return;
+  const base = ['Date', 'Card', 'Description', 'Amount'];
+  const parts = [];
+  if (data.certain.length) {
+    parts.push(duplicateTable(
+      `${data.certain.length} certain ${data.certain.length === 1 ? 'duplicate' : 'duplicates'}
+       <button type="button" class="btn-primary" style="margin-left: 10px;" onclick="changeDuplicates(this, '/api/duplicates/clean')">Remove duplicates</button>`,
+      [...base, 'Kept from', 'Removed from'],
+      data.certain.map(({ keep, extra }) => `<tr>${duplicateCells(extra)}<td>${escapeHtml(keep.file_name)}</td><td>${escapeHtml(extra.file_name)}</td></tr>`)
+    ));
+  }
+  if (data.unclear.length) {
+    parts.push(duplicateTable(
+      `${data.unclear.length} to review: same card, date, and amount, but not clearly the same movement`,
+      [...base, 'File', 'Action'],
+      data.unclear.flatMap(({ keep, extra }) => [
+        `<tr>${duplicateCells(keep)}<td>${escapeHtml(keep.file_name)}</td><td rowspan="2">
+          <button type="button" class="btn-secondary" onclick="changeDuplicates(this, '/api/duplicates/resolve', { action: 'remove', keep_id: ${Number(keep.id)}, extra_id: ${Number(extra.id)} })">Same: keep the first</button>
+          <button type="button" class="btn-secondary" onclick="changeDuplicates(this, '/api/duplicates/resolve', { action: 'keep', keep_id: ${Number(keep.id)}, extra_id: ${Number(extra.id)} })">Different: keep both</button></td></tr>`,
+        `<tr>${duplicateCells(extra)}<td>${escapeHtml(extra.file_name)}</td></tr>`
+      ])
+    ));
+  }
+  if (data.removed.length) {
+    parts.push(`<details style="margin-top: 12px; font-size: 13px;"><summary>${data.removed.length} removed</summary>${duplicateTable('',
+      [...base, 'Removed from', 'Kept from', 'Action'],
+      data.removed.map(item => `<tr>${duplicateCells(item.transaction)}<td>${escapeHtml(item.transaction.file_name)}</td><td>${escapeHtml(item.kept_file_name || '—')}</td>
+        <td><button type="button" class="btn-secondary" onclick="changeDuplicates(this, '/api/duplicates/${Number(item.id)}/restore')">Restore</button></td></tr>`)
+    )}</details>`);
+  }
+  root.innerHTML = parts.join('') || '<div class="budget-empty-note">No duplicates found.</div>';
+}
+
+async function changeDuplicates(btnEl, url, body = {}) {
+  btnEl.disabled = true;
+  try {
+    const data = await requestJson(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    renderDuplicates(data);
+    showInlineFeedback('duplicatesFeedback', data.removed_count === undefined ? 'Saved' : `${data.removed_count} removed`);
+    refreshAllViewsAfterIntake();
+    await loadOwnTransferSettings();
+  } catch (err) {
+    btnEl.disabled = false;
+    showInlineFeedback('duplicatesFeedback', err.message, true);
   }
 }
