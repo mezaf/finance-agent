@@ -5,7 +5,7 @@ import shutil
 import sys
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 try:
@@ -1123,6 +1123,121 @@ def get_month_overview_data(month: str | None = None, *, db_path: str | None = N
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
         return data_analysis.get_month_overview(conn, month=month)
+
+
+def _change_month(change, month: str, db_path: str | None) -> dict:
+    """Apply one change by the user to an open month and return that month."""
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            change(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return data_analysis.get_month_overview(conn, month=month)
+
+
+def _require_open(conn, *months: str) -> None:
+    closed = db.list_month_closings(conn)
+    for month in months:
+        if month in closed:
+            raise ValueError(f"{month} is closed. Reopen it to make changes.")
+
+
+def _flag(payload: dict, name: str) -> bool:
+    if not isinstance(payload.get(name), bool):
+        raise ValueError(f"{name} must be true or false")
+    return payload[name]
+
+
+def add_month_income(payload: dict, *, db_path: str | None = None) -> dict:
+    month = db.clean_month(payload.get("month"))
+
+    def change(conn):
+        _require_open(conn, month)
+        db.create_month_income(
+            conn, month, payload.get("type"), payload.get("amount"), payload.get("note")
+        )
+
+    return _change_month(change, month, db_path)
+
+
+def remove_month_income(income_id: int, *, db_path: str | None = None) -> dict | None:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        entry = next((i for i in db.list_month_income(conn) if i["id"] == income_id), None)
+    if entry is None:
+        return None
+
+    def change(conn):
+        _require_open(conn, entry["month"])
+        db.delete_month_income(conn, income_id)
+
+    return _change_month(change, entry["month"], db_path)
+
+
+def update_card_bill(payload: dict, *, db_path: str | None = None) -> dict | None:
+    """Mark a card statement as paid or not, or set the date it is paid."""
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        bill = next(
+            (b for b in data_analysis.list_card_bills(conn) if b["id"] == payload.get("id")), None
+        )
+    if bill is None:
+        return None
+    if "paid" not in payload and "due_date" not in payload:
+        raise ValueError("paid or due_date is required")
+    paid = _flag(payload, "paid") if "paid" in payload else bill["paid"]
+    due = None if bill["due_is_estimate"] else bill["due_date"]
+    if "due_date" in payload:
+        try:
+            day = date.fromisoformat(str(payload["due_date"]))
+        except ValueError:
+            raise ValueError("due_date must be a date like 2026-11-09") from None
+        if not 0 <= (day - date.fromisoformat(bill["close_date"])).days <= 90:
+            raise ValueError("The payment date must be within 90 days after the statement closes.")
+        due = day.isoformat()
+
+    def change(conn):
+        _require_open(conn, bill["month"], (due or bill["due_date"])[:7])
+        db.save_card_bill_state(
+            conn, bill["bank"], bill["network"], bill["close_date"], due_date=due, paid=paid
+        )
+
+    return _change_month(change, bill["month"], db_path)
+
+
+def update_month_check(payload: dict, *, db_path: str | None = None) -> dict:
+    month = db.clean_month(payload.get("month"))
+    item, checked = payload.get("item"), _flag(payload, "checked")
+    if item != data_analysis.LOAN_PAID and item not in data_analysis.CHECKS:
+        raise ValueError(f"Unknown item '{item}'")
+
+    def change(conn):
+        _require_open(conn, month)
+        db.set_month_check(conn, month, item, checked)
+
+    return _change_month(change, month, db_path)
+
+
+def set_month_closed(month: str, closed: bool, *, db_path: str | None = None) -> dict:
+    """Close a month once every check is marked, or reopen it."""
+    month = db.clean_month(month)
+
+    def change(conn):
+        if not closed:
+            db.delete_month_closing(conn, month)
+            return
+        _require_open(conn, month)
+        current = data_analysis.get_month_overview(conn, month=month)["selected"]
+        left = [c["label"] for c in current["checks"] if not c["checked"]]
+        if left:
+            raise ValueError(f"Check these first: {'; '.join(left)}.")
+        db.create_month_closing(conn, month, current["received"], current["to_pay"])
+
+    return _change_month(change, month, db_path)
 
 
 def get_budget_overview(
