@@ -620,6 +620,7 @@ def categorize_transactions(
     *,
     rules: list[dict] | None = None,
     conn: sqlite3.Connection | None = None,
+    pair_card_payments: bool = True,
 ) -> list[dict]:
     """
     Task 2: Categorization & Transfer Tagging.
@@ -628,6 +629,9 @@ def categorize_transactions(
     to db.DEFAULT_CATEGORY_RULES), normalizes merchants without mutating raw description,
     preserves manual_override == 1 classifications (INV-08), and enforces the
     Same-Bank TDC Payment Rule across the batch (INV-03).
+
+    pair_card_payments=False skips batch pairing, for callers that later run
+    data_load.transfers.reconcile_transfers over all stored movements.
     """
     if rules is None and conn is not None:
         resolved_rules = db.list_category_rules(conn, enabled_only=True)
@@ -660,7 +664,8 @@ def categorize_transactions(
         updated_txn["normalized_merchant"] = result["normalized_merchant"]
         categorized.append(updated_txn)
 
-    _apply_same_bank_tdc_transfer_rule(categorized)
+    if pair_card_payments:
+        _apply_same_bank_tdc_transfer_rule(categorized)
     return categorized
 
 
@@ -675,11 +680,35 @@ def reapply_category_rules(
 
     Respects manual_override == 1 (INV-08) both in selection and via
     db.update_transaction_classification(...). Optionally re-embeds changed
-    transactions locally using encode_transaction.
+    transactions locally using encode_transaction, then recomputes own transfers.
+    All changes are applied in one transaction.
 
     Returns:
       {"checked": int, "updated": int, "skipped_manual": int}
     """
+    from data_load.transfers import reconcile_transfers, restore_original_flow_types
+
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        restore_original_flow_types(conn)
+        stats = _reapply_rules_to_rows(
+            conn, uncategorized_only=uncategorized_only, reembed=reembed
+        )
+        reconcile_transfers(conn)
+        if not already_in_tx:
+            conn.commit()
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
+    return stats
+
+
+def _reapply_rules_to_rows(
+    conn: sqlite3.Connection, *, uncategorized_only: bool, reembed: bool
+) -> dict:
     from data_load.embeddings import encode_transaction
 
     rules = db.list_category_rules(conn, enabled_only=True)
@@ -708,7 +737,7 @@ def reapply_category_rules(
             "skipped_manual": skipped_manual,
         }
 
-    reclassified = categorize_transactions(candidates, rules=rules)
+    reclassified = categorize_transactions(candidates, rules=rules, pair_card_payments=False)
 
     updated = 0
     for original, new_txn in zip(candidates, reclassified):
