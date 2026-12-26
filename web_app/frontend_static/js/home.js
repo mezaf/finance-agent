@@ -62,6 +62,8 @@ function renderHome(root, data) {
   const over = !noIncome && m.left_over < 0;
   const provisional = m.status === 'provisional';
   const name = homeMonthName(m.month, { month: 'long' });
+  const toPay = m.spent + m.set_aside;
+  const unpaid = m.cards.bills.some(b => !b.paid.length);
   const segments = HOME_PARTS.filter(p => m[p.key] > 0);
 
   root.innerHTML = `
@@ -71,33 +73,38 @@ function renderHome(root, data) {
     </div>
     ${m.fx_missing ? `<div class="home-card home-line"><span><b>Dollar amounts are missing from these totals.</b> Add a MEP rate to include them.</span><button type="button" class="btn-primary" onclick="openRatesModal('fx')">Add rate</button></div>` : ''}
     <section class="home-card">
-      <p class="home-lead">${noIncome ? `No income is loaded for this month. You spent <b>${homeShort(m.spent)}</b> and set aside <b>${homeShort(m.set_aside)}</b>.` : `${provisional ? 'So far, with estimates: you' : 'You'} received <b>${homeShort(m.received)}</b>, spent <b>${homeShort(m.spent)}</b>, set aside <b>${homeShort(m.set_aside)}</b>, and ${over ? `went over by <b>${homeShort(-m.left_over)}</b>` : `have <b>${homeShort(m.left_over)}</b> left`}.`}</p>
+      <p class="home-lead">${noIncome ? `No money coming in is loaded for this month. You have <b>${homeShort(toPay)}</b> to pay.` : `${provisional ? 'So far, with estimates: ' : ''}<b>${homeShort(m.received)}</b> came into your accounts, <b>${homeShort(toPay)}</b> ${unpaid ? 'goes' : 'went'} to cards and the house loan, and ${over ? `you are <b>${homeShort(-m.left_over)}</b> short` : `<b>${homeShort(m.left_over)}</b> is left`}.`}</p>
       <div class="home-split" aria-hidden="true">${segments.map(p => `<div class="home-fill-${p.cls}" style="flex: ${m[p.key]}"></div>`).join('')}</div>
       <div class="home-kpis">
-        <div><small>Received</small><b>${homeAmount(m.received)}</b></div>
-        ${HOME_PARTS.filter(p => !noIncome || p.key !== 'left_over').map(p => `<div><small><i class="home-dot home-fill-${p.cls}"></i>${p.key === 'left_over' && over ? 'Over your income' : p.label}${share(Math.abs(m[p.key]))}</small><b>${homeAmount(p.key === 'left_over' ? Math.abs(m[p.key]) : m[p.key])}</b></div>`).join('')}
+        <div><small>Into your accounts</small><b>${homeAmount(m.received)}</b></div>
+        ${HOME_PARTS.filter(p => !noIncome || p.key !== 'left_over').map(p => `<div><small><i class="home-dot home-fill-${p.cls}"></i>${p.key === 'left_over' && over ? 'Short' : p.label}${share(Math.abs(m[p.key]))}</small><b>${homeAmount(p.key === 'left_over' ? Math.abs(m[p.key]) : m[p.key])}</b></div>`).join('')}
       </div>
     </section>
-    <div class="home-columns home-steps">
+    <div class="home-columns home-flow">
       <section class="home-card">
-        <h2>From salary to what is left</h2>
-        ${m.received_items.map(i => homeRow(homeIncomeName(i), homeIncomeNote(i, m), i.amount)).join('') || homeRow('Salary', 'No income loaded for this month', 0)}
-        ${homeRow(`Money for ${name}`, '', m.received, 'home-total')}
-        ${homeRow('House loan', m.house_loan_estimated_from ? homeEstimate(m.house_loan_estimated_from) : m.house_loan ? '' : 'No payment found', -m.house_loan)}
-        ${homeRow(homeCardsTitle(m, name), homeCardsNote(m), -m.cards.spent)}
-        ${m.cards.lines.map(l => homeRow(l.name === 'Other/Uncategorized' ? 'No category yet' : l.name, '', -l.amount, 'home-sub')).join('')}
-        ${homeRow('Set aside in those bills', m.set_aside_items.length ? '' : 'Nothing found', -m.set_aside)}
-        ${m.set_aside_items.map(i => homeRow(i.name, i.category, -i.amount, 'home-sub')).join('')}
-        ${noIncome ? '' : homeRow(over ? 'Over your income' : 'Left over', '', m.left_over, 'home-total')}
+        <h2>Money into your accounts in ${name}</h2>
+        ${m.accounts.map(homeAccount).join('') || '<p class="home-muted">No money coming in is loaded.</p>'}
+        ${m.moved_between_accounts >= 1 ? homeRow('Moved between your own accounts', 'Already counted where it first came in', -m.moved_between_accounts) : ''}
+        ${m.pesos_to_come >= 1 ? homeRow('Pesos still to come from Balanz', `Estimate for your dollars${m.fx ? ` at ${homeAmount(m.fx.rate)}` : ''}`, m.pesos_to_come) : ''}
+        ${homeRow('Total in pesos', '', m.received, 'home-total')}
       </section>
-      <div class="home-side">
-        <section class="home-card">
-          <h2>${provisional ? `Still needed for ${name}` : `Everything is loaded for ${name}`}</h2>
-          ${m.missing.map(item => `<div class="home-row"><div>${escapeHtml(item.name)}<small>To confirm: ${escapeHtml(item.reasons.join(', '))}</small></div></div>`).join('')}
-          ${m.sources.length ? `<details class="home-muted" style="margin-top: 8px;"><summary>${m.sources.length} ${m.sources.length === 1 ? 'file' : 'files'} used</summary>${m.sources.map(escapeHtml).join('<br>')}</details>` : ''}
-        </section>
-        ${homeBalanz(m, name)}
-      </div>
+      <section class="home-card">
+        <h2>To pay in ${name}</h2>
+        ${m.cards.bills.map(bill => homeRow(bill.name, homeBillNote(bill, m), bill.amount)).join('') || homeRow('Credit cards', 'No bills found', 0)}
+        ${homeRow('House loan', m.house_loan_estimated_from ? homeEstimate(m.house_loan_estimated_from) : m.house_loan ? '' : 'No payment found', m.house_loan)}
+        ${homeRow('Total to pay', '', toPay, 'home-total')}
+        ${noIncome ? '' : homeRow(over ? 'Short' : 'Left over', '', m.left_over, 'home-total')}
+        <details class="home-muted" style="margin-top: 10px;"><summary>What the cards were for</summary>
+          ${m.cards.lines.map(l => homeRow(l.name === 'Other/Uncategorized' ? 'No category yet' : l.name, '', l.amount)).join('')}
+          ${m.set_aside_items.map(i => homeRow(i.name, `Set aside: ${i.category}`, i.amount)).join('')}
+        </details>
+      </section>
+      <section class="home-card">
+        <h2>${provisional ? `Still needed for ${name}` : `Everything is loaded for ${name}`}</h2>
+        ${m.missing.map(item => `<div class="home-row"><div>${escapeHtml(item.name)}<small>To confirm: ${escapeHtml(item.reasons.join(', '))}</small></div></div>`).join('')}
+        ${m.sources.length ? `<details class="home-muted" style="margin-top: 8px;"><summary>${m.sources.length} ${m.sources.length === 1 ? 'file' : 'files'} used</summary>${m.sources.map(escapeHtml).join('<br>')}</details>` : ''}
+      </section>
+      ${homeBalanz(m, name)}
     </div>
     ${homeHistory(data)}
     ${m.review.count ? `<div class="home-card home-line"><span><b>${m.review.count} ${m.review.count === 1 ? 'movement needs' : 'movements need'} a category</b> · ARS ${homeAmount(m.review.amount)} of this month</span><button type="button" class="btn-secondary" onclick="switchView('triage')">Review</button></div>` : ''}
@@ -108,50 +115,35 @@ function homeEstimate(month) {
   return `Estimate: same as ${homeMonthName(month, { month: 'long' })}`;
 }
 
-function homeIncomeName(item) {
-  const name = item.name === 'Salary' ? 'Salary in' : item.name === 'Bonus' ? 'Bonus in' : 'Other income in';
-  return `${name} ${item.currency === 'USD' ? 'dollars' : 'pesos'}`;
+function homeAccount(account) {
+  const usd = account.currency === 'USD';
+  const items = account.items.map(i =>
+    `${i.name} ${homeAmount(i.amount)}${i.estimated_from ? ` (${homeEstimate(i.estimated_from)})` : ''}`);
+  if (account.to_balanz >= 1) items.push(`Sent to Balanz: ${homeAmount(account.to_balanz)}`);
+  return `<div class="home-row"><div>${escapeHtml(account.name)}<small>${items.map(escapeHtml).join('<br>')}${usd ? '<br>In dollars: not added to the peso total' : ''}</small></div><span>${usd ? 'USD ' : ''}${homeAmount(account.amount)}</span></div>`;
 }
 
-function homeIncomeNote(item, m) {
+function homeDay(day) {
+  return new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function homeBillNote(bill, m) {
   const notes = [];
-  if (item.estimated_from) notes.push(homeEstimate(item.estimated_from));
-  if (item.currency === 'USD') {
-    const waiting = item.native - item.exchanged_usd;
-    if (item.exchanged_usd > 0) {
-      notes.push(`USD ${homeAmount(item.exchanged_usd)} exchanged at Balanz at ${homeAmount(item.exchanged_ars / item.exchanged_usd)}`);
-    }
-    if (waiting >= 1) {
-      notes.push(`USD ${homeAmount(waiting)}${item.exchanged_usd > 0 ? ' not exchanged' : ''}${m.fx ? `, valued at ${homeAmount(m.fx.rate)}` : ''}`);
-    }
-  }
-  return notes.join('. ');
+  if (bill.closed.length) notes.push(`What you bought until ${homeDay(bill.closed[bill.closed.length - 1])}`);
+  else notes.push('Card statement not loaded');
+  if (bill.paid.length) notes.push(`Paid ${bill.paid.map(homeDay).join(' and ')}`);
+  else if (bill.due) notes.push(`${m.status === 'complete' ? 'No payment found, usually' : 'Usually'} due around ${homeDay(bill.due)}`);
+  if (bill.usd >= 1) notes.push(`Includes USD ${homeAmount(bill.usd)}${m.fx ? ` at ${homeAmount(m.fx.rate)}` : ''}`);
+  if (bill.set_aside >= 1) notes.push(`${homeAmount(bill.set_aside)} of it is set aside`);
+  return notes.join(' · ');
 }
 
 function homeFxNote(m) {
   if (!m.fx) return 'All amounts in ARS';
   if (m.fx.source === 'balanz' && m.fx.is_month_rate) return `All amounts in ARS · Your average rate at Balanz: ${homeAmount(m.fx.rate)}`;
-  const usesUsd = m.received_items.some(i => i.currency === 'USD');
+  const usesUsd = m.accounts.some(i => i.currency === 'USD');
   const origin = m.fx.source === 'balanz' ? `your last average at Balanz, ${m.fx.as_of_date}` : `entered for ${m.fx.as_of_date}`;
   return `All amounts in ARS · MEP rate ${homeAmount(m.fx.rate)}, ${origin}${usesUsd && !m.fx.is_month_rate ? ' (none for this month)' : ''}`;
-}
-
-function homeCardsTitle(m, name) {
-  const paid = m.cards.bills.some(b => b.paid.length);
-  return !paid && m.cards.bills.length ? `Card bills to pay in ${name}` : `Card bills paid in ${name}`;
-}
-
-function homeCardsNote(m) {
-  if (!m.cards.bills.length) return 'No bills found';
-  const notes = [];
-  const closed = [...new Set(m.cards.bills.flatMap(b => b.closed))].sort();
-  if (closed.length) {
-    const dates = closed.map(day => new Date(`${day}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
-    notes.push(`What you bought until ${dates.length > 1 ? `${dates[0]} to ${dates[dates.length - 1]}` : dates[0]}, when the ${dates.length > 1 ? 'statements' : 'statement'} closed`);
-  }
-  if (m.set_aside > 0) notes.push(`Bills of ${homeAmount(m.cards.bill)}, minus ${homeAmount(m.set_aside)} set aside`);
-  if (m.cards.status.includes('estimated')) notes.push('Payment not loaded yet: uses the statement total');
-  return notes.join('. ');
 }
 
 function homeBalanz(m, name) {
@@ -163,8 +155,9 @@ function homeBalanz(m, name) {
       ${b.sent_usd ? dollars('Received from your banks', b.sent_usd) : ''}
       ${b.exchanged_usd ? dollars('Exchanged', b.exchanged_usd, `For ARS ${homeAmount(b.exchanged_ars)}, after costs`) : ''}
       ${b.returned_ars ? homeRow('Pesos sent to your accounts', '', b.returned_ars) : ''}
-      ${b.other_usd >= 1 ? `<p class="home-muted" style="margin-top: 8px;"><b>USD ${homeAmount(b.other_usd)} of what you exchanged (ARS ${homeAmount(b.other_ars)}) does not match any salary or bonus loaded</b>, so it is not in Received. It can be savings, or income in a statement you have not loaded.</p>` : ''}
-      ${b.interest_usd ? `<p class="home-muted" style="margin-top: 8px;">Interest paid into Balanz: USD ${homeAmount(b.interest_usd)}, not in Received.</p>` : ''}
+      ${b.exchanged_ars - b.returned_ars >= 1 ? homeRow('Pesos from these exchanges not sent yet', 'Not in the total above', b.exchanged_ars - b.returned_ars) : ''}
+      ${b.other_usd >= 1 ? `<p class="home-muted" style="margin-top: 8px;"><b>USD ${homeAmount(b.other_usd)} of what you exchanged (ARS ${homeAmount(b.other_ars)}) is more than the salary and bonus loaded</b>. It can be dollars you already had, or income in a statement you have not loaded.</p>` : ''}
+      ${b.interest_usd ? `<p class="home-muted" style="margin-top: 8px;">Interest paid into Balanz: USD ${homeAmount(b.interest_usd)}, not in the totals.</p>` : ''}
     </section>`;
 }
 
@@ -175,7 +168,7 @@ function homeHistory(data) {
   const px = value => Math.max(0, Math.round((value / top) * HEIGHT));
   const bars = data.history.map(h => {
     const name = homeMonthName(h.month);
-    const text = `${name}: received ${homeAmount(h.received)}, spent ${homeAmount(h.spent)}, set aside ${homeAmount(h.set_aside)}, ${h.received <= 0 ? 'no income loaded' : h.left_over < 0 ? `over by ${homeAmount(-h.left_over)}` : `left over ${homeAmount(h.left_over)}`}`;
+    const text = `${name}: ${homeAmount(h.received)} came in, spent ${homeAmount(h.spent)}, set aside ${homeAmount(h.set_aside)}, ${h.received <= 0 ? 'no income loaded' : h.left_over < 0 ? `short by ${homeAmount(-h.left_over)}` : `left over ${homeAmount(h.left_over)}`}`;
     return `<button type="button" class="home-bar${h.month === data.selected.month ? ' current' : ''}" title="${escapeHtml(text)}" aria-label="${escapeHtml(text)}" onclick="fetchAndRenderHome('${h.month}')">
         <span>${homeShort(h.received)}</span>
         <div class="home-fill-left" style="height:${px(h.left_over)}px"></div>
@@ -185,9 +178,9 @@ function homeHistory(data) {
       </button>`;
   }).join('');
   return `<section class="home-card">
-      <div class="home-top"><h2>Where each month's income went</h2>
+      <div class="home-top"><h2>Where each month's money went</h2>
         <div class="home-legend">${[...HOME_PARTS].reverse().map(p => `<span><i class="home-dot home-fill-${p.cls}"></i>${p.label}</span>`).join('')}</div></div>
       <div class="home-bars">${bars}</div>
-      <p class="home-muted">The number above each bar is what you received. Select a month to open it.${data.history.some(h => h.status === 'provisional') ? ' This month is provisional.' : ''} Other provisional months are left out.</p>
+      <p class="home-muted">The number above each bar is what came into your accounts. Select a month to open it.${data.history.some(h => h.status === 'provisional') ? ' This month is provisional.' : ''} Other provisional months are left out.</p>
     </section>`;
 }

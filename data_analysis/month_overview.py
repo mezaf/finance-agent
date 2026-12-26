@@ -1,7 +1,7 @@
 """
 data_analysis/month_overview.py — One month at a glance, in pesos (INT-003 c3).
 
-received - spent - set aside = left over
+money into the accounts - house loan - card bills = left over
 
 A credit card bill counts in the month it is paid, compared with the salary that pays it.
 The bank payment gives the amount and the card statement gives the detail, so the same
@@ -18,7 +18,7 @@ import datetime
 from collections import defaultdict
 
 from data_load.categorize import BANK_DEPOSIT_ACCOUNT_TYPES, _is_bank_card_payment_debit
-from data_load.transfers import CARD_PAYMENT_MAX_DAYS, _fold, _network
+from data_load.transfers import CARD_PAYMENT_MAX_DAYS, OWN_TRANSFER_MAX_DAYS, _fold, _network
 from db.db import list_currency_exchanges, list_fx_rates
 
 HOUSE_LOAN = "House Loan"
@@ -186,6 +186,27 @@ def _match_exchanges(rows: list[dict], exchanges: list[dict]) -> None:
             row["exchanged_ars"] += used * exchange["ars_amount"] / exchange["usd_amount"]
 
 
+def _pair_with_balanz(rows: list[dict]) -> None:
+    """
+    Link Balanz receipts and payments that are still alone to the bank movement of the same
+    amount and dates, whatever the bank called it. Otherwise that money would count twice.
+    """
+    banks: dict[tuple, list[dict]] = defaultdict(list)
+    for r in rows:
+        if not (r["is_card"] or r["is_broker"] or r["transfer_pair_id"] or r["category"] == "Salary"):
+            banks[(r["currency"], round(r["amount"] * 100))].append(r)
+    for r in rows:
+        if not r["is_broker"] or r["flow_type"] != "transfer" or r["transfer_pair_id"]:
+            continue
+        options = [
+            b for b in banks[(r["currency"], round(-r["amount"] * 100))]
+            if not b["transfer_pair_id"] and abs((b["day"] - r["day"]).days) <= OWN_TRANSFER_MAX_DAYS
+        ]
+        if options:
+            bank = min(options, key=lambda b: (abs((b["day"] - r["day"]).days), b["id"]))
+            bank["transfer_pair_id"], r["transfer_pair_id"] = r["id"], bank["id"]
+
+
 class _Coverage:
     """Which account statements are loaded, from their closing dates."""
 
@@ -228,11 +249,26 @@ def _month_paid(statement: dict, payments: list[dict]) -> str:
     return paid.isoformat()[:7]
 
 
+def _bank_name(bank: str) -> str:
+    return bank.upper() if len(bank) <= 4 else bank.title()
+
+
+def _card_name(bank: str, networks: list[str]) -> str:
+    names = {"visa": "Visa", "master": "Mastercard", "amex": "Amex"}
+    return f"{_bank_name(bank)} {' + '.join(names.get(n, n.title()) for n in networks) or 'card'}"
+
+
 class _Month:
     def __init__(self, month: str, fx: dict | None):
         self.month = month
         self.fx = fx
-        self.received: dict[tuple, dict] = {}
+        self.accounts: dict[tuple, dict] = {}
+        self.received = 0.0  # pesos that came into the accounts, once each
+        self.other_pesos = 0.0  # of those, not salary: they can be the pesos of the dollars
+        self.moved = 0.0  # pesos moved between the user's own banks, already counted
+        self.waiting_usd = 0.0  # salary dollars without a known exchange
+        self.balanz_unpaired = 0.0
+        self.balanz_unassigned = 0.0
         self.loan = 0.0
         self.cards_total = 0.0
         self.card_lines: dict[str, float] = defaultdict(float)
@@ -248,6 +284,7 @@ class _Month:
         self.bills: list[dict] = []
         self.missing: dict[str, list[str]] = {}
         self.balanz: dict | None = None
+        self.pesos_to_come = 0.0
 
     def date(self, day: int) -> datetime.date:
         return datetime.date.fromisoformat(f"{self.month}-{min(day, 28):02d}")
@@ -257,21 +294,25 @@ class _Month:
         if why not in reasons:
             reasons.append(why)
 
-    def add_income(
-        self, name: str, currency: str, native: float, value: float, *,
-        exchanged_usd: float = 0.0, exchanged_ars: float = 0.0, estimated_from: str | None = None,
+    def add_money(
+        self, bank: str, currency: str, label: str, amount: float, *,
+        counted: bool = True, estimated_from: str | None = None,
     ) -> None:
-        item = self.received.setdefault(
-            (name, currency, estimated_from),
-            {
-                "name": name, "currency": currency, "native": 0.0, "amount": 0.0,
-                "exchanged_usd": 0.0, "exchanged_ars": 0.0, "estimated_from": estimated_from,
-            },
-        )
-        item["native"] += native
-        item["amount"] += value
-        item["exchanged_usd"] += exchanged_usd
-        item["exchanged_ars"] += exchanged_ars
+        """
+        Money that came into one account. Only pesos add up to the month's total: dollars are
+        exchanged, so their pesos are counted when they reach a peso account.
+        """
+        account = self.accounts.setdefault((bank, currency), {"to_balanz": 0.0, "items": {}})
+        key = (label, estimated_from)
+        account["items"][key] = account["items"].get(key, 0.0) + amount
+        if currency != "ARS":
+            return
+        if counted:
+            self.received += amount
+            if label not in ("Salary", "Bonus"):
+                self.other_pesos += amount
+        else:
+            self.moved += amount
 
     def ars(self, amount: float, currency: str) -> float:
         if currency == "ARS":
@@ -281,33 +322,56 @@ class _Month:
             return 0.0
         return amount * self.fx["rate"]
 
-    def add_bank_row(self, row: dict) -> None:
+    def add_bank_row(self, row: dict, pair: dict | None) -> None:
         amount = float(row["amount"])
-        if row["flow_type"] == "income":
+        bank, currency, flow = row["bank"], row["currency"], row["flow_type"]
+        with_balanz = (
+            pair["is_broker"] if pair else flow != "income" and "balanz" in _fold(row["description"])
+        )
+        if flow in ("transfer", "investment_move") or with_balanz:
+            if amount < 0:
+                if with_balanz:
+                    account = self.accounts.setdefault(
+                        (bank, currency), {"to_balanz": 0.0, "items": {}}
+                    )
+                    account["to_balanz"] -= amount
+                return
+            label = "Transfers in" if flow == "transfer" else "From investments"
+            if with_balanz:
+                label = "From Balanz"
+                if pair is None and currency == "ARS":
+                    self.balanz_unpaired += amount
+            elif pair:
+                label = "From your other accounts"
+            self.add_money(bank, currency, label, amount, counted=with_balanz or pair is None)
+            self.sources.add(row["file_name"])
+            return
+        if not row["counts"]:
+            return
+        if flow == "income":
             if amount <= 0:
                 return
-            usd, ars = row.get("exchanged_usd", 0.0), row.get("exchanged_ars", 0.0)
-            value = ars + (self.ars(amount - usd, row["currency"]) if amount - usd > 0.005 else 0.0)
-            name = "Other income"
+            label = "Other income"
             if row["category"] == "Salary":
-                name = "Salary" if row["day"].day <= SALARY_LAST_DAY else "Bonus"
-            self.add_income(
-                name, row["currency"], amount, value, exchanged_usd=usd, exchanged_ars=ars
-            )
-            if name == "Salary":
+                label = "Salary" if row["day"].day <= SALARY_LAST_DAY else "Bonus"
+                if currency == "USD":
+                    self.waiting_usd += amount - row.get("exchanged_usd", 0.0)
+            self.add_money(bank, currency, label, amount)
+            if label == "Salary":
                 paid = self.salaries.setdefault(
-                    (row["bank"], row["currency"]), {"native": 0.0, "day": row["day"].day}
+                    (bank, currency), {"native": 0.0, "day": row["day"].day}
                 )
                 paid["native"] += amount
-        elif row["flow_type"] not in ("expense", "refund"):
+            value = amount if currency == "ARS" else amount * (self.fx or {"rate": 0.0})["rate"]
+        elif flow not in ("expense", "refund"):
             return
         else:
-            value = self.ars(amount, row["currency"])
+            value = self.ars(amount, currency)
             if row["category"] != HOUSE_LOAN:
                 self.not_counted -= value
                 return
             self.loan -= value
-            loan = self.loans.setdefault(row["bank"], {"amount": 0.0, "day": row["day"].day})
+            loan = self.loans.setdefault(bank, {"amount": 0.0, "day": row["day"].day})
             loan["amount"] -= value
         self.note(row, value)
 
@@ -319,14 +383,8 @@ class _Month:
 
     def add_bill(self, bank: str, payments: list[dict], statements: list[dict]) -> None:
         """One card's bill, or one bank's when a payment does not say which card it is for."""
-        self.bills.append({
-            "bank": bank,
-            "networks": sorted(
-                {x["network"] for x in payments + statements if x["network"]}
-            ),
-            "closed": sorted({s["close"].isoformat() for s in statements}),
-            "paid": sorted({p["day"].isoformat() for p in payments}),
-        })
+        networks = sorted({x["network"] for x in payments + statements if x["network"]})
+        closed = sorted({s["close"].isoformat() for s in statements})
         lines: dict[str, float] = defaultdict(float)
         saved: dict[tuple, float] = defaultdict(float)
         for row in (r for s in statements for r in s["rows"]):
@@ -351,6 +409,23 @@ class _Month:
         if (saved_total := sum(saved.values())) > total:
             # Less was paid than the savings charges alone: only what was paid counts
             saved = {key: value * total / saved_total for key, value in saved.items()}
+        if payments:
+            usd = sum(p["amount"] for p in payments if p["currency"] == "USD")
+        else:
+            usd = -sum(r["amount"] for s in statements for r in s["rows"] if r["currency"] == "USD")
+        self.bills.append({
+            "name": _card_name(bank, networks),
+            "bank": bank,
+            "networks": networks,
+            "amount": round(total, 2),
+            "usd": round(usd, 2),
+            "set_aside": round(sum(saved.values()), 2),
+            "closed": closed,
+            "paid": sorted({p["day"].isoformat() for p in payments}),
+            "due": None if payments or not closed else (
+                _day(closed[-1]) + datetime.timedelta(days=USUAL_DUE_DAYS)
+            ).isoformat(),
+        })
         for key, value in saved.items():
             self.set_aside[key] += value
         self.cards_total += total
@@ -361,7 +436,7 @@ class _Month:
         set_aside = sum(self.set_aside.values())
         cards = self.cards_total - set_aside
         spent = self.loan + cards
-        received = sum(i["amount"] for i in self.received.values())
+        received = self.received
 
         special = {NO_STATEMENT, STATEMENT_GAP}
         ranked = sorted(
@@ -388,23 +463,36 @@ class _Month:
             "spent": round(spent, 2),
             "set_aside": round(set_aside, 2),
             "left_over": round(received - spent - set_aside, 2),
-            "received_items": [
-                {k: round(v, 2) if isinstance(v, float) else v for k, v in i.items()}
-                for i in sorted(
-                    self.received.values(),
-                    key=lambda i: (
-                        ("Salary", "Bonus", "Other income").index(i["name"]), i["currency"],
-                        i["estimated_from"] or "",
+            "accounts": [
+                {
+                    "name": (
+                        f"{_bank_name(bank)} Account {currency}" if bank else "Account not loaded"
                     ),
+                    "bank": bank,
+                    "currency": currency,
+                    "amount": round(sum(account["items"].values()), 2),
+                    "to_balanz": round(account["to_balanz"], 2),
+                    "items": [
+                        {"name": name, "amount": round(amount, 2), "estimated_from": source}
+                        for (name, source), amount in account["items"].items()
+                    ],
+                }
+                for (bank, currency), account in sorted(
+                    self.accounts.items(), key=lambda kv: (kv[0][1], not kv[0][0], kv[0][0])
                 )
+                if account["items"]
             ],
+            "moved_between_accounts": round(self.moved, 2),
+            "pesos_to_come": round(self.pesos_to_come, 2),
             "house_loan": round(self.loan, 2),
             "house_loan_estimated_from": self.loan_estimated_from,
             "cards": {
                 "spent": round(cards, 2),
                 "bill": round(self.cards_total, 2),
                 "status": sorted(self.cards_status),
-                "bills": self.bills,
+                "bills": sorted(
+                    self.bills, key=lambda b: ((b["paid"] or [b["due"] or ""])[0], b["name"])
+                ),
                 "lines": items(shown),
             },
             "set_aside_items": [
@@ -450,51 +538,52 @@ def _estimate(month: _Month, months: dict[str, _Month], coverage: _Coverage) -> 
     for (bank, currency), (source, item) in sorted(last_seen("salaries").items()):
         if (bank, currency) in month.salaries or coverage.has(bank, currency, month.date(item["day"])):
             continue
-        month.add_income(
-            "Salary", currency, item["native"], month.ars(item["native"], currency),
-            estimated_from=source,
-        )
+        month.add_money(bank, currency, "Salary", item["native"], estimated_from=source)
+        if currency == "USD":
+            month.waiting_usd += item["native"]
         kind = "dollars" if currency == "USD" else "pesos"
-        month.need(f"{bank.upper()} account statement", f"salary in {kind}")
+        month.need(f"{_bank_name(bank)} account statement", f"salary in {kind}")
     for bank, (source, item) in sorted(last_seen("loans").items()):
         if bank in month.loans or coverage.has(bank, "ARS", month.date(item["day"])):
             continue
         month.loan += item["amount"]
         month.loan_estimated_from = source
-        month.need(f"{bank.upper()} account statement", "house loan")
+        month.need(f"{_bank_name(bank)} account statement", "house loan")
 
 
 def _list_missing(month: _Month, before: _Month | None, coverage: _Coverage) -> None:
     """Name the statements this month still needs."""
-    def card(bank: str, networks: list[str]) -> str:
-        names = " ".join(n.title() for n in networks)
-        return " ".join(part for part in (bank.upper(), names, "card statement") if part)
-
-    if not any(i["name"] == "Salary" for i in month.received.values()):
+    if not any(
+        label == "Salary" for account in month.accounts.values() for label, _ in account["items"]
+    ):
         month.need("Account statement with your salary", "salary")
     if not month.bills:
         month.need("Card statement", "the bill paid this month")
     for bill in month.bills:
         if not bill["closed"]:
-            month.need(card(bill["bank"], bill["networks"]), "what the bill was for")
+            month.need(f"{bill['name']} statement", "what the bill was for")
         elif not bill["paid"] and coverage.knows_bank(bill["bank"]):
             due = _day(bill["closed"][-1]) + datetime.timedelta(days=USUAL_DUE_DAYS)
             if not coverage.has(bill["bank"], "ARS", due):
-                month.need(f"{bill['bank'].upper()} account statement", "card payment")
+                month.need(f"{_bank_name(bill['bank'])} account statement", "card payment")
     for bill in before.bills if before else []:
         same_bank = [b for b in month.bills if b["bank"] == bill["bank"]]
         for network in bill["networks"]:
             if any(network in b["networks"] or not b["networks"] for b in same_bank):
                 continue
             if not coverage.has(bill["bank"], "ARS", month.date(28)):
-                month.need(card(bill["bank"], [network]), "not loaded or not paid yet")
+                month.need(f"{_card_name(bill['bank'], [network])} statement", "not loaded or not paid yet")
 
-    waiting = sum(
-        i["native"] - i["exchanged_usd"] for i in month.received.values()
-        if i["currency"] == "USD" and i["name"] != "Other income"
-    )
-    if waiting > 1 and not coverage.has("balanz", "", month.date(1)):
+    if month.waiting_usd > 1 and not coverage.has("balanz", "", month.date(1)):
         month.need("Balanz statement", "pesos received for your dollars")
+        # Pesos already in the accounts can be these dollars, so only the rest is expected
+        value = month.ars(month.waiting_usd, "USD")
+        month.pesos_to_come = max(0.0, value - month.other_pesos)
+        month.received += month.pesos_to_come
+    unassigned = month.balanz_unassigned - month.balanz_unpaired
+    if unassigned > 1:
+        month.add_money("", "ARS", "From Balanz", unassigned)
+        month.need("Statement of the account that received pesos from Balanz", "where the pesos went")
 
 
 def _add_balanz(months, at, rows: list[dict], exchanges: list[dict]) -> None:
@@ -516,6 +605,8 @@ def _add_balanz(months, at, rows: list[dict], exchanges: list[dict]) -> None:
                 data["sent_usd"] += r["amount"]
             elif r["currency"] == "ARS" and r["amount"] < 0:
                 data["returned_ars"] -= r["amount"]
+                if r["transfer_pair_id"] is None:
+                    at(r["date"][:7]).balanz_unassigned -= r["amount"]
         elif r["flow_type"] == "income" and r["currency"] == "USD":
             data["interest_usd"] += r["amount"]
         at(r["date"][:7]).sources.add(r["file_name"])
@@ -546,10 +637,15 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
         return months[key]
 
     rows = _load_rows(conn)
+    _pair_with_balanz(rows)
     _match_exchanges(rows, exchanges)
-    for row in rows:
-        if not row["is_card"] and not row["is_broker"] and row["counts"]:
-            at(row["day"].isoformat()[:7]).add_bank_row(row)
+    by_id = {row["id"]: row for row in rows}
+    bank_rows = [r for r in rows if not r["is_card"] and not r["is_broker"]]
+    # Money that only leaves for another account or a card does not make a month
+    active = {r["date"][:7] for r in bank_rows if r["counts"] or r["amount"] > 0}
+    for row in bank_rows:
+        if row["date"][:7] in active:
+            at(row["date"][:7]).add_bank_row(row, by_id.get(row["transfer_pair_id"]))
 
     payments = _card_payments(rows)
     bills: dict[tuple, dict[str, list]] = defaultdict(lambda: {"payments": [], "statements": []})
