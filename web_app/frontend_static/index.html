@@ -1231,6 +1231,40 @@
     </div>
   </div>
 
+  <!-- Category Rule Conflict Resolution Modal (INT-001 c3) -->
+  <div id="ruleConflictModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ruleConflictModalTitle" onclick="handleRuleConflictModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header rule-conflict-header">
+        <div>
+          <h2 id="ruleConflictModalTitle" class="modal-title">Category Rule Conflict Detected</h2>
+          <p class="modal-subtitle">This rule overlaps or conflicts with existing enabled rule(s). Choose whether to replace them, keep both, or cancel.</p>
+        </div>
+        <button id="ruleConflictModalCloseBtn" type="button" class="modal-close-btn" onclick="closeRuleConflictModal()" aria-label="Close rule conflict modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div>
+          <div class="conflict-section-label">Proposed New Rule</div>
+          <div id="ruleConflictProposedBox" class="conflict-proposed-box"></div>
+        </div>
+
+        <div>
+          <div class="conflict-section-label">Conflicting Existing Rule(s)</div>
+          <div id="ruleConflictList" class="conflict-list"></div>
+        </div>
+
+        <div class="conflict-modal-footer">
+          <span id="ruleConflictFeedback" class="triage-status-pill" aria-live="polite"></span>
+          <div class="conflict-modal-actions">
+            <button id="ruleConflictCancelBtn" type="button" class="btn-secondary" onclick="closeRuleConflictModal()">Cancel (Keep Existing)</button>
+            <button id="ruleConflictKeepBothBtn" type="button" class="btn-teal" onclick="resolveRuleConflict('keep_both')">Keep Both Rules</button>
+            <button id="ruleConflictReplaceBtn" type="button" class="btn-primary" onclick="resolveRuleConflict('replace')">Replace Existing Rule(s)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Embedded Initial Data Fallback -->
   <script id="initial-data" type="application/json">
   {

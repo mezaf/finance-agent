@@ -82,7 +82,8 @@ document.addEventListener('DOMContentLoaded', () => {
       ['debtModal', closeDebtModal],
       ['debtPaymentModal', closeDebtPaymentModal],
       ['accountModal', closeAccountModal],
-      ['checkinModal', closeCheckinModal]
+      ['checkinModal', closeCheckinModal],
+      ['ruleConflictModal', closeRuleConflictModal]
     ];
 
     modalClosers.forEach(([id, closeFn]) => {

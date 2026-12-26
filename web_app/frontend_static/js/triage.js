@@ -256,29 +256,58 @@ async function saveTriageTransaction(txnId, createRule) {
       throw new Error(patchData.error || 'Failed to update transaction.');
     }
 
+    // Immediately remove the approved transaction from the triage queue UI
+    uncategorizedTransactions = uncategorizedTransactions.filter(
+      item => Number(item.id) !== Number(txnId)
+    );
+    updateTriageBadge(uncategorizedTransactions.length);
+    renderTriageList();
+
     let latestCharts = patchData.charts || null;
 
     if (createRule) {
       const rulePattern = (tx.normalized_merchant || tx.description || '').trim();
       if (!rulePattern) {
-        throw new Error('Cannot create rule: transaction has no merchant or description.');
+        if (latestCharts) applyChartsPayload(latestCharts);
+        throw new Error('Transaction saved, but cannot create rule: missing merchant or description.');
       }
       const ruleFlowType = (flowType && flowType !== 'expense') ? flowType : null;
+      const rulePayload = {
+        pattern: rulePattern,
+        category: category,
+        macro_group: macroGroup,
+        match_type: 'merchant',
+        flow_type: ruleFlowType,
+        priority: 100,
+        apply_to_existing: true
+      };
       const ruleRes = await fetch('/api/category_rules', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pattern: rulePattern,
-          category: category,
-          macro_group: macroGroup,
-          match_type: 'merchant',
-          flow_type: ruleFlowType,
-          priority: 100,
-          apply_to_existing: true
-        })
+        body: JSON.stringify(rulePayload)
       });
       const ruleData = await ruleRes.json();
+
+      if (ruleRes.status === 409 && ruleData.code === 'RULE_CONFLICT') {
+        if (latestCharts) {
+          applyChartsPayload(latestCharts);
+        }
+        setAppStatus('idle', 'Resolve rule conflict');
+        showInlineFeedback('triageApplyFeedback', 'Transaction saved; resolve rule conflict.', false);
+        openRuleConflictModal({
+          payload: rulePayload,
+          conflicts: Array.isArray(ruleData.conflicts) ? ruleData.conflicts : [],
+          source: 'triage'
+        });
+        await Promise.all([
+          fetchAndRenderBudget({ silent: true }),
+          fetchAndRenderLeakage({ silent: true })
+        ]);
+        return;
+      }
+
       if (!ruleRes.ok) {
+        if (latestCharts) applyChartsPayload(latestCharts);
         throw new Error(ruleData.error || 'Transaction saved, but creating rule failed.');
       }
       if (ruleData.charts) {
@@ -302,9 +331,11 @@ async function saveTriageTransaction(txnId, createRule) {
       fetchAndRenderLeakage({ silent: true })
     ]);
   } catch (err) {
-    if (errorEl) {
+    if (errorEl && errorEl.isConnected) {
       errorEl.textContent = err.message || 'Could not save transaction.';
       errorEl.classList.add('visible');
+    } else {
+      showInlineFeedback('triageApplyFeedback', err.message || 'Could not save transaction.', true);
     }
     setAppStatus('error', 'Save failed');
     buttons.forEach(btn => { btn.disabled = false; });
@@ -377,6 +408,16 @@ async function handleAddRuleSubmit(event) {
     return;
   }
 
+  const rulePayload = {
+    pattern: pattern,
+    match_type: matchType,
+    category: category,
+    macro_group: macroGroup,
+    flow_type: flowType,
+    priority: priority,
+    apply_to_existing: applyToExisting
+  };
+
   submitBtn.disabled = true;
   setAppStatus('loading', 'Adding category rule...');
 
@@ -384,17 +425,20 @@ async function handleAddRuleSubmit(event) {
     const res = await fetch('/api/category_rules', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        pattern: pattern,
-        match_type: matchType,
-        category: category,
-        macro_group: macroGroup,
-        flow_type: flowType,
-        priority: priority,
-        apply_to_existing: applyToExisting
-      })
+      body: JSON.stringify(rulePayload)
     });
     const data = await res.json();
+
+    if (res.status === 409 && data.code === 'RULE_CONFLICT') {
+      setAppStatus('idle', 'Resolve rule conflict');
+      openRuleConflictModal({
+        payload: rulePayload,
+        conflicts: Array.isArray(data.conflicts) ? data.conflicts : [],
+        source: 'form'
+      });
+      return;
+    }
+
     if (!res.ok) {
       throw new Error(data.error || 'Failed to add category rule.');
     }
@@ -418,13 +462,175 @@ async function handleAddRuleSubmit(event) {
 
     await Promise.all([
       loadTriageAndRules({ silent: true }),
-      fetchAndRenderBudget({ silent: true })
+      fetchAndRenderBudget({ silent: true }),
+      fetchAndRenderLeakage({ silent: true })
     ]);
   } catch (err) {
     showInlineFeedback('rulesFormFeedback', err.message || 'Could not add rule.', true);
     setAppStatus('error', 'Add rule failed');
   } finally {
     submitBtn.disabled = false;
+  }
+}
+
+// ---- Rule Conflict Resolution Modal (INT-001 c3) ----
+let pendingRuleConflict = null;
+
+const CONFLICT_REASON_LABELS = {
+  classification_conflict: 'Classification Conflict',
+  duplicate: 'Duplicate Rule',
+  pattern_overlap: 'Pattern Overlap'
+};
+
+function formatConflictReasonLabel(reason) {
+  return CONFLICT_REASON_LABELS[reason] || String(reason || 'Rule Conflict').replace(/_/g, ' ');
+}
+
+function openRuleConflictModal(context) {
+  const modal = document.getElementById('ruleConflictModal');
+  const proposedBox = document.getElementById('ruleConflictProposedBox');
+  const listEl = document.getElementById('ruleConflictList');
+  const feedbackEl = document.getElementById('ruleConflictFeedback');
+  if (!modal || !proposedBox || !listEl) return;
+
+  pendingRuleConflict = context;
+  const p = context.payload || {};
+  const conflicts = Array.isArray(context.conflicts) ? context.conflicts : [];
+  const pCatColor = CATEGORY_COLORS[p.category] || '#8C8378';
+  const pMatchType = (p.match_type || 'regex').toLowerCase();
+
+  proposedBox.innerHTML = `
+    <div class="conflict-rule-row">
+      <div>
+        <span class="rule-pill ${escapeHtml(pMatchType)}" style="margin-right: 6px;">${escapeHtml(pMatchType)}</span>
+        <code class="rule-pattern-code">${escapeHtml(p.pattern || '')}</code>
+      </div>
+      <span style="font-size: 11px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums;">Priority ${escapeHtml(p.priority != null ? p.priority : 100)}</span>
+    </div>
+    <div class="conflict-rule-meta">
+      <span><span class="cat-dot" style="background-color: ${escapeHtml(pCatColor)};"></span><b>${escapeHtml(p.category || '')}</b></span>
+      <span>· ${escapeHtml(p.macro_group || '')}</span>
+      <span>· Flow: <b>${escapeHtml(formatFlowTypeLabel(p.flow_type))}</b></span>
+    </div>`;
+
+  if (!conflicts.length) {
+    listEl.innerHTML = '<div class="budget-empty-note">Conflicting existing rule details unavailable.</div>';
+  } else {
+    listEl.innerHTML = conflicts.map(rule => {
+      const rCatColor = CATEGORY_COLORS[rule.category] || '#8C8378';
+      const rMatchType = (rule.match_type || 'regex').toLowerCase();
+      const reasonKey = rule.conflict_reason || 'pattern_overlap';
+      const reasonLabel = formatConflictReasonLabel(reasonKey);
+      return `
+        <article class="conflict-item-card">
+          <div class="conflict-rule-row">
+            <div>
+              <span class="rule-pill ${escapeHtml(rMatchType)}" style="margin-right: 6px;">${escapeHtml(rMatchType)}</span>
+              <code class="rule-pattern-code">${escapeHtml(rule.pattern || '')}</code>
+            </div>
+            <span class="conflict-reason-pill ${escapeHtml(reasonKey)}">${escapeHtml(reasonLabel)}</span>
+          </div>
+          <div class="conflict-rule-meta">
+            <span>Priority <b>${escapeHtml(rule.priority != null ? rule.priority : 100)}</b></span>
+            <span>· <span class="cat-dot" style="background-color: ${escapeHtml(rCatColor)};"></span><b>${escapeHtml(rule.category || '')}</b></span>
+            <span>· ${escapeHtml(rule.macro_group || '')}</span>
+            <span>· Flow: <b>${escapeHtml(formatFlowTypeLabel(rule.flow_type))}</b></span>
+          </div>
+        </article>`;
+    }).join('');
+  }
+
+  if (feedbackEl) {
+    clearTimeout(feedbackEl._hideTimer);
+    feedbackEl.textContent = '';
+    feedbackEl.classList.remove('visible', 'error');
+  }
+
+  ['ruleConflictCancelBtn', 'ruleConflictKeepBothBtn', 'ruleConflictReplaceBtn'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = false;
+  });
+
+  modal.classList.add('open');
+}
+
+function closeRuleConflictModal() {
+  const modal = document.getElementById('ruleConflictModal');
+  if (modal) modal.classList.remove('open');
+  pendingRuleConflict = null;
+}
+
+function handleRuleConflictModalBackdropClick(event) {
+  if (event.target && event.target.id === 'ruleConflictModal') {
+    closeRuleConflictModal();
+  }
+}
+
+async function resolveRuleConflict(decision) {
+  if (!pendingRuleConflict || !pendingRuleConflict.payload) {
+    closeRuleConflictModal();
+    return;
+  }
+  const onConflict = decision === 'replace' ? 'replace' : 'keep_both';
+  const context = pendingRuleConflict;
+  const actionBtnIds = ['ruleConflictCancelBtn', 'ruleConflictKeepBothBtn', 'ruleConflictReplaceBtn'];
+  actionBtnIds.forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = true;
+  });
+
+  setAppStatus('loading', onConflict === 'replace' ? 'Replacing conflicting rule(s)...' : 'Saving rule alongside existing...');
+
+  try {
+    const res = await fetch('/api/category_rules', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...context.payload,
+        on_conflict: onConflict
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to save category rule.');
+    }
+
+    closeRuleConflictModal();
+
+    if (context.source === 'form') {
+      const patternInput = document.getElementById('rulePatternInput');
+      const priorityInput = document.getElementById('rulePriorityInput');
+      const flowTypeSelect = document.getElementById('ruleFlowTypeSelect');
+      if (patternInput) patternInput.value = '';
+      if (priorityInput) priorityInput.value = '100';
+      if (flowTypeSelect) flowTypeSelect.value = '';
+    }
+
+    if (data.charts) {
+      applyChartsPayload(data.charts);
+    }
+
+    const actionWord = onConflict === 'replace' ? 'Rule replaced existing conflict(s)' : 'Rule added alongside existing';
+    const feedbackTarget = context.source === 'triage' ? 'triageApplyFeedback' : 'rulesFormFeedback';
+    const msg = data.applied
+      ? `${actionWord} · ${data.applied.updated || 0} updated, ${data.applied.skipped_manual || 0} skipped manual`
+      : actionWord;
+
+    showInlineFeedback(feedbackTarget, msg, false);
+    setAppStatus('success', actionWord);
+
+    await Promise.all([
+      loadTriageAndRules({ silent: true }),
+      fetchAndRenderBudget({ silent: true }),
+      fetchAndRenderLeakage({ silent: true })
+    ]);
+  } catch (err) {
+    showInlineFeedback('ruleConflictFeedback', err.message || 'Could not resolve rule conflict.', true);
+    setAppStatus('error', 'Conflict resolution failed');
+    actionBtnIds.forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = false;
+    });
   }
 }
 

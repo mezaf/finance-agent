@@ -203,6 +203,174 @@ def _rule_matches(rule: dict, raw_description: str, normalized_merchant: str) ->
     return False
 
 
+_SIMPLE_PREFIX_GROUP_RE = re.compile(
+    r"([A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ]+(?:\s+[A-Za-z0-9ÁÉÍÓÚÜÑáéíóúüñ]+)*)\s+\(([^()|]+(?:\|[^()|]+)+)\)"
+)
+
+
+def _extract_regex_literal_tokens(pattern: str) -> list[str]:
+    """
+    Extract candidate literal alphanumeric/space tokens (length >= 3) from a regex
+    pattern so regex-vs-regex overlap can be checked deterministically.
+    """
+    if not pattern:
+        return []
+
+    cleaned = pattern
+    # Normalize regex whitespace escapes to a literal space
+    cleaned = re.sub(r"\\s(?:[*+?]?|\{\d+(?:,\d*)?\})", " ", cleaned)
+    # Remove lookarounds (e.g. (?<!\w), (?!\w)) completely
+    cleaned = re.sub(r"\(\?(?:<=|<!|=|!)[^)]*\)", "|", cleaned)
+    # Convert non-capturing group openers '(?:' into plain '('
+    cleaned = re.sub(r"\(\?:", "(", cleaned)
+    # Remove remaining inline flag group prefixes like '(?i)'
+    cleaned = re.sub(r"\(\?[a-zA-Z-]+\)", "", cleaned)
+    # Remove word-boundary and character-class shorthand escapes
+    cleaned = re.sub(r"\\[bBdDwWS]", " ", cleaned)
+    # Preserve escaped literal '+' temporarily so quantifier stripping keeps it
+    cleaned = cleaned.replace(r"\+", "\x00PLUS\x00")
+    # Unescape common literal punctuation
+    cleaned = re.sub(r"\\([./\-])", r"\1", cleaned)
+    # Strip regex quantifiers {m,n} and unescaped *, +, ?
+    cleaned = re.sub(r"\{\d+(?:,\d*)?\}", "", cleaned)
+    cleaned = re.sub(r"[*+?]", "", cleaned)
+    cleaned = cleaned.replace("\x00PLUS\x00", "+")
+
+    # Expand simple 'prefix (a|b|c)' alternations into concrete phrases
+    for _ in range(3):
+        expanded = _SIMPLE_PREFIX_GROUP_RE.sub(
+            lambda m: "|".join(
+                f"{m.group(1)} {alt.strip()}"
+                for alt in m.group(2).split("|")
+                if alt.strip()
+            ),
+            cleaned,
+        )
+        if expanded == cleaned:
+            break
+        cleaned = expanded
+
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[|()\[\]^$]+", cleaned):
+        token = re.sub(r"\s+", " ", part).strip(" ,;:-")
+        if len(token) < 3 or not re.search(r"[A-Za-z0-9]", token):
+            continue
+        key = token.lower()
+        if key not in seen:
+            seen.add(key)
+            tokens.append(token)
+    return tokens
+
+
+def _normalize_rule_classification(rule: dict) -> tuple[str, str, str | None]:
+    category = str(rule.get("category") or "").strip()
+    macro_group = str(
+        rule.get("macro_group") or CATEGORY_TO_MACRO_GROUP.get(category, "")
+    ).strip()
+    raw_flow = rule.get("flow_type")
+    flow_type = str(raw_flow).strip() if raw_flow is not None and str(raw_flow).strip() else None
+    return category, macro_group, flow_type
+
+
+def detect_category_rule_conflicts(
+    new_rule: dict,
+    existing_rules: list[dict],
+) -> list[dict]:
+    """
+    Detect deterministic duplicates, pattern overlaps, and classification conflicts
+    between a candidate category rule and enabled existing rules (INV-04, INV-08).
+
+    Returns conflicting existing rule summaries sorted by (priority ASC, id ASC).
+    """
+    new_pattern = str(new_rule.get("pattern") or "").strip()
+    if not new_pattern:
+        return []
+
+    new_match_type = str(new_rule.get("match_type") or "regex").strip().lower()
+    new_pat_lower = new_pattern.lower()
+    new_norm_merchant = normalize_merchant(new_pattern)
+    new_norm_lower = new_norm_merchant.lower()
+    new_class = _normalize_rule_classification(new_rule)
+    new_id = new_rule.get("id")
+    new_regex_tokens = (
+        _extract_regex_literal_tokens(new_pattern)
+        if new_match_type == "regex"
+        else []
+    )
+
+    conflicts: list[dict] = []
+
+    for ex in existing_rules:
+        if not ex.get("enabled", 1):
+            continue
+        if new_id is not None and ex.get("id") == new_id:
+            continue
+
+        ex_pattern = str(ex.get("pattern") or "").strip()
+        if not ex_pattern:
+            continue
+
+        ex_match_type = str(ex.get("match_type") or "regex").strip().lower()
+        ex_pat_lower = ex_pattern.lower()
+        ex_norm_merchant = normalize_merchant(ex_pattern)
+        ex_norm_lower = ex_norm_merchant.lower()
+
+        # 1. Exact / normalized pattern match
+        exact_match = new_pat_lower == ex_pat_lower
+        if not exact_match and new_match_type != "regex" and ex_match_type != "regex":
+            exact_match = bool(new_norm_lower and ex_norm_lower and new_norm_lower == ex_norm_lower)
+
+        # 2. Rule-against-pattern overlap
+        overlap_match = False
+        if not exact_match:
+            overlap_match = _rule_matches(ex, new_pattern, new_norm_merchant) or _rule_matches(
+                new_rule, ex_pattern, ex_norm_merchant
+            )
+
+        # 3. Regex-vs-regex literal token overlap (witness verified against both regexes)
+        if not exact_match and not overlap_match and new_match_type == "regex" and ex_match_type == "regex":
+            for tok in new_regex_tokens:
+                if _rule_matches(new_rule, tok, tok) and _rule_matches(ex, tok, tok):
+                    overlap_match = True
+                    break
+            if not overlap_match:
+                for tok in _extract_regex_literal_tokens(ex_pattern):
+                    if _rule_matches(ex, tok, tok) and _rule_matches(new_rule, tok, tok):
+                        overlap_match = True
+                        break
+
+        if not (exact_match or overlap_match):
+            continue
+
+        ex_class = _normalize_rule_classification(ex)
+        if new_class != ex_class:
+            conflict_reason = "classification_conflict"
+        elif exact_match:
+            conflict_reason = "duplicate"
+        else:
+            conflict_reason = "pattern_overlap"
+
+        conflicts.append({
+            "id": ex.get("id"),
+            "pattern": ex["pattern"],
+            "match_type": ex.get("match_type", "regex"),
+            "category": ex["category"],
+            "macro_group": ex["macro_group"],
+            "flow_type": ex.get("flow_type"),
+            "priority": ex.get("priority", 100),
+            "conflict_reason": conflict_reason,
+        })
+
+    return sorted(
+        conflicts,
+        key=lambda c: (
+            int(c.get("priority", 100)),
+            int(c["id"]) if c.get("id") is not None else 0,
+        ),
+    )
+
+
 def _is_refund_text(raw_description: str, normalized_merchant: str) -> bool:
     return bool(
         _REFUND_RE.search(raw_description)

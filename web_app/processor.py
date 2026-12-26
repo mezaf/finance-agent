@@ -28,6 +28,7 @@ from data_load.categorize import (
     MACRO_GROUP_LEISURE,
     MACRO_GROUP_NEEDS,
     MACRO_GROUP_SAVINGS,
+    detect_category_rule_conflicts,
     normalize_merchant,
     reapply_category_rules,
 )
@@ -562,6 +563,15 @@ def get_category_rules(
     }
 
 
+VALID_RULE_CONFLICT_MODES = ("error", "replace", "keep_both")
+
+
+class RuleConflictError(Exception):
+    def __init__(self, message: str, conflicts: list[dict]):
+        super().__init__(message)
+        self.conflicts = conflicts
+
+
 def create_category_rule_entry(
     payload: dict,
     *,
@@ -569,6 +579,18 @@ def create_category_rule_entry(
 ) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Payload must be a JSON object.")
+
+    raw_on_conflict = payload.get("on_conflict")
+    if raw_on_conflict is None or (isinstance(raw_on_conflict, str) and not raw_on_conflict.strip()):
+        on_conflict = "error"
+    elif isinstance(raw_on_conflict, str):
+        on_conflict = raw_on_conflict.strip().lower()
+    else:
+        raise ValueError("on_conflict must be a string.")
+    if on_conflict not in VALID_RULE_CONFLICT_MODES:
+        raise ValueError(
+            f"Invalid on_conflict '{on_conflict}'. Must be one of: {', '.join(VALID_RULE_CONFLICT_MODES)}."
+        )
 
     raw_pattern = payload.get("pattern")
     pattern = raw_pattern.strip() if isinstance(raw_pattern, str) else ""
@@ -600,6 +622,14 @@ def create_category_rule_entry(
     else:
         raise ValueError("match_type must be a string.")
 
+    if match_type not in db.VALID_MATCH_TYPES:
+        raise ValueError(f"Invalid match_type: {match_type}")
+    if match_type == "regex":
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex pattern '{pattern}': {exc}") from exc
+
     raw_flow_type = payload.get("flow_type")
     if raw_flow_type is None or (isinstance(raw_flow_type, str) and not raw_flow_type.strip()):
         flow_type = None
@@ -607,6 +637,9 @@ def create_category_rule_entry(
         flow_type = raw_flow_type.strip()
     else:
         raise ValueError("flow_type must be a string or null.")
+
+    if flow_type is not None and flow_type not in db.VALID_FLOW_TYPES:
+        raise ValueError(f"Invalid flow_type: {flow_type}")
 
     raw_priority = payload.get("priority", 100)
     if raw_priority is None or raw_priority == "":
@@ -626,17 +659,64 @@ def create_category_rule_entry(
 
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
-        rule = db.create_category_rule(
-            conn,
-            pattern=pattern,
-            category=category,
-            macro_group=macro_group,
-            match_type=match_type,
-            flow_type=flow_type,
-            priority=priority,
-            enabled=enabled_bool,
+        existing_rules = db.list_category_rules(conn, enabled_only=True)
+        conflicts = detect_category_rule_conflicts(
+            {
+                "pattern": pattern,
+                "match_type": match_type,
+                "category": category,
+                "macro_group": macro_group,
+                "flow_type": flow_type,
+                "priority": priority,
+            },
+            existing_rules,
         )
-        result: dict = {"rule": rule}
+
+        if conflicts and on_conflict == "error":
+            raise RuleConflictError(
+                f"Rule '{pattern}' conflicts with {len(conflicts)} existing rule(s).",
+                conflicts,
+            )
+
+        result: dict
+        if conflicts and on_conflict == "replace":
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                primary_id = conflicts[0]["id"]
+                rule = db.update_category_rule(
+                    conn,
+                    primary_id,
+                    pattern=pattern,
+                    category=category,
+                    macro_group=macro_group,
+                    match_type=match_type,
+                    flow_type=flow_type,
+                    priority=priority,
+                    enabled=enabled_bool,
+                )
+                for extra in conflicts[1:]:
+                    db.delete_category_rule(conn, extra["id"])
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            result = {
+                "rule": rule,
+                "replaced_rule_ids": [c["id"] for c in conflicts],
+            }
+        else:
+            rule = db.create_category_rule(
+                conn,
+                pattern=pattern,
+                category=category,
+                macro_group=macro_group,
+                match_type=match_type,
+                flow_type=flow_type,
+                priority=priority,
+                enabled=enabled_bool,
+            )
+            result = {"rule": rule}
+
         if apply_to_existing:
             result["applied"] = reapply_category_rules(
                 conn,

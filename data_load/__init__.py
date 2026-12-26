@@ -6,6 +6,7 @@ from data_load.extractor import extract_statement_data
 from data_load.categorize import (
     categorize_transactions,
     categorize_single_transaction,
+    detect_category_rule_conflicts,
     normalize_merchant,
     reapply_category_rules,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "extract_statement_data",
     "categorize_transactions",
     "categorize_single_transaction",
+    "detect_category_rule_conflicts",
     "normalize_merchant",
     "reapply_category_rules",
     "generate_embeddings_for_transactions",
