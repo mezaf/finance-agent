@@ -16,6 +16,8 @@ Fixed Invariants:
     excluded_from_budget=True (INV-03).
   - Positive credits matching refund/bonification patterns or on TDC receive flow_type='refund'
     (INV-02).
+  - Principal sent to or returned from a broker, fund, or plazo fijo is flow_type='investment_move'
+    in bank and wallet accounts, never spending or income (INT-003 c2).
   - Rows with manual_override == 1 are never overwritten by automated rule evaluation (INV-08).
 """
 
@@ -482,6 +484,8 @@ def categorize_single_transaction(
             rule_flow_type = None
 
     acct_norm = (account_type or "").strip().lower()
+    if rule_flow_type == "investment_move" and acct_norm == "tdc":
+        rule_flow_type = None  # a card charge is not principal leaving a bank account
     is_transfer = (
         rule_flow_type == "transfer"
         or _is_bank_card_payment_debit(
@@ -501,16 +505,16 @@ def categorize_single_transaction(
     if is_transfer:
         flow_type = "transfer"
         excluded_from_budget = True
+    elif rule_flow_type == "investment_move":
+        flow_type = "investment_move"
+        excluded_from_budget = False
     elif amount is not None and float(amount) > 0:
         is_refund = acct_norm == "tdc" or _is_refund_text(raw_desc, norm_merchant)
         if is_refund:
             flow_type = "refund"
             excluded_from_budget = False
         elif acct_norm in BANK_INCOME_ACCOUNT_TYPES:
-            if rule_flow_type == "investment_move":
-                flow_type = "investment_move"
-            else:
-                flow_type = "income"
+            flow_type = "income"
             excluded_from_budget = False
         else:
             flow_type = rule_flow_type if rule_flow_type in db.VALID_FLOW_TYPES else "income"
