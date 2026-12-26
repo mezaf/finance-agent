@@ -1,6 +1,6 @@
 # INT-005: Liquid + Investments − Debt Net Worth & Savings Rate
 
-- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`, `INT-004`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
@@ -75,3 +75,27 @@ Net Worth inherits the paid-card error. Its timeline also subtracts today's card
 | `005-c2-3` | A new statement or payment is loaded for August | June and July timeline values do not change |
 | `005-c2-4` | A loan with no payment history | Past months that include it are marked as estimated |
 | `005-c2-5` | The `INT-008` home-equity scenario | `total` and `liquid` results do not regress |
+
+## Cycle 3 — A House and Its Mortgage Count Together
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-005 c2`, `INT-008 c3`
+- **Invariants**: `INV-01`, `INV-04`, `INV-07`
+- **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+With a house in dollars and a UVA mortgage, the `ARS + USD` view showed a large negative amount in pesos next to the full house in dollars. Months before the house was added counted its mortgage alone.
+
+### Contract
+1. In the `ARS + USD` view, a mortgage linked to a house is valued in the currency of the house, at the latest MEP rate. The page shows the rate and its date. Without a MEP rate it stays in its own currency.
+2. A linked mortgage counts from the first date its house has a value. Loans not linked to a house do not change.
+3. The `USD` and `ARS` views keep their results for the current date.
+4. In the month a mortgaged house is added, the monthly change says that it includes the house and shows no percentage.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `005-c3-1` | House USD `185,000`, mortgage `60,000` UVA at `1,800`, MEP `1,500`, cash ARS `1,000,000` | `ARS + USD` shows ARS `1,000,000` and USD `113,000`; home equity is USD `113,000` |
+| `005-c3-2` | The house has a value only from the last month | Earlier months do not include the mortgage |
+| `005-c3-3` | No MEP rate | The mortgage stays in pesos |
+| `005-c3-4` | The month the house is added | The change is USD `113,000`, without a percentage |

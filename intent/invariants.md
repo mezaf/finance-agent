@@ -9,6 +9,7 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 - Never sum `ARS` and `USD` values into a single scalar without applying an explicit rate from `fx_rates`.
 - When the UI FX conversion toggle is enabled, convert on the fly using the **last available manual FX rate** and clearly display the rate and date applied.
 - **Exception (`INT-003 c6`)**: the monthly Overview converts the dollar purchases of each month at that month's own rate, so past months do not change when a new rate is added. It shows the rate and date used. The rate is the average of the month's exchanges at Balanz, else the last MEP rate entered.
+- **Exception (`INT-005 c3`)**: Net Worth values a mortgage in the currency of the house it is linked to, also without the toggle, and shows the MEP rate and date used.
 
 ### `INV-02` — Refunds Offset Spend
 - Positive credit card or bank refunds/rebates (`flow_type = 'refund'`) must reduce net spend rather than inflate spend totals via `ABS(amount)`.
