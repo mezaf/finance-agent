@@ -35,7 +35,9 @@ def ensure_local_dirs() -> None:
 
 def skipped_note(result: dict) -> str:
     skipped = result.get("transactions_skipped", 0)
-    return f", {skipped} skipped as already stored" if skipped else ""
+    note = f", {skipped} skipped as already stored" if skipped else ""
+    duplicates = (result.get("transfers") or {}).get("duplicates_removed", 0)
+    return note + (f", {duplicates} duplicates of another file removed" if duplicates else "")
 
 
 def process_single_file(service, file_meta: dict) -> None:
