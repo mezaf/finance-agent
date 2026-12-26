@@ -3,7 +3,7 @@
 **Finance Agent** is a local-first, free-first personal finance system for Argentina designed around five user outcomes:
 1. **Load Financial Data** — reliably ingest Argentine bank statements (checking/savings + credit cards), digital wallets, and manual entries without losing or duplicating records.
 2. **Establish & Track a Budget** — anchor the **20/70/10** budget (`70% Needs/Fixed Pays`, `20% Savings & Invest`, `10% Leisure & Others`) to real monthly income across both bank accounts and credit cards.
-3. **Understand Net Worth** — measure **Liquid Assets + Investments − Debt** over time in native currencies (`ARS` / `USD`) with an on-the-fly UI FX conversion toggle.
+3. **Understand Net Worth & Ongoing Investments** — measure **Two-Tier Net Worth** (`Total Wealth` incl. Real Estate & Offshore Retirement vs. `Liquid & Marketable Only`) and ongoing investments (stocks/CEDEARs, bonds/ONs, offshore retirement, house) over time in native currencies (`ARS` / `USD`) with an on-the-fly UI FX conversion toggle.
 4. **Understand Debt** — track credit card balances, active installment plans (`cuotas`), and manually aggregated loans — with first-class **UVA-indexed loan** monitoring (`TNA + UVA indexation`).
 5. **Reduce Money Leakage** — proactively surface hidden subscriptions, price creep, UVA/interest drain, bank/card fees, USD-on-ARS FX tax perceptions, duplicate charges, uncategorized spend, and annualized *gastos hormiga*, backed by free local semantic search (`sqlite-vec`).
 
@@ -32,5 +32,6 @@ No code change is valid unless it maps to an approved intent in `intent/intents/
 | [`INT-005`](intent/intents/INT-005-net-worth-and-savings.md) | Liquid + Investments − Debt Net Worth & Savings Rate | Phase 3 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-006`](intent/intents/INT-006-money-leakage-and-semantic-search.md) | Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`) | Phase 4 | `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-007`](intent/intents/INT-007-dashboard-ux-and-workspace-hygiene.md) | Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene | Phase 4 | `backend-api-engineer`, `ui-ux-expert`, `qa-verifier` | `verified` |
+| [`INT-008`](intent/intents/INT-008-investments-and-wealth-portfolio.md) | Investments & Two-Tier Wealth Portfolio (House, Bonds, Stocks, Offshore Retirement) | Phase 5 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` |
 
 > Status lifecycle: `proposed` → `approved` → `in_progress` → `verified` (only `qa-verifier` evidence can promote an intent to `verified`).

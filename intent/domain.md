@@ -10,7 +10,7 @@ This glossary is the single authoritative definition for financial concepts acro
 |---|---|
 | **Account** | A distinct financial container owned by the user, identified by `(bank, account_type, card_network, name)`. |
 | **`account_type`** | One of: `checking`, `savings`, `wallet` (e.g., Cencopay, Mercado Pago), `tdc` (credit card), `broker` (e.g., Balanz, IOL), `cash`, `crypto`, or `loan`. Legacy statements use `account` for checking/savings until mapped to a specific `account_id`. |
-| **`asset_class`** | Classification for Net Worth: `liquid` (checking, savings, wallet, cash), `investment` (FCI, Plazo Fijo, broker/CEDEARs/stocks/bonds, crypto), or `liability` (credit cards, loans). **Illiquid assets** (property, vehicles) are intentionally excluded from Net Worth. |
+| **`asset_class`** | Classification for `accounts` rows in Net Worth: `liquid` (checking, savings, wallet, cash), `investment` (FCI, Plazo Fijo, broker/CEDEARs/stocks/bonds, crypto), or `liability` (credit cards, loans). Real estate (`real_estate`) and locked retirement plans (`retirement`) are modeled inside the `investments` module (`INT-008`), keeping `accounts.asset_class` strictly `('liquid', 'investment', 'liability')`. |
 
 ---
 
@@ -19,7 +19,7 @@ This glossary is the single authoritative definition for financial concepts acro
 | Concept | Definition |
 |---|---|
 | **Transaction** | An immutable ledger movement (`flow`) with `date`, `close_date` (for credit cards), signed `amount`, native `currency`, raw `description`, `normalized_merchant`, and `flow_type`. |
-| **`flow_type`** | Strictly one of:<br>- `expense`: Outflow that reduces Net Worth.<br>- `income`: Inflow that increases Net Worth (salary, freelance, interest, dividends).<br>- `refund`: Credit offsetting an expense (bonification, chargeback, promo rebate).<br>- `transfer`: Internal movement between owned accounts, including paying a credit card.<br>- `investment_move`: Cash moving between a liquid account and an investment account (neutral to Net Worth). |
+| **`flow_type`** | Strictly one of:<br>- `expense`: Outflow that reduces Net Worth.<br>- `income`: Inflow that increases Net Worth (salary, freelance, interest, dividends).<br>- `refund`: Credit offsetting an expense (bonification, chargeback, promo rebate).<br>- `transfer`: Internal movement between owned accounts, including paying a credit card.<br>- `investment_move`: Cash moving between a liquid account and an investment holding/plan (neutral to Net Worth and excluded from consumption expenses, but credited toward `20% Savings & Invest` in budget progress when confirmed in Triage). |
 | **Sign Convention** | Outflows/charges are **negative** (`< 0`); inflows/refunds/credits are **positive** (`> 0`). Net spend over a scope is `MAX(0, -SUM(amount))` across `flow_type IN ('expense', 'refund')` where `excluded_from_budget = 0`. |
 | **Budget Period (`YYYY-MM`)** | Credit card (`tdc`) movements belong to their statement `close_date` month (`YYYY-MM`), falling back to `date` if absent. Bank account, wallet, and manual cash-flow movements belong to their `date` month. |
 | **Same-Bank TDC Payment Rule** | A credit card is assumed to be paid from the checking/savings account at the **same bank**. Bank-side card-payment debits and card-side `"su pago"` / `"pago tarjeta"` credits are both tagged `flow_type = 'transfer'` and `excluded_from_budget = 1`, preventing double-counting as spend or income. |
@@ -32,7 +32,7 @@ This glossary is the single authoritative definition for financial concepts acro
 
 | Concept | Definition |
 |---|---|
-| **Native Currency Storage** | Transactions, balance snapshots, and upcoming installments are always stored in their **original currency** (`ARS` or `USD`, plus `UVA` for UVA-indexed loan principal). **Never convert currency during ingestion.** |
+| **Native Currency Storage** | Transactions, balance snapshots, investments, and upcoming installments are always stored in their **original currency** (`ARS` or `USD`, plus `UVA` for UVA-indexed loan principal). **Never convert currency during ingestion.** |
 | **Manual `fx_rates`** | User-maintained historical exchange rates (`as_of_date`, `ars_per_usd_mep`, optional `ars_per_usd_official`). Whenever conversion is requested and no exact date/month match exists, use the **last available rate** (`ORDER BY as_of_date DESC LIMIT 1`) and expose that rate + date to the UI. |
 | **UI Dual-Currency + Toggle** | The dashboard displays **both `ARS` and `USD` together** (no forced segregation) and provides a **UI toggle button** to convert values on the fly into a unified currency using the last available manual FX rate. |
 | **Manual `uva_rates`** | User-maintained UVA index values (`as_of_date`, `ars_per_uva`) used to value UVA-indexed loan principal and measure UVA indexation growth over time. |
@@ -49,15 +49,18 @@ This glossary is the single authoritative definition for financial concepts acro
 
 - **Fixed Rule**: Food delivery (`Rappi`, `PedidosYa`, `UberEats`, etc.) is **always** `Food Delivery` (`10% Leisure & Others`).
 - **Budget Target**: Monthly limit per Macro Group and/or Category, measured against monthly Net Income (bank inflows + manual income entries).
+- **Savings & Invest Credit**: `flow_type = 'investment_move'` outflows (confirmed in Triage) and standalone unlinked `investment_events` (`event_type = 'contribution'`, `linked_transaction_id IS NULL`) credit **`20% Savings & Invest`** without inflating consumption expenses (`Net Monthly Expenses`). Linked events never double-count.
 - **Savings Rate**: `(Monthly Net Income − Monthly Net Expenses) / Monthly Net Income`.
 
 ---
 
-## 5. Debt, UVA Loans & Net Worth
+## 5. Debt, UVA Loans, Investments & Two-Tier Net Worth
 
 | Concept | Definition |
 |---|---|
-| **Net Worth** | `Liquid Assets + Investments − Total Debt` as of a snapshot date, viewable in native currency breakdown or unified via the UI FX toggle. |
+| **Two-Tier Net Worth (`INT-008`)** | - **Total Net Worth (`scope='total'`)**: `Liquid Cash + Marketable Investments + Long-Term Locked Retirement + Real Estate − Total Debt`.<br>- **Liquid & Marketable Net Worth (`scope='liquid'`)**: `Liquid Cash + Marketable Investments − Non-Mortgage Debt` (excluding `retirement`, `real_estate`, and any `debts` row linked to an active `real_estate` holding). |
+| **Investment Holding (`INT-008`)** | Tracked wealth holding across `vehicle_type` in `stock`, `bond`, `retirement`, `real_estate`, or `fund_deposit`, tagged by `liquidity_tier` (`market_liquid`, `long_term_locked`, `illiquid_equity`) and `jurisdiction` (`onshore` / `offshore`). Separates Net Contributed `cost_basis` from `current_value` and realized yield (`dividend_coupon`). |
+| **Home Equity Bridge** | A `real_estate` holding linked via `linked_debt_id` to an active loan in `debts` (including UVA-indexed mortgages), computing `Net Home Equity = Property Value − Linked Mortgage` and `LTV %`. |
 | **Balance Snapshot** | A point-in-time `stock` reading (`account_id`, `as_of_date`, `balance`, `currency`, `source: 'statement' | 'manual'`). |
 | **Total Debt** | Sum of: (1) current unpaid credit card statement balances, (2) remaining unbilled credit card installment principal (`upcoming_installments`, latest snapshot per card), and (3) manually aggregated non-card loans (`debts`). |
 | **Active Installment Plan** | A recurring credit card purchase tagged `C.xx/yy`, tracking current installment, remaining installments (`yy - xx`), monthly cuota, payoff month, and cash flow freed once paid off. |
