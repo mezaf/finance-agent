@@ -2618,21 +2618,30 @@ def write_intake_payload(
     file_id: str | None = None,
     db_path: str | None = None,
     close_date: str | None = None,
+    balance_snapshots: list[dict] | None = None,
 ) -> dict:
     """
     Task 4: Database Write.
 
     Atomically persists accounts, categorized transactions, upcoming installments,
-    and vector embeddings inside one SQLite transaction. Uses statement-scoped
-    occurrence indexing so legitimate identical same-day charges both persist
-    while re-ingesting the same statement remains idempotent (INV-06).
+    statement balance snapshots, and vector embeddings inside one SQLite
+    transaction. Uses statement-scoped occurrence indexing so legitimate
+    identical same-day charges both persist while re-ingesting the same
+    statement remains idempotent (INV-06).
     Marks source file as processed only after successful commit.
 
     Returns:
-      { "file": file_name, "bank": bank, "transactions_written": count, "status": "committed" }
+      {
+        "file": file_name,
+        "bank": bank,
+        "transactions_written": count,
+        "balance_snapshots_written": snap_count,
+        "status": "committed",
+      }
     """
     target_file_id = file_id or file_name
     upcoming = upcoming_installments or []
+    snapshots = balance_snapshots or []
 
     with fresh_connection(db_path) as conn:
         init_db(conn)
@@ -2642,6 +2651,7 @@ def write_intake_payload(
                 "file": file_name,
                 "bank": bank,
                 "transactions_written": 0,
+                "balance_snapshots_written": 0,
                 "status": "already_processed",
             }
 
@@ -2676,6 +2686,7 @@ def write_intake_payload(
                         account_type=txn["account_type"],
                         card_network=txn.get("card_network"),
                         currency=txn.get("currency", "ARS"),
+                        name=txn.get("account_name"),
                     )
 
                 txn_close_date = str(txn.get("close_date") or "").strip() or None
@@ -2798,6 +2809,29 @@ def write_intake_payload(
                     ),
                 )
 
+            balance_snapshots_written = 0
+            for snap in snapshots:
+                snap_account_id = snap.get("account_id")
+                if snap_account_id is None:
+                    snap_account_id = get_or_create_account(
+                        conn,
+                        bank=bank,
+                        account_type=snap.get("account_type") or "savings",
+                        card_network=snap.get("card_network"),
+                        currency=snap.get("currency", "ARS"),
+                        name=snap.get("account_name"),
+                    )
+                upsert_balance_snapshot(
+                    conn,
+                    account_id=snap_account_id,
+                    as_of_date=snap["as_of_date"],
+                    balance=snap["balance"],
+                    currency=snap.get("currency", "ARS"),
+                    source=snap.get("source") or "statement",
+                    note=snap.get("note"),
+                )
+                balance_snapshots_written += 1
+
             # Mark source file as processed inside the same transaction
             conn.execute(
                 "INSERT INTO processed_files (file_id, file_name, bank) VALUES (?, ?, ?)",
@@ -2810,6 +2844,7 @@ def write_intake_payload(
                 "file": file_name,
                 "bank": bank,
                 "transactions_written": written_count,
+                "balance_snapshots_written": balance_snapshots_written,
                 "status": "committed",
             }
         except Exception as e:
