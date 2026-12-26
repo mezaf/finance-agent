@@ -85,9 +85,10 @@ async function loadTriageAndRules(options = {}) {
   }
 
   try {
-    const [txRes, rulesRes] = await Promise.all([
+    const [txRes, rulesRes, invRes] = await Promise.all([
       fetch('/api/transactions?uncategorized=true&limit=100'),
-      fetch('/api/category_rules')
+      fetch('/api/category_rules'),
+      fetch('/api/investments?active_only=true')
     ]);
 
     if (rulesRes.ok) {
@@ -104,6 +105,11 @@ async function loadTriageAndRules(options = {}) {
     if (txRes.ok) {
       const txPayload = await txRes.json();
       uncategorizedTransactions = Array.isArray(txPayload) ? txPayload : [];
+    }
+
+    if (invRes && invRes.ok) {
+      const invPayload = await invRes.json();
+      activeInvestmentsList = Array.isArray(invPayload.investments) ? invPayload.investments : [];
     }
 
     updateTriageBadge(uncategorizedTransactions.length);
@@ -171,6 +177,13 @@ function renderTriageList() {
     const currentCategory = tx.category || 'Other/Uncategorized';
     const currentFlow = tx.flow_type || 'expense';
     const currentNotes = tx.notes || '';
+    const txCurr = (tx.currency || 'ARS').toUpperCase();
+    const matchingHoldings = (activeInvestmentsList || []).filter(
+      h => String(h.currency || '').toUpperCase() === txCurr
+    );
+    const invOptions = '<option value="">None — regular entry</option>' + matchingHoldings.map(h =>
+      `<option value="${escapeHtml(h.id)}">${escapeHtml(h.name)} (${escapeHtml(h.currency)})</option>`
+    ).join('');
 
     return `
       <article class="triage-row" data-txn-id="${escapeHtml(txId)}">
@@ -190,7 +203,7 @@ function renderTriageList() {
             </div>
           </div>
         </div>
-        <div class="triage-row-controls">
+        <div class="triage-row-controls triage-row-controls-5col">
           <div class="field-group">
             <label class="field-label" for="triage-cat-${escapeHtml(txId)}">Category</label>
             <select id="triage-cat-${escapeHtml(txId)}" class="form-select triage-category">
@@ -201,6 +214,12 @@ function renderTriageList() {
             <label class="field-label" for="triage-flow-${escapeHtml(txId)}">Flow Type</label>
             <select id="triage-flow-${escapeHtml(txId)}" class="form-select triage-flow-type">
               ${buildFlowTypeOptionsMarkup(currentFlow, false)}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="triage-inv-${escapeHtml(txId)}">Link Investment (20%)</label>
+            <select id="triage-inv-${escapeHtml(txId)}" class="form-select triage-investment-link" onchange="handleTriageInvestmentSelect(${txId}, this.value)">
+              ${invOptions}
             </select>
           </div>
           <div class="field-group">
@@ -217,6 +236,14 @@ function renderTriageList() {
   }).join('');
 }
 
+function handleTriageInvestmentSelect(txnId, val) {
+  if (!val) return;
+  const catSelect = document.getElementById(`triage-cat-${txnId}`);
+  const flowSelect = document.getElementById(`triage-flow-${txnId}`);
+  if (catSelect) catSelect.value = 'Investment';
+  if (flowSelect) flowSelect.value = 'investment_move';
+}
+
 async function saveTriageTransaction(txnId, createRule) {
   const tx = uncategorizedTransactions.find(item => Number(item.id) === Number(txnId));
   const rowEl = document.querySelector(`.triage-row[data-txn-id="${txnId}"]`);
@@ -224,10 +251,12 @@ async function saveTriageTransaction(txnId, createRule) {
 
   const catSelect = rowEl.querySelector('.triage-category');
   const flowSelect = rowEl.querySelector('.triage-flow-type');
+  const invSelect = rowEl.querySelector('.triage-investment-link');
   const notesInput = rowEl.querySelector('.triage-notes');
   const errorEl = document.getElementById(`triage-error-${txnId}`);
   const buttons = rowEl.querySelectorAll('button');
 
+  const selectedInvId = invSelect && invSelect.value ? Number(invSelect.value) : null;
   const category = catSelect ? catSelect.value : tx.category;
   const macroGroup = categoryToMacroMap[category] || tx.macro_group || '10% Leisure & Others';
   const flowType = flowSelect ? flowSelect.value : (tx.flow_type || 'expense');
@@ -241,15 +270,20 @@ async function saveTriageTransaction(txnId, createRule) {
   setAppStatus('loading', createRule ? 'Saving override & rule...' : 'Saving override...');
 
   try {
+    const patchBody = {
+      category: category,
+      macro_group: macroGroup,
+      flow_type: flowType,
+      notes: notes
+    };
+    if (selectedInvId != null && Number.isFinite(selectedInvId)) {
+      patchBody.investment_id = selectedInvId;
+    }
+
     const patchRes = await fetch(`/api/transactions/${txnId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        category: category,
-        macro_group: macroGroup,
-        flow_type: flowType,
-        notes: notes
-      })
+      body: JSON.stringify(patchBody)
     });
     const patchData = await patchRes.json();
     if (!patchRes.ok) {
@@ -328,7 +362,8 @@ async function saveTriageTransaction(txnId, createRule) {
     await Promise.all([
       loadTriageAndRules({ silent: true }),
       fetchAndRenderBudget({ silent: true }),
-      fetchAndRenderLeakage({ silent: true })
+      fetchAndRenderLeakage({ silent: true }),
+      fetchAndRenderInvestments({ silent: true })
     ]);
   } catch (err) {
     if (errorEl && errorEl.isConnected) {

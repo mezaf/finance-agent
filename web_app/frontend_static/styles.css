@@ -2816,3 +2816,30 @@ body {
   flex-wrap: wrap;
 }
 
+
+/* ==========================================================================
+   INT-008: Investments & Two-Tier Wealth Portfolio
+   ========================================================================== */
+.inv-scope-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; background: var(--color-surface, #fff); border: 1px solid var(--color-border, #E2E5E9); border-radius: 10px; }
+.inv-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .inv-two-col { grid-template-columns: 1fr; } }
+.inv-stacked-bar { display: flex; height: 14px; width: 100%; border-radius: 999px; overflow: hidden; background: #E2E5E9; }
+.inv-stacked-bar-thin { height: 10px; }
+.inv-alloc-breakdown { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.inv-alloc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; }
+.inv-alloc-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.inv-alloc-vals { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.inv-jurisdiction-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--color-bg, #F5F6F8); display: flex; flex-direction: column; gap: 6px; }
+.inv-jurisdiction-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.inv-progress-track { height: 6px; width: 100%; margin-top: 8px; border-radius: 999px; background: #E2E5E9; overflow: hidden; }
+.inv-progress-fill { height: 100%; width: 0; border-radius: 999px; background: #2F6B4F; transition: width 0.3s ease; }
+.inv-exposure-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.inv-plans-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.inv-plan-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--color-border, #E2E5E9); border-radius: 8px; font-size: 12px; }
+.inv-filter-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.inv-vehicle-selector { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.inv-equity-bridge { font-size: 11px; font-variant-numeric: tabular-nums; }
+.inv-checkin-rows { max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; border: 1px solid var(--color-border, #E2E5E9); border-radius: 8px; margin: 10px 0; }
+.inv-checkin-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--color-bg, #F5F6F8); }
+.inv-checkin-row:last-child { border-bottom: none; }
+@media (max-width: 640px) { .inv-checkin-row { grid-template-columns: 1fr; } }
