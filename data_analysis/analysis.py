@@ -1007,54 +1007,69 @@ def get_budget_status(
         if existing is None or (row["month"] == target_month and existing["month"] != target_month):
             effective_targets[key] = row
 
-    # Actual unified net spend + Triage-confirmed investment_move outflows by (macro_group, currency)
-    macro_rows = conn.execute(
-        f"""
-        SELECT COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
-               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-               MAX(0.0, ROUND(-SUM(amount), 2)) AS actual
-        FROM transactions
-        WHERE excluded_from_budget = 0
-          AND COALESCE(category, '') != 'Payment'
-          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
-          AND {BUDGET_MONTH_EXPR} = ?
-        GROUP BY macro_group, currency
-        """,
-        (target_month,),
-    ).fetchall()
-    macro_actuals: dict[tuple[str, str], float] = {}
-    for r in macro_rows:
-        val = float(r["actual"] or 0.0)
-        if val > 0.0:
-            key = (r["macro_group"], r["currency"])
-            macro_actuals[key] = round(macro_actuals.get(key, 0.0) + val, 2)
+    # Net actuals by (category, macro_group, currency): spending net of refunds, plus
+    # investment contributions minus redemptions. Investment moves always belong to the
+    # savings group. Savings amounts keep their sign until the end so that redemptions can
+    # offset contributions; every reported actual is clamped at 0.
+    savings_macro = "20% Savings & Invest"
+    net_rows = [
+        (r["category"], r["macro_group"], r["currency"], float(r["net"] or 0.0))
+        for r in conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
+                   CASE WHEN flow_type = 'investment_move' THEN '{savings_macro}'
+                        ELSE COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others')
+                   END AS macro_group,
+                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   ROUND(-SUM(amount), 2) AS net
+            FROM transactions
+            WHERE excluded_from_budget = 0
+              AND COALESCE(category, '') != 'Payment'
+              AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
+              AND {BUDGET_MONTH_EXPR} = ?
+            GROUP BY 1, 2, 3
+            """,
+            (target_month,),
+        )
+    ]
 
-    # Actual unified net spend + Triage-confirmed investment_move outflows by (category, macro_group, currency)
-    cat_rows = conn.execute(
-        f"""
-        SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
-               COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
-               UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-               MAX(0.0, ROUND(-SUM(amount), 2)) AS actual
-        FROM transactions
-        WHERE excluded_from_budget = 0
-          AND COALESCE(category, '') != 'Payment'
-          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
-          AND {BUDGET_MONTH_EXPR} = ?
-        GROUP BY category, macro_group, currency
-        """,
-        (target_month,),
-    ).fetchall()
+    # Standalone investment events (INT-008: events linked to a bank row never count twice)
+    try:
+        net_rows.extend(
+            ("Investment", savings_macro, r["currency"], float(r["net"] or 0.0))
+            for r in conn.execute(
+                """
+                SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                       ROUND(SUM(CASE event_type WHEN 'contribution' THEN amount ELSE -amount END), 2) AS net
+                FROM investment_events
+                WHERE event_type IN ('contribution', 'withdrawal')
+                  AND linked_transaction_id IS NULL
+                  AND strftime('%Y-%m', event_date) = ?
+                GROUP BY 1
+                """,
+                (target_month,),
+            )
+        )
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    macro_actuals: dict[tuple[str, str], float] = {}
+    cat_macro_net: dict[tuple[str, str, str], float] = {}
+    for cat, macro, curr, net in net_rows:
+        macro_actuals[(macro, curr)] = round(macro_actuals.get((macro, curr), 0.0) + net, 2)
+        key = (cat, macro, curr)
+        cat_macro_net[key] = round(cat_macro_net.get(key, 0.0) + net, 2)
+    macro_actuals = {
+        key: val for key, val in macro_actuals.items() if val > 0.0 or key[0] == savings_macro
+    }
+
     cat_actuals: dict[tuple[str, str], float] = {}
     cat_macro_best: dict[tuple[str, str], tuple[float, str]] = {}
     cat_macro_any: dict[str, tuple[float, str]] = {}
-    for r in cat_rows:
-        val = float(r["actual"] or 0.0)
-        if val <= 0.0:
+    for (cat, macro, curr), val in cat_macro_net.items():
+        if val <= 0.0 and macro != savings_macro:
             continue
-        cat = r["category"]
-        macro = r["macro_group"]
-        curr = r["currency"]
         cat_actuals[(cat, curr)] = round(cat_actuals.get((cat, curr), 0.0) + val, 2)
         prev = cat_macro_best.get((cat, curr))
         if prev is None or val > prev[0]:
@@ -1062,47 +1077,6 @@ def get_budget_status(
         prev_any = cat_macro_any.get(cat)
         if prev_any is None or val > prev_any[0]:
             cat_macro_any[cat] = (val, macro)
-
-    # Standalone unlinked investment contributions (INT-008: linked events never double-count)
-    try:
-        standalone_inv_rows = conn.execute(
-            """
-            SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-                   ROUND(SUM(amount), 2) AS total
-            FROM investment_events
-            WHERE event_type = 'contribution'
-              AND linked_transaction_id IS NULL
-              AND strftime('%Y-%m', event_date) = ?
-            GROUP BY UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
-            """,
-            (target_month,),
-        ).fetchall()
-        for r in standalone_inv_rows:
-            val = float(r["total"] or 0.0)
-            if val <= 0.0:
-                continue
-            curr = r["currency"]
-            macro_actuals[("20% Savings & Invest", curr)] = round(
-                macro_actuals.get(("20% Savings & Invest", curr), 0.0) + val, 2
-            )
-            cat_actuals[("Investment", curr)] = round(
-                cat_actuals.get(("Investment", curr), 0.0) + val, 2
-            )
-            prev_best = cat_macro_best.get(("Investment", curr))
-            if prev_best is None or val >= prev_best[0]:
-                cat_macro_best[("Investment", curr)] = (
-                    cat_actuals[("Investment", curr)],
-                    "20% Savings & Invest",
-                )
-            prev_any = cat_macro_any.get("Investment")
-            if prev_any is None or val >= prev_any[0]:
-                cat_macro_any["Investment"] = (
-                    cat_actuals[("Investment", curr)],
-                    "20% Savings & Invest",
-                )
-    except sqlite3.OperationalError as exc:
-        if "no such table" not in str(exc).lower():
-            raise
 
     macro_results: list[dict[str, Any]] = []
     category_results: list[dict[str, Any]] = []
@@ -1116,7 +1090,7 @@ def get_budget_status(
             for (m_name, curr), val in macro_actuals.items():
                 if m_name == macro_name:
                     actual_converted += convert_amount(val, curr, target_currency, rate)
-            actual_val = round(actual_converted, 2)
+            actual_val = max(0.0, round(actual_converted, 2))
 
             matching_targets = [
                 row
@@ -1195,7 +1169,7 @@ def get_budget_status(
                 for (c_name, curr), val in cat_actuals.items()
                 if c_name == cat
             )
-            actual_val = round(actual_converted, 2)
+            actual_val = max(0.0, round(actual_converted, 2))
             matching_targets = [
                 row
                 for (s_type, s_name, _curr), row in effective_targets.items()
@@ -1271,7 +1245,7 @@ def get_budget_status(
         for curr in active_currencies:
             curr_income = float(cf_by_curr.get(curr, {}).get("income", 0.0))
             for macro_name, share_pct in CANONICAL_MACRO_GROUPS:
-                actual_val = round(macro_actuals.get((macro_name, curr), 0.0), 2)
+                actual_val = max(0.0, round(macro_actuals.get((macro_name, curr), 0.0), 2))
                 explicit = effective_targets.get(("macro_group", macro_name, curr))
                 if explicit is not None:
                     target_val = round(float(explicit["target_amount"]), 2)
@@ -1315,7 +1289,7 @@ def get_budget_status(
             if s_type == "category"
         }
         for cat, curr in cat_curr_pairs:
-            actual_val = round(cat_actuals.get((cat, curr), 0.0), 2)
+            actual_val = max(0.0, round(cat_actuals.get((cat, curr), 0.0), 2))
             explicit = effective_targets.get(("category", cat, curr))
             if explicit is not None:
                 target_val = round(float(explicit["target_amount"]), 2)
