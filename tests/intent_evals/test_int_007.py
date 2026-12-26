@@ -380,7 +380,7 @@ class TestModularFrontendAssetsAndPlotlyReact(unittest.TestCase, _IsolatedWebMix
         html = bundle["html"]
         all_js = bundle["all_js"]
 
-        # All 7 modular JS files present and validated with node --check
+        # All 8 modular JS files present and validated with node --check
         js_names = sorted(p.name for p in bundle["js_files"].keys())
         self.assertEqual(
             js_names,
@@ -389,12 +389,13 @@ class TestModularFrontendAssetsAndPlotlyReact(unittest.TestCase, _IsolatedWebMix
                 "assistant.js",
                 "charts.js",
                 "debt_networth.js",
+                "investments.js",
                 "leakage.js",
                 "state.js",
                 "triage.js",
             ],
         )
-        self.assertGreaterEqual(js_checked, 7)
+        self.assertGreaterEqual(js_checked, 8)
 
         # Served via Flask test_client with HTTP 200
         for route in ("/", "/styles.css", *(f"/js/{name}" for name in js_names)):
