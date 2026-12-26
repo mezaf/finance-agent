@@ -52,7 +52,7 @@ UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 PROCESSED_FOLDER.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_OVERRIDE_FIELDS = frozenset(
-    {"category", "macro_group", "flow_type", "excluded_from_budget", "notes"}
+    {"category", "macro_group", "flow_type", "excluded_from_budget", "notes", "investment_id"}
 )
 ALLOWED_PDF_MIMETYPES = frozenset(
     {"application/pdf", "application/x-pdf", "application/octet-stream", ""}
@@ -445,10 +445,12 @@ def override_transaction(
     payload: dict,
     *,
     db_path: str | None = None,
-) -> dict | None:
+    include_link: bool = False,
+) -> dict | tuple[dict | None, dict | None] | None:
     """
-    Manually override editable classification fields on a transaction (sets manual_override=1)
-    and recompute its local 384-dim semantic embedding atomically (INV-08, INV-09).
+    Manually override editable classification fields on a transaction (sets manual_override=1),
+    recompute its local 384-dim semantic embedding atomically (INV-08, INV-09), and optionally
+    link/unlink the transaction to an investment holding in the same SQLite transaction (INT-008).
     """
     if not isinstance(payload, dict) or not payload:
         raise ValueError("Payload must be a non-empty JSON object.")
@@ -464,6 +466,17 @@ def override_transaction(
     flow_type: str | None = None
     excluded_from_budget: bool | None = None
     notes: str | None = None
+    has_investment_id = "investment_id" in payload
+    investment_id: int | None = None
+
+    if has_investment_id:
+        raw_inv = payload["investment_id"]
+        if raw_inv is None:
+            investment_id = None
+        elif isinstance(raw_inv, bool) or not isinstance(raw_inv, int) or raw_inv <= 0:
+            raise ValueError("investment_id must be a positive integer or null.")
+        else:
+            investment_id = raw_inv
 
     if "category" in payload and payload["category"] is not None:
         if not isinstance(payload["category"], str) or not payload["category"].strip():
@@ -474,14 +487,6 @@ def override_transaction(
         if not isinstance(payload["macro_group"], str) or not payload["macro_group"].strip():
             raise ValueError("macro_group must be a non-empty string.")
         macro_group = payload["macro_group"].strip()
-
-    if category is not None and macro_group is None:
-        derived_macro = CATEGORY_TO_MACRO_GROUP.get(category)
-        if derived_macro is None:
-            raise ValueError(
-                f"Unknown category '{category}'. Provide an explicit macro_group or use a known category."
-            )
-        macro_group = derived_macro
 
     if "flow_type" in payload and payload["flow_type"] is not None:
         if not isinstance(payload["flow_type"], str) or not payload["flow_type"].strip():
@@ -496,6 +501,24 @@ def override_transaction(
         excluded_from_budget = _parse_bool_flag(
             payload["excluded_from_budget"], "excluded_from_budget"
         )
+
+    if has_investment_id and investment_id is not None:
+        if flow_type is None:
+            flow_type = "investment_move"
+        if category is None or category == "Other/Uncategorized":
+            category = "Investment"
+        if macro_group is None and category == "Investment":
+            macro_group = MACRO_GROUP_SAVINGS
+        if excluded_from_budget is None:
+            excluded_from_budget = False
+
+    if category is not None and macro_group is None:
+        derived_macro = CATEGORY_TO_MACRO_GROUP.get(category)
+        if derived_macro is None:
+            raise ValueError(
+                f"Unknown category '{category}'. Provide an explicit macro_group or use a known category."
+            )
+        macro_group = derived_macro
 
     if flow_type == "transfer" and excluded_from_budget is False:
         raise ValueError("Transfers must have excluded_from_budget=True (INV-03).")
@@ -514,6 +537,7 @@ def override_transaction(
         and flow_type is None
         and excluded_from_budget is None
         and notes is None
+        and not has_investment_id
     ):
         raise ValueError("At least one editable field value must be provided.")
 
@@ -521,7 +545,7 @@ def override_transaction(
         db.init_db(conn)
         existing = db.get_transaction_by_id(conn, txn_id)
         if existing is None:
-            return None
+            return (None, None) if include_link else None
 
         merged_txn = dict(existing)
         if category is not None:
@@ -536,16 +560,35 @@ def override_transaction(
             merged_txn["notes"] = notes
 
         embedding = encode_transaction(merged_txn)
-        return db.update_transaction_override(
-            conn,
-            txn_id,
-            category=category,
-            macro_group=macro_group,
-            flow_type=flow_type,
-            excluded_from_budget=excluded_from_budget,
-            notes=notes,
-            embedding=embedding,
-        )
+
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            updated = db.update_transaction_override(
+                conn,
+                txn_id,
+                category=category,
+                macro_group=macro_group,
+                flow_type=flow_type,
+                excluded_from_budget=excluded_from_budget,
+                notes=notes,
+                embedding=embedding,
+            )
+            linked_event = (
+                db.link_transaction_to_investment(
+                    conn,
+                    txn_id=txn_id,
+                    investment_id=investment_id,
+                    note=notes,
+                )
+                if has_investment_id
+                else None
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+
+        return (updated, linked_event) if include_link else updated
 
 
 def get_category_rules(
@@ -1410,15 +1453,22 @@ def create_debt_payment_entry(
 def get_net_worth_data(
     as_of_date: str | None = None,
     convert_to: str | None = None,
+    scope: str = "total",
     *,
     db_path: str | None = None,
 ) -> dict:
     from data_analysis import get_net_worth
 
     clean_date = _blank_to_none(as_of_date)
+    clean_scope = scope.strip().lower() if isinstance(scope, str) else scope
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
-        return get_net_worth(conn, as_of_date=clean_date, convert_to=convert_to)
+        return get_net_worth(
+            conn,
+            as_of_date=clean_date,
+            convert_to=convert_to,
+            scope=clean_scope or "total",
+        )
 
 
 def get_accounts_list(
@@ -1784,6 +1834,324 @@ def suggest_transaction_category(
         if db.get_transaction_by_id(conn, txn_id) is None:
             raise LookupError(f"Transaction {txn_id} not found")
         return suggest_category_for_transaction(conn, txn_id)
+
+
+_INVESTMENT_NULLABLE_FIELDS = frozenset({
+    "liquidity_tier",
+    "account_id",
+    "ticker",
+    "custodian",
+    "quantity",
+    "coupon_rate_pct",
+    "coupon_frequency",
+    "maturity_date",
+    "next_payout_date",
+    "recurring_target_amount",
+    "recurring_frequency",
+    "unlock_date",
+    "annual_fee_pct",
+    "linked_debt_id",
+    "as_of_date",
+    "notes",
+})
+
+
+def _parse_optional_positive_int(value: object, field_name: str) -> int | None:
+    parsed = _parse_optional_int(value, field_name)
+    if parsed is None:
+        return None
+    if parsed <= 0:
+        raise ValueError(f"{field_name} must be a positive integer.")
+    return parsed
+
+
+def get_investments_list(
+    *,
+    active_only: bool = True,
+    vehicle_type: str | None = None,
+    liquidity_tier: str | None = None,
+    db_path: str | None = None,
+) -> dict:
+    clean_vehicle = _blank_to_none(vehicle_type)
+    clean_tier = _blank_to_none(liquidity_tier)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        investments = db.list_investments(
+            conn,
+            active_only=bool(active_only),
+            vehicle_type=clean_vehicle,
+            liquidity_tier=clean_tier,
+        )
+    return {"investments": investments}
+
+
+def create_investment_entry(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name is required.")
+
+    vehicle_type = payload.get("vehicle_type")
+    if not isinstance(vehicle_type, str) or not vehicle_type.strip():
+        raise ValueError("vehicle_type is required.")
+
+    currency = _blank_to_none(payload.get("currency")) or "USD"
+    liquidity_tier = _blank_to_none(payload.get("liquidity_tier"))
+    jurisdiction = _blank_to_none(payload.get("jurisdiction")) or "onshore"
+    account_id = _parse_optional_positive_int(payload.get("account_id"), "account_id")
+    ticker = _blank_to_none(payload.get("ticker"))
+    custodian = _blank_to_none(payload.get("custodian"))
+    quantity = _blank_to_none(payload.get("quantity"))
+
+    cost_basis = _blank_to_none(payload.get("cost_basis"))
+    if cost_basis is None:
+        cost_basis = 0.0
+    current_value = _blank_to_none(payload.get("current_value"))
+    if current_value is None:
+        current_value = 0.0
+
+    coupon_rate_pct = _blank_to_none(payload.get("coupon_rate_pct"))
+    coupon_frequency = _blank_to_none(payload.get("coupon_frequency"))
+    maturity_date = _blank_to_none(payload.get("maturity_date"))
+    next_payout_date = _blank_to_none(payload.get("next_payout_date"))
+    recurring_target_amount = _blank_to_none(payload.get("recurring_target_amount"))
+    recurring_frequency = _blank_to_none(payload.get("recurring_frequency"))
+    unlock_date = _blank_to_none(payload.get("unlock_date"))
+    annual_fee_pct = _blank_to_none(payload.get("annual_fee_pct"))
+    linked_debt_id = _parse_optional_positive_int(
+        payload.get("linked_debt_id"), "linked_debt_id"
+    )
+    as_of_date = _blank_to_none(payload.get("as_of_date"))
+    notes = _blank_to_none(payload.get("notes"))
+    if notes is not None and not isinstance(notes, str):
+        raise ValueError("notes must be a string or null.")
+
+    raw_active = payload.get("is_active", True)
+    is_active = (
+        True
+        if raw_active is None
+        else _parse_bool_flag(raw_active, "is_active")
+    )
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        saved = db.create_investment(
+            conn,
+            name=name,
+            vehicle_type=vehicle_type,
+            currency=currency,
+            liquidity_tier=liquidity_tier,
+            jurisdiction=jurisdiction,
+            account_id=account_id,
+            ticker=ticker,
+            custodian=custodian,
+            quantity=quantity,
+            cost_basis=cost_basis,
+            current_value=current_value,
+            coupon_rate_pct=coupon_rate_pct,
+            coupon_frequency=coupon_frequency,
+            maturity_date=maturity_date,
+            next_payout_date=next_payout_date,
+            recurring_target_amount=recurring_target_amount,
+            recurring_frequency=recurring_frequency,
+            unlock_date=unlock_date,
+            annual_fee_pct=annual_fee_pct,
+            linked_debt_id=linked_debt_id,
+            as_of_date=as_of_date,
+            notes=notes,
+            is_active=is_active,
+        )
+    return {"investment": saved}
+
+
+def update_investment_entry(
+    investment_id: int,
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict | None:
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("Payload must be a non-empty JSON object.")
+
+    fields: dict = {}
+    for key, val in payload.items():
+        if key in _INVESTMENT_NULLABLE_FIELDS:
+            val = _blank_to_none(val)
+        if key in ("account_id", "linked_debt_id"):
+            val = _parse_optional_positive_int(val, key)
+        elif key == "is_active":
+            val = _parse_bool_flag(val, "is_active")
+        elif key == "notes" and val is not None and not isinstance(val, str):
+            raise ValueError("notes must be a string or null.")
+        fields[key] = val
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        updated = db.update_investment(conn, investment_id, **fields)
+        if updated is None:
+            return None
+        return {"investment": updated}
+
+
+def remove_investment_entry(
+    investment_id: int,
+    *,
+    db_path: str | None = None,
+) -> bool:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.delete_investment(conn, investment_id)
+
+
+def get_investments_summary_data(
+    *,
+    month: str | None = None,
+    convert_to: str | None = None,
+    scope: str = "total",
+    db_path: str | None = None,
+) -> dict:
+    from data_analysis.analysis import get_investment_portfolio_summary
+
+    clean_month = _blank_to_none(month)
+    clean_scope = scope.strip().lower() if isinstance(scope, str) else scope
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_investment_portfolio_summary(
+            conn,
+            month=clean_month,
+            convert_to=convert_to,
+            scope=clean_scope or "total",
+        )
+
+
+def get_investment_events(
+    *,
+    investment_id: int | None = None,
+    event_type: str | None = None,
+    month: str | None = None,
+    limit: int = 100,
+    db_path: str | None = None,
+) -> dict:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 500:
+        raise ValueError("limit must be an integer between 1 and 500.")
+    clean_event_type = _blank_to_none(event_type)
+    clean_month = _blank_to_none(month)
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        events = db.list_investment_events(
+            conn,
+            investment_id=investment_id,
+            event_type=clean_event_type,
+            month=clean_month,
+            limit=limit,
+        )
+    return {"events": events}
+
+
+def create_investment_event_entry(
+    investment_id: int,
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    event_date = _blank_to_none(payload.get("event_date"))
+    if event_date is None:
+        raise ValueError("event_date is required.")
+
+    event_type = _blank_to_none(payload.get("event_type"))
+    if event_type is None:
+        raise ValueError("event_type is required.")
+
+    amount = _blank_to_none(payload.get("amount"))
+    currency = _blank_to_none(payload.get("currency"))
+    quantity_delta = _blank_to_none(payload.get("quantity_delta"))
+    unit_price = _blank_to_none(payload.get("unit_price"))
+    note = _blank_to_none(payload.get("note"))
+    if note is not None and not isinstance(note, str):
+        raise ValueError("note must be a string or null.")
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        ev = db.record_investment_event(
+            conn,
+            investment_id=investment_id,
+            event_date=event_date,
+            event_type=event_type,
+            amount=amount,
+            currency=currency,
+            quantity_delta=quantity_delta,
+            unit_price=unit_price,
+            note=note,
+        )
+        holding = db.get_investment_by_id(conn, investment_id)
+    return {
+        "event": ev,
+        "investment": holding,
+    }
+
+
+def remove_investment_event(
+    event_id: int,
+    *,
+    db_path: str | None = None,
+) -> bool:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return db.delete_investment_event(conn, event_id)
+
+
+def checkin_investment_valuations(
+    payload: dict,
+    *,
+    db_path: str | None = None,
+) -> dict:
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object.")
+
+    as_of_date = _blank_to_none(payload.get("as_of_date"))
+    if as_of_date is None:
+        raise ValueError("as_of_date is required.")
+
+    raw_valuations = payload.get("valuations")
+    if not isinstance(raw_valuations, list) or not raw_valuations:
+        raise ValueError("valuations must be a non-empty list.")
+
+    normalized: list[dict] = []
+    for idx, item in enumerate(raw_valuations):
+        if not isinstance(item, dict):
+            raise ValueError(f"valuations[{idx}] must be a JSON object.")
+        inv_id = _parse_optional_positive_int(
+            item.get("investment_id"), f"valuations[{idx}].investment_id"
+        )
+        if inv_id is None:
+            raise ValueError(f"valuations[{idx}].investment_id is required.")
+        note = _blank_to_none(item.get("note"))
+        if note is not None and not isinstance(note, str):
+            raise ValueError(f"valuations[{idx}].note must be a string or null.")
+        normalized.append({
+            "investment_id": inv_id,
+            "current_value": _blank_to_none(item.get("current_value")),
+            "unit_price": _blank_to_none(item.get("unit_price")),
+            "note": note,
+        })
+
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        saved = db.batch_checkin_investment_valuations(
+            conn,
+            as_of_date=as_of_date,
+            valuations=normalized,
+        )
+    return {"valuations": saved}
 
 
 def get_analysis_data(
