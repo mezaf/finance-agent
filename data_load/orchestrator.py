@@ -20,9 +20,16 @@ from data_load.bank import identify_bank
 from data_load.extractor import extract_statement_data
 from data_load.categorize import categorize_transactions
 from data_load.embeddings import generate_embeddings_for_transactions
+from data_load.duplicates import clean_duplicates
 from data_load.transfers import reconcile_transfers
 from db import db
 from db.db import write_intake_payload
+
+
+def _after_persist(conn) -> dict:
+    """Runs before commit: duplicates go first, so transfers pair only with real movements."""
+    removed = clean_duplicates(conn)
+    return {**reconcile_transfers(conn), "duplicates_removed": removed}
 
 
 class IntakeOrchestrator:
@@ -70,7 +77,7 @@ class IntakeOrchestrator:
             "transactions": task3_output,
             "upcoming_installments": upcoming_installments,
             "file_id": file_id or target_filename,
-            "on_persisted": reconcile_transfers,
+            "on_persisted": _after_persist,
         }
         if reprocess:
             write_kwargs["reprocess"] = True

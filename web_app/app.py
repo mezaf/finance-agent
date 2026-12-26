@@ -46,6 +46,10 @@ if __package__:
         get_analysis_data,
         get_balance_snapshots,
         get_budget_overview,
+    get_duplicates,
+    remove_all_duplicates,
+    resolve_duplicate,
+    restore_duplicate,
     get_month_overview_data,
         get_budget_targets,
         get_category_rules,
@@ -122,6 +126,10 @@ else:
         get_analysis_data,
         get_balance_snapshots,
         get_budget_overview,
+    get_duplicates,
+    remove_all_duplicates,
+    resolve_duplicate,
+    restore_duplicate,
     get_month_overview_data,
         get_budget_targets,
         get_category_rules,
@@ -562,6 +570,39 @@ def reprocess_statement_route(file_id):
     except Exception as exc:
         logger.exception(f"Exception reprocessing statement {file_id}: {exc}")
         return jsonify({"error": f"Failed to reprocess statement: {str(exc)}"}), 500
+
+
+def _duplicates_response(action):
+    try:
+        return jsonify(action()), 200
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception handling duplicates: {exc}")
+        return jsonify({"error": f"Failed to update duplicates: {str(exc)}"}), 500
+
+
+@app.route("/api/duplicates", methods=["GET"])
+def list_duplicates_route():
+    return _duplicates_response(get_duplicates)
+
+
+@app.route("/api/duplicates/clean", methods=["POST"])
+def clean_duplicates_route():
+    return _duplicates_response(remove_all_duplicates)
+
+
+@app.route("/api/duplicates/resolve", methods=["POST"])
+def resolve_duplicate_route():
+    payload = request.get_json(silent=True) or {}
+    return _duplicates_response(lambda: resolve_duplicate(payload))
+
+
+@app.route("/api/duplicates/<int:removal_id>/restore", methods=["POST"])
+def restore_duplicate_route(removal_id):
+    return _duplicates_response(lambda: restore_duplicate(removal_id))
 
 
 @app.route("/api/owner_identities", methods=["GET"])

@@ -1,6 +1,6 @@
 # INT-001: Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules
 
-- **Status**: `in_progress` (reopened for `c4`, `c5`, and `c6`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c4` to `c7`; earlier cycles remain `verified`)
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
@@ -143,3 +143,35 @@ BBVA words every outgoing transfer alike, so a text rule cannot tell a transfer 
 | `001-c6-2` | Two transfers with the same date and amount but different recipients | Neither gets an ID |
 | `001-c6-3` | A `Transfer` rule for one tax ID, then next month's statement | The transfer to that ID is excluded; a transfer to another ID stays in Triage |
 | `001-c6-4` | A row stored before `v11` | Reprocessing adds its ID; classification, overrides, and row count are unchanged |
+
+---
+
+## Cycle 7 — Duplicate Card Movements
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+Card PDFs are read by a model. Two files with the same bill can produce slightly different wording, closing dates, or card networks, so the exact key stores the movements twice.
+
+### Contract
+1. **Definition**: a duplicate is the same bank, card, date, currency, and amount, stored from different files. Movements inside one file are never compared with each other.
+2. **Certain**: a card payment that appears in two files of the same card network, or a movement with similar wording in two copies of one bill. Two files are copies when their closing dates are at most 10 days apart and at least 80% of the smaller one is in the other.
+3. **Unclear**: other matches are listed for the user, who removes one or keeps both. Nothing is removed automatically.
+4. **Installments**: installments with different numbers are never duplicates, even with equal date and amount.
+5. **Automatic**: certain duplicates are removed after every load, in the same transaction. The user can also run it for stored data.
+6. **What stays**: the copy with a known card network, then the oldest. It inherits the user's classification, notes, and investment link. If both copies have different manual changes, the pair is unclear.
+7. **Reversible**: removed rows are archived and can be restored. Restored or kept pairs are not flagged again.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `001-c7-1` | One bill loaded from two files with different wording, network, or a closing date one day apart | Each movement is stored once and the removals are reported |
+| `001-c7-2` | `SU PAGO` with equal date and amount in two consecutive bills of a card | One stays |
+| `001-c7-3` | Two equal purchases on one day in one file, loaded from two files | Two stay |
+| `001-c7-4` | Installments `03/12` and `04/12` in consecutive bills | Both stay, unflagged |
+| `001-c7-5` | Equal date and amount on Visa and Mastercard, or in different banks | Both stay, unflagged |
+| `001-c7-6` | One matching purchase in two otherwise different bills | It is listed, not removed |
+| `001-c7-7` | The removed copy had a manual category | The kept copy has it |
+| `001-c7-8` | A removed movement is restored | It returns and later loads do not remove it |
