@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -71,3 +71,38 @@ Broker and fund subscriptions are stored as `expense`, and redemptions as `incom
 | `003-c2-6` | That row is linked to a holding | The savings credit is unchanged |
 | `003-c2-7` | An existing database has one edited rule and one overridden transaction | Both survive migration and re-evaluation unchanged |
 | `003-c2-8` | The same scenario in ARS and USD | Native totals stay separate; converted totals show the rate and date used |
+
+---
+
+## Cycle 3 — One Month at a Glance
+
+- **Cycle status**: `in_progress` (approved by the user; implemented; pending independent verification)
+- **Depends On**: `INT-001 c4`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`, `INV-08`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+The landing page does not answer how much came in and how much was spent. It can open on a month without a salary, keeps dollar income apart from peso spending, and counts savings charged to a card as spending.
+
+### Contract
+1. **One equation, in pesos**: received − spent − set aside = left over, for one month at a time.
+2. **Received**: all income of the month. Dollars use the last MEP rate entered for that month; if there is none, the closest earlier rate, else the first later one. The rate and its date are shown.
+3. **Spent**: `House Loan` payments plus credit card bills, without the savings charged to those cards.
+4. **Set aside**: card charges in the `20% Savings & Invest` group.
+5. **Card bills count in the month they are paid**: the user is paid on the first business day, and that salary pays the bills. The bank payment gives the amount; the statement closed up to 35 days earlier gives the detail. While the payment is not loaded, the statement total counts in the month of its usual due date (closing date plus 10 days) and is labelled.
+6. **Nothing hidden (`INV-05`)**: other bank expenses, such as debit card and fees, do not count by the user's decision; the page shows their total. Differences between payment and statement, missing statements, and movements without a category are shown.
+7. **Opening month**: the latest one with both income and card bills.
+8. **Budget tab**: 20/70/10, targets, and charts move there unchanged. Its card spending still uses the statement closing month.
+9. **Rules (`INV-08`)**: default rules for the house loan, retirement and life insurance, and car plan are added to existing databases. Stored rows change only when the user re-evaluates them.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c3-1` | ARS salary `3,500,000`; USD salary `4,600` at `1,450`; loan `900,000`; card bill `3,300,000` including savings charges of `950,000` | Received `10,170,000`; spent `3,250,000`; set aside `950,000`; left over `5,970,000` |
+| `003-c3-2` | A statement closed in October and paid in November | It counts only in November, once |
+| `003-c3-3` | Only the bank payment, or only the card statement, is loaded | The bill still counts once, labelled |
+| `003-c3-4` | Two cards at one bank, paid separately | Each payment uses its own statement |
+| `003-c3-5` | A debit card purchase | It is not in spent; it is in the "Not included" total |
+| `003-c3-6` | A new MEP rate is added for a later month | Earlier months do not change |
+| `003-c3-7` | The newest data is a card bill for a month without a salary | The page opens on the previous complete month |
+| `003-c3-8` | USD income and no MEP rate | The page says dollar amounts are missing |
