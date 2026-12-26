@@ -1,6 +1,6 @@
 # INT-001: Intake, Same-Bank TDC Transfers, Merchant Normalization & Editable Rules
 
-- **Status**: `in_progress` (reopened for `c4` and `c5`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c4`, `c5`, and `c6`; earlier cycles remain `verified`)
 - **Phase**: Phase 1 — Trustworthy Foundation
 - **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`, `INV-09`, `INV-10`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `backend-api-engineer`, `ui-ux-expert`
@@ -117,3 +117,29 @@ Triage should help find where the money goes, but transfers in and out are mixed
 | `001-c5-4` | `Transfer` is combined with the `expense` flow type | It is rejected with an explanation |
 | `001-c5-5` | A `Salary` rule for an employer that pays by transfer | Every payment is income in `Salary`, and none is in Triage |
 | `001-c5-6` | A transfer row changes from `Transfer` to `Housing/Rent` | It counts as spending again |
+
+---
+
+## Cycle 6 — Recognize Transfers by Recipient
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-03`, `INV-05`, `INV-06`, `INV-08`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `ui-ux-expert`
+
+### Problem
+BBVA words every outgoing transfer alike, so a text rule cannot tell a transfer to the user's own broker account from a payment to someone else. The recipient's tax ID is printed only in the `Transferencias` annex, which intake skipped.
+
+### Contract
+1. **Tax ID from the annex**: BBVA intake stores the other party's tax ID in `transactions.counterparty_id` (schema `v11`). The annex still never creates movements.
+2. **No guessing (`INV-05`)**: the ID is attached only when date, account, and signed amount identify the movement. Rejected transfers are ignored.
+3. **Rules by tax ID (`INV-08`)**: a `keyword` rule whose pattern is a full tax ID matches movements with that ID. In Triage, **Save + Rule** uses the ID when there is one.
+4. **Existing data**: reprocessing a statement adds the ID to stored rows, without duplicates or reclassification (`INV-06`).
+5. **Tax IDs are personal data**: they stay in the local database and are never committed.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `001-c6-1` | A BBVA transfer listed in the annex | The movement has the recipient's tax ID; no extra movement is created |
+| `001-c6-2` | Two transfers with the same date and amount but different recipients | Neither gets an ID |
+| `001-c6-3` | A `Transfer` rule for one tax ID, then next month's statement | The transfer to that ID is excluded; a transfer to another ID stays in Triage |
+| `001-c6-4` | A row stored before `v11` | Reprocessing adds its ID; classification, overrides, and row count are unchanged |
