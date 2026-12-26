@@ -190,13 +190,28 @@ def _prepare_rules(rules: list[dict] | None) -> list[dict]:
     )
 
 
-def _rule_matches(rule: dict, raw_description: str, normalized_merchant: str) -> bool:
-    """Evaluate a single rule against both raw description and normalized_merchant."""
+def _rule_matches(
+    rule: dict,
+    raw_description: str,
+    normalized_merchant: str,
+    counterparty_id: str | None = None,
+) -> bool:
+    """
+    Evaluate a single rule against both raw description and normalized_merchant.
+
+    A keyword rule whose pattern is a full tax ID also matches the other party's ID.
+    """
     pattern = (rule.get("pattern") or "").strip()
     if not pattern:
         return False
 
     match_type = (rule.get("match_type") or "regex").strip().lower()
+    if (
+        counterparty_id
+        and match_type == "keyword"
+        and re.sub(r"[\s.\-]", "", pattern) == counterparty_id
+    ):
+        return True
     candidates = [raw_description]
     if normalized_merchant and normalized_merchant != raw_description:
         candidates.append(normalized_merchant)
@@ -457,6 +472,7 @@ def categorize_single_transaction(
     amount: float | None = None,
     account_type: str | None = None,
     rules: list[dict] | None = None,
+    counterparty_id: str | None = None,
 ) -> dict:
     """
     Classify a single transaction using ordered DB rules (or db.DEFAULT_CATEGORY_RULES).
@@ -479,7 +495,7 @@ def categorize_single_transaction(
 
     matched_rule: dict | None = None
     for rule in active_rules:
-        if _rule_matches(rule, raw_desc, norm_merchant):
+        if _rule_matches(rule, raw_desc, norm_merchant, counterparty_id):
             matched_rule = rule
             break
 
@@ -687,6 +703,7 @@ def categorize_transactions(
             amount=updated_txn.get("amount"),
             account_type=updated_txn.get("account_type"),
             rules=active_rules,
+            counterparty_id=updated_txn.get("counterparty_id"),
         )
         updated_txn["category"] = result["category"]
         updated_txn["macro_group"] = result["macro_group"]

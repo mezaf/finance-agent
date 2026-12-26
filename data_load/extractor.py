@@ -100,6 +100,18 @@ _BBVA_YEAR_FALLBACK_RE = re.compile(
     r"(?:VENCIMIENTO\s+\d{2}/\d{2}/|\b\d{2}/\d{2}/)((?:19|20)\d{2})\b",
     re.IGNORECASE,
 )
+# "Transferencias" annex: date, recipient tax ID, ..., currency, amount, own account
+_BBVA_ANNEX_START_RE = re.compile(r"^Transferencias\b", re.IGNORECASE)
+_BBVA_ANNEX_END_RE = re.compile(
+    r"^(?:Otros\s+productos\b|Pr[eé]stamos\s+y\s+adelantos\b|Legales\s+y\s+avisos\b)",
+    re.IGNORECASE,
+)
+_BBVA_ANNEX_ROW_RE = re.compile(
+    r"^(\d{2}/\d{2})\s+(\d{11})\s.*?(?<!\S)(U\$S|USD|\$)\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s+"
+    r"(CA|CC)\s*(U\$S|USD|\$)\s*(\S+)$",
+    re.IGNORECASE,
+)
+_BBVA_TRANSFER_CONCEPT_RE = re.compile(r"\b(?:TRANSF\w*|TR\.|DEBIN|CREDIN)", re.IGNORECASE)
 
 # Banco Galicia "Resumen de Caja de Ahorro" / "Resumen de Cuenta Corriente" markers
 _GALICIA_TITLE_RE = re.compile(
@@ -184,6 +196,50 @@ def _extract_bbva_close_date(pages_text: list[str]) -> str | None:
                 pass
 
     return None
+
+
+def _attach_bbva_counterparties(pages_text: list[str], transactions: list[dict]) -> None:
+    """
+    Add the other party's tax ID, printed only in the "Transferencias" annex, to movements.
+
+    The annex never creates movements. An ID is attached only when date, account, and signed
+    amount leave no doubt; otherwise the movement stays without one (INV-05).
+    """
+    annex: dict[tuple, list[str]] = {}
+    in_annex = False
+    sign = 0
+    for line in (raw.strip() for text in pages_text for raw in text.splitlines()):
+        if _BBVA_ANNEX_START_RE.match(line):
+            in_annex, sign = True, 0
+        elif _BBVA_ANNEX_END_RE.match(line):
+            in_annex = False
+        elif in_annex and re.match(r"^(?:ENVIADAS|RECIBIDAS)\b", line, re.IGNORECASE):
+            if re.match(r"^RECIBIDAS\b(?!.*RECHAZADAS)", line, re.IGNORECASE):
+                sign = 1
+            else:
+                sign = -1 if re.match(r"^ENVIADAS\s+ACEPTADAS\b", line, re.IGNORECASE) else 0
+        elif in_annex and sign and (row := _BBVA_ANNEX_ROW_RE.match(line)):
+            day, tax_id, money, amount, prefix, symbol, number = row.groups()
+            money, symbol = ("$" if cur == "$" else "U$S" for cur in (money, symbol.upper()))
+            if money == symbol:
+                key = (
+                    day,
+                    f"BBVA {prefix.upper()} {symbol} {number}",
+                    round(sign * _parse_ar_decimal(amount), 2),
+                )
+                annex.setdefault(key, []).append(tax_id)
+
+    movements: dict[tuple, list[dict]] = {}
+    for txn in transactions:
+        if _BBVA_TRANSFER_CONCEPT_RE.search(txn["description"]):
+            _, month, day = txn["date"].split("-")
+            key = (f"{day}/{month}", txn["account_name"], round(txn["amount"], 2))
+            movements.setdefault(key, []).append(txn)
+    for key, tax_ids in annex.items():
+        matched = movements.get(key, [])
+        if len(set(tax_ids)) == 1 and len(matched) == len(tax_ids):
+            for txn in matched:
+                txn["counterparty_id"] = tax_ids[0]
 
 
 def _extract_bbva_account_statement(pdf_path: str) -> dict | None:
@@ -367,6 +423,7 @@ def _extract_bbva_account_statement(pdf_path: str) -> dict | None:
         if saw_movements_section and not in_movements_section:
             break
 
+    _attach_bbva_counterparties(pages_text, transactions)
     return {
         "close_date": close_date,
         "transactions": transactions,
