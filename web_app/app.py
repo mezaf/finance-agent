@@ -30,6 +30,7 @@ if __package__:
     from .processor import (
         PROCESSED_FOLDER,
         UPLOAD_FOLDER,
+        RuleConflictError,
         acknowledge_leakage_signal,
         apply_category_rules,
         create_account_entry,
@@ -90,6 +91,7 @@ else:
     from processor import (
         PROCESSED_FOLDER,
         UPLOAD_FOLDER,
+        RuleConflictError,
         acknowledge_leakage_signal,
         apply_category_rules,
         create_account_entry,
@@ -448,6 +450,12 @@ def create_category_rule_route():
 
     try:
         result = create_category_rule_entry(data)
+    except RuleConflictError as exc:
+        return jsonify({
+            "error": str(exc),
+            "code": "RULE_CONFLICT",
+            "conflicts": exc.conflicts,
+        }), 409
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
