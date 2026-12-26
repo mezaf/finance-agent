@@ -93,6 +93,54 @@ BANK_CUITS = {
     "santander": "30-50000845-4",
 }
 
+# BCRA 3-digit entity prefix for explicitly labeled account-header CBUs (INV-05)
+BCRA_CBU_ENTITY_MAP = {
+    "007": "galicia",
+    "017": "bbva",
+    "011": "bna",
+    "072": "santander",
+}
+
+# Explicit 'CBU' label followed by a 22-digit CBU (allowing optional spaces/hyphens inside the 22 digits).
+# Intentionally ignores unlabeled 22-digit counterparty CBUs inside transaction descriptions.
+_LABELED_CBU_RE = re.compile(
+    r"\bCBU\b\s*[:#-]?\s*((?:\d[ \-]?){21}\d)(?!\d)",
+    re.IGNORECASE,
+)
+
+# Unambiguous official issuer signatures for scanning continuation/legal pages (pages 2..N)
+STRONG_ISSUER_SIGNATURES = {
+    "galicia": [
+        BANK_CUITS["galicia"],
+        "30500001735",
+        "banco de galicia y buenos aires",
+        "bancogalicia.com",
+    ],
+    "bbva": [
+        BANK_CUITS["bbva"],
+        "30500003193",
+        "banco bbva argentina",
+    ],
+    "bna": [
+        BANK_CUITS["bna"],
+        "30500010912",
+        "banco de la nacion argentina",
+        "banco de la nación argentina",
+    ],
+    "santander": [
+        BANK_CUITS["santander"],
+        "30500008454",
+        "banco santander argentina",
+        "banco santander rio",
+        "banco santander río",
+    ],
+    "cencopay": [
+        "cencopay s.a.",
+        "cencopay s.a",
+        "cencopay sa",
+    ],
+}
+
 
 def extract_first_page_text(pdf_path: str) -> str:
     """Extract only page one, where the statement issuer is identified."""
@@ -109,6 +157,43 @@ def extract_first_page_text(pdf_path: str) -> str:
         return reader.pages[0].extract_text() or ""
     except Exception as e:
         raise ValueError(f"Failed to read PDF file '{pdf_path}': {e}")
+
+
+def extract_remaining_pages_text(pdf_path: str) -> str:
+    """Extract text from pages 2..N for deterministic legal-footer issuer fallback."""
+    if PdfReader is None or not os.path.exists(pdf_path):
+        return ""
+    try:
+        reader = PdfReader(pdf_path)
+        if len(reader.pages) <= 1:
+            return ""
+        return "\n".join((page.extract_text() or "") for page in reader.pages[1:])
+    except Exception:
+        return ""
+
+
+def _extract_cbu_banks(text: str) -> set[str]:
+    """Extract deterministic bank matches from explicitly labeled 22-digit account CBUs."""
+    banks: set[str] = set()
+    for match in _LABELED_CBU_RE.finditer(text or ""):
+        digits = re.sub(r"[^0-9]", "", match.group(1))
+        if len(digits) == 22:
+            bank_key = BCRA_CBU_ENTITY_MAP.get(digits[:3])
+            if bank_key:
+                banks.add(bank_key)
+    return banks
+
+
+def _match_strong_issuer_signatures(text: str) -> set[str]:
+    """Match unambiguous official issuer names, domains, or CUITs on continuation/legal pages."""
+    normalized = normalize_pattern(text)
+    if not normalized:
+        return set()
+    matched: set[str] = set()
+    for bank_key, signatures in STRONG_ISSUER_SIGNATURES.items():
+        if any(normalize_pattern(sig) in normalized for sig in signatures):
+            matched.add(bank_key)
+    return matched
 
 
 def identify_bank(pdf_path: str, filename: str | None = None) -> dict:
@@ -166,6 +251,22 @@ def identify_bank(pdf_path: str, filename: str | None = None) -> dict:
         raise ValueError(
             f"Ambiguous issuer CUITs for '{target_filename}': matched multiple banks {sorted(cuit_matches)}"
         )
+
+    # Deterministic fallbacks when Page 1 uses an image logo without issuer text/CUIT:
+    #   (a) Explicitly labeled account-header CBU (BCRA 3-digit entity prefix) on Page 1
+    #   (b) Unambiguous official issuer signatures on remaining pages (pages 2..N)
+    if not matched_banks and not cuit_matches:
+        cbu_banks = _extract_cbu_banks(text)
+        remaining_text = extract_remaining_pages_text(pdf_path)
+        remaining_banks = _match_strong_issuer_signatures(remaining_text)
+        fallback_banks = cbu_banks | remaining_banks
+        if len(fallback_banks) == 1:
+            return {"file": target_filename, "bank": fallback_banks.pop()}
+        if len(fallback_banks) > 1:
+            raise ValueError(
+                f"Ambiguous bank identification for '{target_filename}': "
+                f"conflicting issuer evidence {sorted(fallback_banks)}"
+            )
 
     # If header text pattern fails or is empty, try exact prefix/keyword match on filename
     if not matched_banks and target_filename:

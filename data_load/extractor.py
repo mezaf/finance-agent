@@ -101,6 +101,43 @@ _BBVA_YEAR_FALLBACK_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Banco Galicia "Resumen de Caja de Ahorro" / "Resumen de Cuenta Corriente" markers
+_GALICIA_TITLE_RE = re.compile(
+    r"Resumen\s+de\s+(Caja\s+de\s+Ahorro|Cuenta\s+Corriente)\b",
+    re.IGNORECASE,
+)
+_GALICIA_MOVEMENTS_HEADER_RE = re.compile(
+    r"^Fecha\s+Descripci[oó]n\s+Origen\s+Cr[eé]dito\s+D[eé]bito\s+Saldo\b",
+    re.IGNORECASE,
+)
+_GALICIA_PAGE_NUM_RE = re.compile(r"^P[aá]gina\s+\d+\s*/\s*\d+", re.IGNORECASE)
+_GALICIA_HEADER_STAMP_RE = re.compile(
+    r"^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{6,}[A-Za-z]?$"
+)
+_GALICIA_PERIOD_LABEL_RE = re.compile(r"Per[ií]odo\s+de\s+movimientos", re.IGNORECASE)
+_GALICIA_ACCT_TYPE_LABEL_RE = re.compile(r"^Tipo\s+de\s+cuenta\b", re.IGNORECASE)
+_GALICIA_ACCT_NUM_LABEL_RE = re.compile(r"^N[uú]mero\s+de\s+cuenta\b", re.IGNORECASE)
+_GALICIA_ACCT_NUM_VALUE_RE = re.compile(
+    r"(?:N[°º\.]?\s*)?([0-9][0-9A-Za-z/\- ]*[0-9])",
+    re.IGNORECASE,
+)
+_GALICIA_TXN_START_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{2}|\d{4})(?:\s+(.*))?$")
+_GALICIA_AMOUNT_BALANCE_RE = re.compile(
+    r"^(-?\d{1,3}(?:\.\d{3})*,\d{2})\s+(-?\d{1,3}(?:\.\d{3})*,\d{2})$"
+)
+_GALICIA_INLINE_AMOUNT_BALANCE_RE = re.compile(
+    r"^(.+?)\s+(-?\d{1,3}(?:\.\d{3})*,\d{2})\s+(-?\d{1,3}(?:\.\d{3})*,\d{2})$"
+)
+_GALICIA_CUR_AMOUNT_TOKEN = r"(?:(-)\s*)?(?:\$|U\$S|USD)\s*(-?\d{1,3}(?:\.\d{3})*,\d{2})"
+_GALICIA_TOTAL_RE = re.compile(
+    rf"^Total\s+{_GALICIA_CUR_AMOUNT_TOKEN}\s+{_GALICIA_CUR_AMOUNT_TOKEN}\s+{_GALICIA_CUR_AMOUNT_TOKEN}\s*$",
+    re.IGNORECASE,
+)
+_GALICIA_CONTINUATION_FOOTER_RE = re.compile(
+    r"^(?:Al\s+completa(?:r)?\s+esta\s+hoja\b|Contin[uú]a\b|Sin\s+movimientos\b)",
+    re.IGNORECASE,
+)
+
 
 def _parse_ar_decimal(value: str) -> float:
     """Parse Argentine formatted decimals like '-1.234.567,89' -> -1234567.89."""
@@ -221,9 +258,13 @@ def _extract_bbva_account_statement(pdf_path: str) -> dict | None:
                     currency = "ARS"
                     currency_sym = "$"
 
+                acct_name = f"BBVA {acct_prefix} {currency_sym} {acct_num}"
+                if current_account is not None and current_account["account_name"] == acct_name:
+                    continue
+
                 current_account = {
                     "account_type": account_type,
-                    "account_name": f"BBVA {acct_prefix} {currency_sym} {acct_num}",
+                    "account_name": acct_name,
                     "currency": currency,
                     "in_table": False,
                     "debit_sum": 0.0,
@@ -334,6 +375,280 @@ def _extract_bbva_account_statement(pdf_path: str) -> dict | None:
     }
 
 
+def _parse_signed_cur_amount(neg_prefix: str | None, num_str: str) -> float:
+    val = _parse_ar_decimal(num_str)
+    if neg_prefix and val > 0:
+        val = -val
+    return 0.0 if val == 0.0 else val
+
+
+def _extract_galicia_close_date(pages_text: list[str]) -> str | None:
+    """Deterministically extract ISO YYYY-MM-DD statement close_date from Galicia account PDF."""
+    all_lines = [line.strip() for page in pages_text for line in page.splitlines() if line.strip()]
+
+    # 1. Dates adjacent to "Período de movimientos" (handles concatenated '31/01/202601/01/2026')
+    for idx, line in enumerate(all_lines):
+        if _GALICIA_PERIOD_LABEL_RE.search(line):
+            window = "\n".join(all_lines[max(0, idx - 2) : min(len(all_lines), idx + 3)])
+            parsed_dates: list[datetime.date] = []
+            for d_str, m_str, y_str in re.findall(r"(\d{2})/(\d{2})/(\d{4})", window):
+                try:
+                    parsed_dates.append(datetime.date(int(y_str), int(m_str), int(d_str)))
+                except ValueError:
+                    pass
+            if parsed_dates:
+                return max(parsed_dates).isoformat()
+
+    # 2. Fallback: page-1 header timestamp stamp (e.g. 'YYYYMMDD...P')
+    first_page_lines = [line.strip() for line in (pages_text[0] if pages_text else "").splitlines() if line.strip()]
+    for line in first_page_lines:
+        m_stamp = _GALICIA_HEADER_STAMP_RE.match(line)
+        if m_stamp:
+            try:
+                return datetime.date(
+                    int(m_stamp.group(1)), int(m_stamp.group(2)), int(m_stamp.group(3))
+                ).isoformat()
+            except ValueError:
+                pass
+
+    return None
+
+
+def _extract_galicia_account_metadata(pages_text: list[str]) -> tuple[str, str, str]:
+    """Extract (account_type, currency, account_name) from Galicia account statement metadata."""
+    first_page_lines = [line.strip() for line in (pages_text[0] if pages_text else "").splitlines() if line.strip()]
+
+    acct_type_text = ""
+    for idx, line in enumerate(first_page_lines):
+        if _GALICIA_ACCT_TYPE_LABEL_RE.match(line):
+            remainder = _GALICIA_ACCT_TYPE_LABEL_RE.sub("", line).strip(" :")
+            if remainder:
+                acct_type_text = remainder
+            elif idx + 1 < len(first_page_lines):
+                acct_type_text = first_page_lines[idx + 1]
+            break
+
+    if not acct_type_text:
+        for line in first_page_lines:
+            if _GALICIA_TITLE_RE.search(line):
+                acct_type_text = line
+                break
+
+    if re.search(r"Cuenta\s+Corriente", acct_type_text, re.IGNORECASE):
+        account_type = "checking"
+        acct_prefix = "CC"
+    else:
+        account_type = "savings"
+        acct_prefix = "CA"
+
+    if re.search(r"D[oó]lares|U\$S|\bUSD\b", acct_type_text, re.IGNORECASE):
+        currency = "USD"
+        currency_sym = "U$S"
+    else:
+        currency = "ARS"
+        currency_sym = "$"
+
+    acct_num = ""
+    for idx, line in enumerate(first_page_lines):
+        if _GALICIA_ACCT_NUM_LABEL_RE.match(line):
+            remainder = _GALICIA_ACCT_NUM_LABEL_RE.sub("", line).strip(" :")
+            candidate = remainder or (first_page_lines[idx + 1] if idx + 1 < len(first_page_lines) else "")
+            m_num = _GALICIA_ACCT_NUM_VALUE_RE.search(candidate)
+            if m_num:
+                acct_num = re.sub(r"\s+", " ", m_num.group(1)).strip()
+            break
+
+    account_name = (
+        f"Galicia {acct_prefix} {currency_sym} {acct_num}"
+        if acct_num
+        else f"Galicia {acct_prefix} {currency_sym}"
+    )
+    return account_type, currency, account_name
+
+
+def _extract_galicia_account_statement(pdf_path: str) -> dict | None:
+    """
+    Deterministic, 100% local parser for Banco Galicia "Resumen de Caja de Ahorro"
+    and "Resumen de Cuenta Corriente" PDFs.
+
+    Returns None when the PDF does not match Galicia deposit-account markers
+    (allowing Galicia Visa/Mastercard TDC statements to fall back to LLM extraction).
+    Raises ValueError loudly on missing close_date, malformed movements, or Total
+    reconciliation mismatches (INV-04, INV-05).
+    """
+    if PdfReader is None or not os.path.exists(pdf_path):
+        return None
+
+    try:
+        reader = PdfReader(pdf_path)
+        pages_text = [(page.extract_text() or "") for page in reader.pages]
+    except Exception:
+        return None
+
+    full_text = "\n".join(pages_text)
+    if not (
+        _GALICIA_TITLE_RE.search(full_text)
+        and re.search(r"\bMovimientos\b", full_text, re.IGNORECASE)
+        and re.search(r"Fecha\s+Descripci[oó]n\b.*?\bSaldo\b", full_text, re.IGNORECASE)
+    ):
+        return None
+
+    close_date = _extract_galicia_close_date(pages_text)
+    if not close_date:
+        raise ValueError(
+            f"Could not determine statement close_date for Galicia account statement '{pdf_path}'"
+        )
+
+    account_type, currency, account_name = _extract_galicia_account_metadata(pages_text)
+
+    transactions: list[dict] = []
+    balance_snapshots: list[dict] = []
+    debit_sum = 0.0
+    credit_sum = 0.0
+
+    in_movements = False
+    found_total = False
+    pending_txn: dict | None = None
+
+    def _emit_txn(txn_date: str, desc_parts: list[str], amount: float) -> None:
+        nonlocal debit_sum, credit_sum
+        description = re.sub(r"\s+", " ", " ".join(p for p in desc_parts if p)).strip()
+        if amount < 0:
+            debit_sum += amount
+        elif amount > 0:
+            credit_sum += amount
+        transactions.append({
+            "bank": "galicia",
+            "account_type": account_type,
+            "account_name": account_name,
+            "card_network": None,
+            "close_date": close_date,
+            "date": txn_date,
+            "description": description,
+            "amount": amount,
+            "currency": currency,
+            "installment": None,
+        })
+
+    for page_text in pages_text:
+        for raw_line in page_text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+
+            if not in_movements:
+                if _GALICIA_MOVEMENTS_HEADER_RE.match(line):
+                    in_movements = True
+                continue
+
+            # Skip repeated page continuation headers / footers inside multi-page tables
+            if (
+                _GALICIA_TITLE_RE.match(line)
+                or _GALICIA_PAGE_NUM_RE.match(line)
+                or _GALICIA_HEADER_STAMP_RE.match(line)
+                or _GALICIA_MOVEMENTS_HEADER_RE.match(line)
+                or line.lower() == "movimientos"
+                or _GALICIA_CONTINUATION_FOOTER_RE.match(line)
+            ):
+                continue
+
+            m_total = _GALICIA_TOTAL_RE.match(line)
+            if m_total:
+                if pending_txn is not None:
+                    raise ValueError(
+                        f"Incomplete Galicia movement before Total in {account_name}: {pending_txn}"
+                    )
+                expected_credit = _parse_signed_cur_amount(m_total.group(1), m_total.group(2))
+                expected_debit = _parse_signed_cur_amount(m_total.group(3), m_total.group(4))
+                closing_balance = _parse_signed_cur_amount(m_total.group(5), m_total.group(6))
+
+                expected_debit_signed = -abs(expected_debit) if expected_debit != 0 else 0.0
+                r_credit = round(credit_sum, 2)
+                r_debit = round(debit_sum, 2)
+                if abs(r_credit - expected_credit) > 0.02 or abs(r_debit - expected_debit_signed) > 0.02:
+                    raise ValueError(
+                        f"Galicia movement total reconciliation mismatch for {account_name}: "
+                        f"parsed credits={r_credit:.2f} (expected {expected_credit:.2f}), "
+                        f"parsed debits={r_debit:.2f} (expected {expected_debit_signed:.2f})"
+                    )
+
+                balance_snapshots.append({
+                    "account_type": account_type,
+                    "account_name": account_name,
+                    "currency": currency,
+                    "as_of_date": close_date,
+                    "balance": closing_balance,
+                    "source": "statement",
+                    "note": "Statement closing balance",
+                })
+                found_total = True
+                in_movements = False
+                break
+
+            m_start = _GALICIA_TXN_START_RE.match(line)
+            if m_start:
+                if pending_txn is not None:
+                    raise ValueError(
+                        f"Incomplete Galicia movement before next date in {account_name}: {pending_txn}"
+                    )
+                day = int(m_start.group(1))
+                month = int(m_start.group(2))
+                raw_year = m_start.group(3)
+                year = 2000 + int(raw_year) if len(raw_year) == 2 else int(raw_year)
+                txn_date = datetime.date(year, month, day).isoformat()
+                rest = (m_start.group(4) or "").strip()
+
+                m_inline = _GALICIA_INLINE_AMOUNT_BALANCE_RE.match(rest) if rest else None
+                if m_inline:
+                    _emit_txn(txn_date, [m_inline.group(1)], _parse_ar_decimal(m_inline.group(2)))
+                else:
+                    pending_txn = {
+                        "date": txn_date,
+                        "desc_parts": [rest] if rest else [],
+                    }
+                continue
+
+            if pending_txn is not None:
+                m_amt = _GALICIA_AMOUNT_BALANCE_RE.match(line)
+                if m_amt:
+                    _emit_txn(
+                        pending_txn["date"],
+                        pending_txn["desc_parts"],
+                        _parse_ar_decimal(m_amt.group(1)),
+                    )
+                    pending_txn = None
+                    continue
+
+                m_inline = _GALICIA_INLINE_AMOUNT_BALANCE_RE.match(line)
+                if m_inline:
+                    pending_txn["desc_parts"].append(m_inline.group(1))
+                    _emit_txn(
+                        pending_txn["date"],
+                        pending_txn["desc_parts"],
+                        _parse_ar_decimal(m_inline.group(2)),
+                    )
+                    pending_txn = None
+                    continue
+
+                pending_txn["desc_parts"].append(line)
+                continue
+
+        if found_total:
+            break
+
+    if pending_txn is not None or not found_total:
+        raise ValueError(
+            f"Malformed or truncated Galicia account statement '{pdf_path}': missing Total reconciliation row"
+        )
+
+    return {
+        "close_date": close_date,
+        "transactions": transactions,
+        "upcoming_installments": [],
+        "balance_snapshots": balance_snapshots,
+    }
+
+
 def get_client() -> genai.Client:
     global _client
     if _client is None:
@@ -374,6 +689,10 @@ def extract_statement_data(pdf_path: str, bank: str) -> dict:
 
     if bank.lower() == "bbva":
         local_result = _extract_bbva_account_statement(pdf_path)
+        if local_result is not None:
+            return local_result
+    elif bank.lower() == "galicia":
+        local_result = _extract_galicia_account_statement(pdf_path)
         if local_result is not None:
             return local_result
 
