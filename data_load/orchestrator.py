@@ -45,6 +45,7 @@ class IntakeOrchestrator:
         close_date = task1_output.get("close_date")
         transactions = task1_output.get("transactions", [])
         upcoming_installments = task1_output.get("upcoming_installments", [])
+        balance_snapshots = task1_output.get("balance_snapshots", [])
 
         # Load persisted category rules before Task 2 (INV-08)
         with db.fresh_connection(db_path) as conn:
@@ -67,6 +68,8 @@ class IntakeOrchestrator:
         }
         if close_date is not None:
             write_kwargs["close_date"] = close_date
+        if balance_snapshots:
+            write_kwargs["balance_snapshots"] = balance_snapshots
         if db_path is not None:
             write_kwargs["db_path"] = db_path
         task4_output = write_intake_payload(**write_kwargs)

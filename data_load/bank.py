@@ -15,8 +15,25 @@ except ImportError:  # pragma: no cover - optional in lightweight test/runtime e
     PdfReader = None
 
 
+_COPY_SUFFIX_RE = re.compile(r"(?:[\s_-]*\(\d+\))+$")
+
+
 def normalize_pattern(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").lower())
+
+
+def strip_copy_suffix(filename: str) -> str:
+    """
+    Remove OS duplicate copy suffixes (e.g. ' (1)', '_(2)', '-(3)') before the file extension.
+
+    Used for resilient filename-fallback matching while preserving the original
+    filename for statement auditability (INV-05).
+    """
+    if not filename:
+        return ""
+    stem, ext = os.path.splitext(filename)
+    cleaned_stem = _COPY_SUFFIX_RE.sub("", stem).rstrip()
+    return f"{cleaned_stem}{ext}"
 
 
 # Known bank identifier patterns for Argentine bank statements
@@ -152,7 +169,8 @@ def identify_bank(pdf_path: str, filename: str | None = None) -> dict:
 
     # If header text pattern fails or is empty, try exact prefix/keyword match on filename
     if not matched_banks and target_filename:
-        lower_name = normalize_pattern(target_filename)
+        cleaned_name = strip_copy_suffix(target_filename)
+        lower_name = normalize_pattern(cleaned_name)
         for bank_key in BANK_PATTERNS:
             if normalize_pattern(bank_key) in lower_name:
                 matched_banks.add(bank_key)

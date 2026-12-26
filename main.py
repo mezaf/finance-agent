@@ -8,12 +8,15 @@ Flow:
 
 import argparse
 import os
-import shutil
 import tempfile
 
 from dotenv import load_dotenv
 
-from data_load import drive_client, local_client, run_intake
+from data_load import local_client, run_intake
+try:
+    from data_load import drive_client
+except ImportError:  # pragma: no cover - optional when running local-only mode
+    drive_client = None
 from db import db
 
 load_dotenv()
@@ -69,12 +72,20 @@ def process_single_file(service, file_meta: dict) -> None:
                 return
     else:
         ensure_local_dirs()
-        local_path = os.path.join(LOCAL_INPUT_DIR, file_name)
+        local_path = file_meta.get("path") or os.path.join(LOCAL_INPUT_DIR, file_name)
         if not os.path.exists(local_path):
             with db.fresh_connection() as conn:
                 db.log_error(conn, file_name, "local_file_missing", f"Local file missing: {local_path}")
             print(f"[WARN] Skipped missing local file: {file_name}")
             return
+
+        if not file_id or not file_id.startswith("sha256:"):
+            file_id = f"sha256:{local_client.compute_file_sha256(local_path)}"
+            with db.fresh_connection() as conn:
+                db.init_db(conn)
+                if db.is_file_processed(conn, file_id):
+                    print(f"[SKIP] Already loaded: {file_name}")
+                    return
 
         try:
             result = run_intake(local_path, file_id=file_id, filename=file_name)
@@ -86,7 +97,18 @@ def process_single_file(service, file_meta: dict) -> None:
             return
 
         try:
-            shutil.move(local_path, os.path.join(LOCAL_PROCESSED_DIR, file_name))
+            processed_dir = (
+                LOCAL_PROCESSED_DIR
+                if LOCAL_PROCESSED_DIR != "local_processed"
+                else None
+            )
+            local_client.move_to_processed(
+                service,
+                file_id,
+                file_name=file_name,
+                src_path=local_path,
+                processed_dir=processed_dir,
+            )
         except Exception as e:
             with db.fresh_connection() as conn:
                 db.log_error(conn, file_name, "local_move", str(e))
