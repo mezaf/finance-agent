@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1021,6 +1021,28 @@ def _migrate_v11_to_v12(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 12")
 
 
+def _migrate_v12_to_v13(conn: sqlite3.Connection) -> None:
+    """Add the archive of removed duplicates and the pairs the user keeps (INT-001 c7)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS removed_duplicates (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            duplicate_key       TEXT NOT NULL UNIQUE,
+            kept_transaction_id INTEGER NOT NULL,
+            row_json            TEXT NOT NULL,
+            removed_at          TEXT DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS duplicate_exceptions (
+            key_a TEXT NOT NULL,
+            key_b TEXT NOT NULL,
+            PRIMARY KEY (key_a, key_b)
+        )
+    """)
+
+    conn.execute("PRAGMA user_version = 13")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1056,6 +1078,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v10_to_v11(conn)
     if current_version < 12:
         _migrate_v11_to_v12(conn)
+    if current_version < 13:
+        _migrate_v12_to_v13(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -3684,6 +3708,120 @@ def delete_manual_transaction(conn: sqlite3.Connection, txn_id: int) -> bool:
         if not already_in_tx:
             conn.rollback()
         raise
+
+
+# ---------------------------------------------------------------------------
+# Duplicate Movements (INT-001 c7) — removals are archived and reversible
+# These helpers never commit: the caller owns the transaction.
+# ---------------------------------------------------------------------------
+
+def list_duplicate_exceptions(conn: sqlite3.Connection) -> set[frozenset[str]]:
+    """Pairs of movements, by duplicate_key, that the user decided to keep."""
+    return {
+        frozenset((row["key_a"], row["key_b"]))
+        for row in conn.execute("SELECT key_a, key_b FROM duplicate_exceptions")
+    }
+
+
+def add_duplicate_exception(conn: sqlite3.Connection, key_a: str, key_b: str) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO duplicate_exceptions (key_a, key_b) VALUES (?, ?)",
+        tuple(sorted((key_a, key_b))),
+    )
+
+
+def remove_duplicate_transaction(
+    conn: sqlite3.Connection, removed_id: int, kept_id: int
+) -> None:
+    """
+    Archive and delete a duplicate. The kept row inherits the user's own changes
+    (classification, notes, and investment link) when it has none.
+    """
+    removed = get_transaction_by_id(conn, removed_id)
+    kept = get_transaction_by_id(conn, kept_id)
+    if removed is None or kept is None or removed_id == kept_id:
+        raise LookupError("Movement not found.")
+
+    if removed["manual_override"] and not kept["manual_override"]:
+        conn.execute(
+            """
+            UPDATE transactions
+            SET category = ?, macro_group = ?, flow_type = ?, excluded_from_budget = ?,
+                manual_override = 1, transfer_candidate = 0, pre_transfer_flow_type = NULL
+            WHERE id = ?
+            """,
+            (
+                removed["category"], removed["macro_group"], removed["flow_type"],
+                removed["excluded_from_budget"], kept_id,
+            ),
+        )
+    if removed["notes"] and not kept["notes"]:
+        conn.execute("UPDATE transactions SET notes = ? WHERE id = ?", (removed["notes"], kept_id))
+    if not conn.execute(
+        "SELECT 1 FROM investment_events WHERE linked_transaction_id = ?", (kept_id,)
+    ).fetchone():
+        conn.execute(
+            "UPDATE investment_events SET linked_transaction_id = ? WHERE linked_transaction_id = ?",
+            (kept_id, removed_id),
+        )
+
+    conn.execute(
+        "INSERT OR REPLACE INTO removed_duplicates (duplicate_key, kept_transaction_id, row_json) "
+        "VALUES (?, ?, ?)",
+        (removed["duplicate_key"], kept_id, json.dumps(removed)),
+    )
+    conn.execute(
+        "UPDATE removed_duplicates SET kept_transaction_id = ? WHERE kept_transaction_id = ?",
+        (kept_id, removed_id),
+    )
+    conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (removed_id,))
+    conn.execute("DELETE FROM transactions WHERE id = ?", (removed_id,))
+
+
+def list_removed_duplicates(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
+    """Return removed duplicates, newest first, with the file of the movement that was kept."""
+    rows = conn.execute(
+        """
+        SELECT r.id, r.removed_at, r.row_json, t.file_name AS kept_file_name
+        FROM removed_duplicates r
+        LEFT JOIN transactions t ON t.id = r.kept_transaction_id
+        ORDER BY r.id DESC LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [
+        {
+            "id": row["id"], "removed_at": row["removed_at"],
+            "kept_file_name": row["kept_file_name"], "transaction": json.loads(row["row_json"]),
+        }
+        for row in rows
+    ]
+
+
+def restore_duplicate_transaction(conn: sqlite3.Connection, removal_id: int) -> dict:
+    """Put a removed movement back and remember that both must stay. Returns the row."""
+    removal = conn.execute(
+        "SELECT * FROM removed_duplicates WHERE id = ?", (removal_id,)
+    ).fetchone()
+    if removal is None:
+        raise LookupError("Removed movement not found.")
+    row = json.loads(removal["row_json"])
+    if conn.execute(
+        "SELECT 1 FROM transactions WHERE duplicate_key = ?", (row["duplicate_key"],)
+    ).fetchone():
+        raise ValueError("This movement is already stored again.")
+
+    row["transfer_pair_id"] = None
+    columns = [r[1] for r in conn.execute("PRAGMA table_info(transactions)") if r[1] in row]
+    conn.execute(
+        f"INSERT INTO transactions ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+        [row[column] for column in columns],
+    )
+    kept = get_transaction_by_id(conn, removal["kept_transaction_id"])
+    if kept is not None:
+        add_duplicate_exception(conn, row["duplicate_key"], kept["duplicate_key"])
+    conn.execute("DELETE FROM removed_duplicates WHERE id = ?", (removal_id,))
+    return row
 
 
 def get_all_transactions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
