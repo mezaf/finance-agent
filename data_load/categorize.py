@@ -81,6 +81,13 @@ _CARD_FEE_GUARD_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Own-account transfer guard for deposit accounts (INV-03), ensuring older DBs
+# without the updated seeded category_rules row still exclude own-account transfers.
+_OWN_ACCOUNT_TRANSFER_RE = re.compile(
+    r"\btransferencia\s+(?:entre\s+cuentas|(?:a|de|desde|hacia)\s+(?:cuenta|caja\s+de\s+ahorro|cta\.?)\s+propia)\b",
+    re.IGNORECASE,
+)
+
 # Merchant normalization patterns (raw description is never mutated — INV-05)
 _INSTALLMENT_TAG_RE = re.compile(
     r"(?:^|\s)[\(\[]?\s*(?:cuotas?|ctas?|cuo\.?|c\.?)\s*\d{1,2}\s*/\s*\d{1,2}\s*[\)\]]?(?=\s|$|[,\.;:\-\*#])",
@@ -239,6 +246,22 @@ def _is_bank_card_payment_debit(
     return False
 
 
+def _is_own_account_transfer(
+    raw_description: str,
+    normalized_merchant: str,
+    *,
+    account_type: str | None,
+) -> bool:
+    """Return True when a checking/savings movement is explicitly an own-account transfer."""
+    acct = (account_type or "").strip().lower()
+    if acct not in BANK_DEPOSIT_ACCOUNT_TYPES:
+        return False
+    return bool(
+        _OWN_ACCOUNT_TRANSFER_RE.search(raw_description)
+        or (normalized_merchant and _OWN_ACCOUNT_TRANSFER_RE.search(normalized_merchant))
+    )
+
+
 def categorize_single_transaction(
     description: str,
     *,
@@ -291,12 +314,20 @@ def categorize_single_transaction(
             rule_flow_type = None
 
     acct_norm = (account_type or "").strip().lower()
-    is_transfer = rule_flow_type == "transfer" or _is_bank_card_payment_debit(
-        raw_desc,
-        norm_merchant,
-        amount=amount,
-        account_type=acct_norm,
-        matched_category=category,
+    is_transfer = (
+        rule_flow_type == "transfer"
+        or _is_bank_card_payment_debit(
+            raw_desc,
+            norm_merchant,
+            amount=amount,
+            account_type=acct_norm,
+            matched_category=category,
+        )
+        or _is_own_account_transfer(
+            raw_desc,
+            norm_merchant,
+            account_type=acct_norm,
+        )
     )
 
     if is_transfer:
