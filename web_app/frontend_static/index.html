@@ -35,8 +35,11 @@
       </div>
 
       <nav class="nav-tabs" role="tablist" aria-label="Primary Views">
-        <button id="navDashboardBtn" class="nav-tab active" role="tab" aria-selected="true" onclick="switchView('dashboard')">
-          Overview &amp; Budget
+        <button id="navHomeBtn" class="nav-tab active" role="tab" aria-selected="true" onclick="switchView('home')">
+          Overview
+        </button>
+        <button id="navDashboardBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('dashboard')">
+          Budget
         </button>
         <button id="navLeakageBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('leakage')">
           Money Leakage
@@ -81,8 +84,13 @@
   <!-- Main Application Container -->
   <div id="appContainer" class="app-container">
 
-    <!-- Chart Grid Area (Overview & Budget View) -->
-    <main id="dashboardView" class="chart-area">
+    <!-- Month at a glance (INT-003 c3) -->
+    <main id="homeView" class="home-view" aria-live="polite">
+      <div class="budget-empty-note">Loading your month...</div>
+    </main>
+
+    <!-- Chart Grid Area (Budget View) -->
+    <main id="dashboardView" class="chart-area" style="display: none;">
 
       <!-- Cash-Flow KPI Strip (INT-003) -->
       <section id="kpiStripSection" class="kpi-strip" aria-label="Monthly Cash Flow Summary">
@@ -1726,6 +1734,7 @@
 
   <!-- Modular Frontend Application Scripts (INT-007) -->
   <script src="/js/state.js"></script>
+  <script src="/js/home.js"></script>
   <script src="/js/charts.js"></script>
   <script src="/js/leakage.js"></script>
   <script src="/js/investments.js"></script>
