@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1043,6 +1043,24 @@ def _migrate_v12_to_v13(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 13")
 
 
+def _migrate_v13_to_v14(conn: sqlite3.Connection) -> None:
+    """Add dollars exchanged for pesos, with the exact amounts of each exchange (INT-001 c8)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS currency_exchanges (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            reference      TEXT NOT NULL UNIQUE,
+            source_file_id TEXT NOT NULL,
+            file_name      TEXT NOT NULL,
+            date           TEXT NOT NULL,
+            usd_amount     REAL NOT NULL CHECK (usd_amount > 0),
+            ars_amount     REAL NOT NULL CHECK (ars_amount > 0),
+            instrument     TEXT
+        )
+    """)
+
+    conn.execute("PRAGMA user_version = 14")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1080,6 +1098,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v11_to_v12(conn)
     if current_version < 13:
         _migrate_v12_to_v13(conn)
+    if current_version < 14:
+        _migrate_v13_to_v14(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -1832,6 +1852,14 @@ def list_fx_rates(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
         (int(limit),),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def list_currency_exchanges(conn: sqlite3.Connection) -> list[dict]:
+    """Return dollars exchanged for pesos, oldest first."""
+    return [
+        dict(row)
+        for row in conn.execute("SELECT * FROM currency_exchanges ORDER BY date, reference")
+    ]
 
 
 def get_latest_fx_rate(
@@ -3234,6 +3262,7 @@ def write_intake_payload(
     balance_snapshots: list[dict] | None = None,
     reprocess: bool = False,
     on_persisted: Callable[[sqlite3.Connection], dict] | None = None,
+    currency_exchanges: list[dict] | None = None,
 ) -> dict:
     """
     Task 4: Database Write.
@@ -3511,6 +3540,23 @@ def write_intake_payload(
                 )
                 balance_snapshots_written += 1
 
+            for exchange in currency_exchanges or []:
+                # Numbered by the broker, so overlapping statements do not repeat it (INV-06)
+                conn.execute(
+                    """
+                    INSERT INTO currency_exchanges (
+                        reference, source_file_id, file_name, date, usd_amount, ars_amount, instrument
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(reference) DO UPDATE SET
+                        date = excluded.date, usd_amount = excluded.usd_amount,
+                        ars_amount = excluded.ars_amount, instrument = excluded.instrument
+                    """,
+                    (
+                        exchange["reference"], target_file_id, file_name, exchange["date"],
+                        exchange["usd_amount"], exchange["ars_amount"], exchange.get("instrument"),
+                    ),
+                )
+
             # Mark source file as processed inside the same transaction
             conn.execute(
                 "INSERT OR REPLACE INTO processed_files (file_id, file_name, bank) VALUES (?, ?, ?)",
@@ -3528,6 +3574,7 @@ def write_intake_payload(
                 "transactions_skipped": skipped_count,
                 "transfers": transfer_stats,
                 "balance_snapshots_written": balance_snapshots_written,
+                "currency_exchanges": len(currency_exchanges or []),
                 "status": "committed",
             }
         except Exception as e:
