@@ -23,7 +23,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -46,6 +46,25 @@ VALID_CURRENCIES = {"ARS", "USD"}
 VALID_DEBT_TYPES = {"uva_loan", "personal_loan", "other"}
 VALID_PRINCIPAL_UNITS = {"ARS", "USD", "UVA"}
 VALID_LEAKAGE_ACK_STATUSES = ("expected", "dismissed", "resolved")
+VALID_VEHICLE_TYPES = ("stock", "bond", "retirement", "real_estate", "fund_deposit")
+VALID_LIQUIDITY_TIERS = ("market_liquid", "long_term_locked", "illiquid_equity")
+VALID_JURISDICTIONS = ("onshore", "offshore")
+VALID_INVESTMENT_EVENT_TYPES = (
+    "contribution",
+    "withdrawal",
+    "dividend_coupon",
+    "valuation",
+    "capex",
+    "fee",
+)
+VALID_COUPON_FREQUENCIES = (
+    "monthly",
+    "quarterly",
+    "semiannual",
+    "annual",
+    "at_maturity",
+)
+VALID_RECURRING_FREQUENCIES = ("monthly", "quarterly", "annual")
 
 DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
     # (pattern, match_type, category, macro_group, flow_type, priority)
@@ -756,6 +775,73 @@ def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 7")
 
 
+def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
+    """Add investments and investment_events tables and indexes for INT-008 wealth portfolio."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS investments (
+            id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id              INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+            name                    TEXT NOT NULL,
+            vehicle_type            TEXT NOT NULL CHECK (vehicle_type IN ('stock', 'bond', 'retirement', 'real_estate', 'fund_deposit')),
+            liquidity_tier          TEXT NOT NULL CHECK (liquidity_tier IN ('market_liquid', 'long_term_locked', 'illiquid_equity')),
+            jurisdiction            TEXT NOT NULL DEFAULT 'onshore' CHECK (jurisdiction IN ('onshore', 'offshore')),
+            currency                TEXT NOT NULL DEFAULT 'USD' CHECK (currency IN ('ARS', 'USD')),
+            ticker                  TEXT,
+            custodian               TEXT,
+            quantity                REAL,
+            cost_basis              REAL NOT NULL DEFAULT 0.0 CHECK (cost_basis >= 0),
+            current_value           REAL NOT NULL DEFAULT 0.0 CHECK (current_value >= 0),
+            coupon_rate_pct         REAL,
+            coupon_frequency        TEXT CHECK (coupon_frequency IS NULL OR coupon_frequency IN ('monthly', 'quarterly', 'semiannual', 'annual', 'at_maturity')),
+            maturity_date           TEXT,
+            next_payout_date        TEXT,
+            recurring_target_amount REAL,
+            recurring_frequency     TEXT CHECK (recurring_frequency IS NULL OR recurring_frequency IN ('monthly', 'quarterly', 'annual')),
+            unlock_date             TEXT,
+            annual_fee_pct          REAL,
+            linked_debt_id          INTEGER REFERENCES debts(id) ON DELETE SET NULL,
+            as_of_date              TEXT NOT NULL,
+            notes                   TEXT,
+            is_active               INTEGER NOT NULL DEFAULT 1,
+            created_at              TEXT DEFAULT (datetime('now')),
+            updated_at              TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS investment_events (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            investment_id         INTEGER NOT NULL REFERENCES investments(id) ON DELETE CASCADE,
+            event_date            TEXT NOT NULL,
+            event_type            TEXT NOT NULL CHECK (event_type IN ('contribution', 'withdrawal', 'dividend_coupon', 'valuation', 'capex', 'fee')),
+            amount                REAL NOT NULL CHECK (amount >= 0),
+            currency              TEXT NOT NULL CHECK (currency IN ('ARS', 'USD')),
+            quantity_delta        REAL,
+            unit_price            REAL,
+            linked_transaction_id INTEGER UNIQUE REFERENCES transactions(id) ON DELETE SET NULL,
+            note                  TEXT,
+            created_at            TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_investments_active_type
+        ON investments(is_active, vehicle_type, liquidity_tier)
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_investment_events_holding_date
+        ON investment_events(investment_id, event_date DESC, id DESC)
+    """)
+
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS ix_investment_events_type_date
+        ON investment_events(event_type, event_date DESC)
+    """)
+
+    conn.execute("PRAGMA user_version = 8")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -781,6 +867,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v5_to_v6(conn)
     if current_version < 7:
         _migrate_v6_to_v7(conn)
+    if current_version < 8:
+        _migrate_v7_to_v8(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -3159,3 +3247,831 @@ def totals_by_macro_group(
         params.extend([start_date, end_date])
     query += " GROUP BY macro_group, category"
     return conn.execute(query, params).fetchall()
+
+
+# ---------------------------------------------------------------------------
+# Investments & Investment Events CRUD (INT-008, INV-01, INV-04, INV-06, INV-07)
+# ---------------------------------------------------------------------------
+
+_INVESTMENT_UPDATABLE_FIELDS = frozenset({
+    "account_id",
+    "name",
+    "vehicle_type",
+    "liquidity_tier",
+    "jurisdiction",
+    "currency",
+    "ticker",
+    "custodian",
+    "quantity",
+    "cost_basis",
+    "current_value",
+    "coupon_rate_pct",
+    "coupon_frequency",
+    "maturity_date",
+    "next_payout_date",
+    "recurring_target_amount",
+    "recurring_frequency",
+    "unlock_date",
+    "annual_fee_pct",
+    "linked_debt_id",
+    "as_of_date",
+    "notes",
+    "is_active",
+})
+
+
+@contextmanager
+def _atomic_tx(conn: sqlite3.Connection, prefix: str = "sp_tx"):
+    """Transaction context manager using SAVEPOINT when nested inside an open transaction."""
+    already_in_tx = conn.in_transaction
+    sp_name = f"{prefix}_{uuid.uuid4().hex}"
+    if already_in_tx:
+        conn.execute(f"SAVEPOINT {sp_name}")
+    else:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        yield
+        if already_in_tx:
+            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        else:
+            conn.commit()
+    except Exception:
+        if already_in_tx:
+            conn.execute(f"ROLLBACK TO SAVEPOINT {sp_name}")
+            conn.execute(f"RELEASE SAVEPOINT {sp_name}")
+        else:
+            conn.rollback()
+        raise
+
+
+def _infer_liquidity_tier(vehicle_type: str) -> str:
+    if vehicle_type == "real_estate":
+        return "illiquid_equity"
+    if vehicle_type == "retirement":
+        return "long_term_locked"
+    return "market_liquid"
+
+
+def _validate_enum(value: object, valid_values: tuple[str, ...], field_name: str) -> str:
+    cleaned = value.strip().lower() if isinstance(value, str) else ""
+    if cleaned not in valid_values:
+        raise ValueError(
+            f"Invalid {field_name} '{value}'; expected one of {list(valid_values)}"
+        )
+    return cleaned
+
+
+def _validate_optional_str(value: object, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string or None")
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _validate_int_id(value: object, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_name} must be an integer")
+    return value
+
+
+def _fetch_enriched_investment_event(
+    conn: sqlite3.Connection, event_id: int
+) -> dict | None:
+    row = conn.execute(
+        """
+        SELECT
+            e.*,
+            i.name AS investment_name,
+            i.vehicle_type AS vehicle_type,
+            i.ticker AS ticker
+        FROM investment_events e
+        JOIN investments i ON i.id = e.investment_id
+        WHERE e.id = ?
+        """,
+        (event_id,),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def get_investment_by_id(conn: sqlite3.Connection, investment_id: int) -> dict | None:
+    """Fetch a single investment holding by primary key as a dict, or None if not found."""
+    row = conn.execute(
+        "SELECT * FROM investments WHERE id = ?", (investment_id,)
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def create_investment(
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    vehicle_type: str,
+    currency: str = "USD",
+    liquidity_tier: str | None = None,
+    jurisdiction: str = "onshore",
+    account_id: int | None = None,
+    ticker: str | None = None,
+    custodian: str | None = None,
+    quantity: float | None = None,
+    cost_basis: float = 0.0,
+    current_value: float = 0.0,
+    coupon_rate_pct: float | None = None,
+    coupon_frequency: str | None = None,
+    maturity_date: str | None = None,
+    next_payout_date: str | None = None,
+    recurring_target_amount: float | None = None,
+    recurring_frequency: str | None = None,
+    unlock_date: str | None = None,
+    annual_fee_pct: float | None = None,
+    linked_debt_id: int | None = None,
+    as_of_date: str | None = None,
+    notes: str | None = None,
+    is_active: bool = True,
+) -> dict:
+    """Create an investment holding and its initial valuation event atomically."""
+    clean_name = name.strip() if isinstance(name, str) else ""
+    if not clean_name:
+        raise ValueError("name must be non-empty")
+
+    clean_vehicle = _validate_enum(vehicle_type, VALID_VEHICLE_TYPES, "vehicle_type")
+    clean_tier = (
+        _infer_liquidity_tier(clean_vehicle)
+        if liquidity_tier is None
+        else _validate_enum(liquidity_tier, VALID_LIQUIDITY_TIERS, "liquidity_tier")
+    )
+    clean_jurisdiction = _validate_enum(jurisdiction, VALID_JURISDICTIONS, "jurisdiction")
+    clean_currency = _validate_currency(currency)
+
+    clean_account_id: int | None = None
+    if account_id is not None:
+        clean_account_id = _validate_int_id(account_id, "account_id")
+        if get_account_by_id(conn, clean_account_id) is None:
+            raise LookupError(f"Account {clean_account_id} not found")
+
+    clean_debt_id: int | None = None
+    if linked_debt_id is not None:
+        clean_debt_id = _validate_int_id(linked_debt_id, "linked_debt_id")
+        if get_debt_by_id(conn, clean_debt_id) is None:
+            raise LookupError(f"Debt {clean_debt_id} not found")
+
+    clean_ticker = _validate_optional_str(ticker, "ticker")
+    clean_custodian = _validate_optional_str(custodian, "custodian")
+    clean_notes = _validate_optional_str(notes, "notes")
+
+    clean_quantity = (
+        None
+        if quantity is None
+        else _validate_nonnegative_number(quantity, "quantity")
+    )
+    clean_cost_basis = _validate_nonnegative_number(cost_basis, "cost_basis")
+    clean_current_value = _validate_nonnegative_number(current_value, "current_value")
+    clean_coupon_rate = (
+        None
+        if coupon_rate_pct is None
+        else _validate_nonnegative_number(coupon_rate_pct, "coupon_rate_pct")
+    )
+    clean_coupon_freq = (
+        None
+        if coupon_frequency is None
+        else _validate_enum(
+            coupon_frequency, VALID_COUPON_FREQUENCIES, "coupon_frequency"
+        )
+    )
+    clean_maturity = (
+        None
+        if maturity_date is None
+        else _validate_iso_date(maturity_date, "maturity_date")
+    )
+    clean_next_payout = (
+        None
+        if next_payout_date is None
+        else _validate_iso_date(next_payout_date, "next_payout_date")
+    )
+    clean_recurring_amt = (
+        None
+        if recurring_target_amount is None
+        else _validate_nonnegative_number(
+            recurring_target_amount, "recurring_target_amount"
+        )
+    )
+    clean_recurring_freq = (
+        None
+        if recurring_frequency is None
+        else _validate_enum(
+            recurring_frequency, VALID_RECURRING_FREQUENCIES, "recurring_frequency"
+        )
+    )
+    clean_unlock = (
+        None
+        if unlock_date is None
+        else _validate_iso_date(unlock_date, "unlock_date")
+    )
+    clean_fee_pct = (
+        None
+        if annual_fee_pct is None
+        else _validate_nonnegative_number(annual_fee_pct, "annual_fee_pct")
+    )
+    clean_as_of = (
+        datetime.now().strftime("%Y-%m-%d")
+        if as_of_date is None
+        else _validate_iso_date(as_of_date, "as_of_date")
+    )
+    active_int = 1 if bool(is_active) else 0
+
+    with _atomic_tx(conn, "sp_create_inv"):
+        cur = conn.execute(
+            """
+            INSERT INTO investments (
+                account_id, name, vehicle_type, liquidity_tier, jurisdiction,
+                currency, ticker, custodian, quantity, cost_basis, current_value,
+                coupon_rate_pct, coupon_frequency, maturity_date, next_payout_date,
+                recurring_target_amount, recurring_frequency, unlock_date,
+                annual_fee_pct, linked_debt_id, as_of_date, notes, is_active,
+                updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            """,
+            (
+                clean_account_id,
+                clean_name,
+                clean_vehicle,
+                clean_tier,
+                clean_jurisdiction,
+                clean_currency,
+                clean_ticker,
+                clean_custodian,
+                clean_quantity,
+                clean_cost_basis,
+                clean_current_value,
+                clean_coupon_rate,
+                clean_coupon_freq,
+                clean_maturity,
+                clean_next_payout,
+                clean_recurring_amt,
+                clean_recurring_freq,
+                clean_unlock,
+                clean_fee_pct,
+                clean_debt_id,
+                clean_as_of,
+                clean_notes,
+                active_int,
+            ),
+        )
+        inv_id = int(cur.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO investment_events (
+                investment_id, event_date, event_type, amount, currency, note
+            ) VALUES (?, ?, 'valuation', ?, ?, ?)
+            """,
+            (inv_id, clean_as_of, clean_current_value, clean_currency, "Initial valuation"),
+        )
+
+    return get_investment_by_id(conn, inv_id)
+
+
+def list_investments(
+    conn: sqlite3.Connection,
+    *,
+    active_only: bool = True,
+    vehicle_type: str | None = None,
+    liquidity_tier: str | None = None,
+) -> list[dict]:
+    """List investment holdings with optional active, vehicle_type, and liquidity_tier filters."""
+    query = "SELECT * FROM investments WHERE 1=1"
+    params: list[object] = []
+
+    if active_only:
+        query += " AND is_active = 1"
+    if vehicle_type is not None:
+        clean_vehicle = _validate_enum(vehicle_type, VALID_VEHICLE_TYPES, "vehicle_type")
+        query += " AND vehicle_type = ?"
+        params.append(clean_vehicle)
+    if liquidity_tier is not None:
+        clean_tier = _validate_enum(liquidity_tier, VALID_LIQUIDITY_TIERS, "liquidity_tier")
+        query += " AND liquidity_tier = ?"
+        params.append(clean_tier)
+
+    query += " ORDER BY is_active DESC, vehicle_type ASC, name ASC, id ASC"
+    return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def update_investment(
+    conn: sqlite3.Connection, investment_id: int, **fields
+) -> dict | None:
+    """Update fields on an existing investment holding with strict validation."""
+    unknown = set(fields) - _INVESTMENT_UPDATABLE_FIELDS
+    if unknown:
+        raise ValueError(f"Unsupported investment field(s): {sorted(unknown)}")
+
+    existing = get_investment_by_id(conn, investment_id)
+    if existing is None:
+        return None
+
+    validated: dict[str, object] = {}
+
+    for key, val in fields.items():
+        if val is _UNSET:
+            continue
+        if key == "name":
+            clean = val.strip() if isinstance(val, str) else ""
+            if not clean:
+                raise ValueError("name must be non-empty")
+            validated["name"] = clean
+        elif key == "vehicle_type":
+            validated["vehicle_type"] = _validate_enum(
+                val, VALID_VEHICLE_TYPES, "vehicle_type"
+            )
+        elif key == "liquidity_tier":
+            validated["liquidity_tier"] = _validate_enum(
+                val, VALID_LIQUIDITY_TIERS, "liquidity_tier"
+            )
+        elif key == "jurisdiction":
+            validated["jurisdiction"] = _validate_enum(
+                val, VALID_JURISDICTIONS, "jurisdiction"
+            )
+        elif key == "currency":
+            validated["currency"] = _validate_currency(val)
+        elif key == "account_id":
+            if val is None:
+                validated["account_id"] = None
+            else:
+                acct_id = _validate_int_id(val, "account_id")
+                if get_account_by_id(conn, acct_id) is None:
+                    raise LookupError(f"Account {acct_id} not found")
+                validated["account_id"] = acct_id
+        elif key == "linked_debt_id":
+            if val is None:
+                validated["linked_debt_id"] = None
+            else:
+                debt_id = _validate_int_id(val, "linked_debt_id")
+                if get_debt_by_id(conn, debt_id) is None:
+                    raise LookupError(f"Debt {debt_id} not found")
+                validated["linked_debt_id"] = debt_id
+        elif key in ("ticker", "custodian", "notes"):
+            validated[key] = _validate_optional_str(val, key)
+        elif key in ("cost_basis", "current_value"):
+            validated[key] = _validate_nonnegative_number(val, key)
+        elif key in (
+            "quantity",
+            "coupon_rate_pct",
+            "recurring_target_amount",
+            "annual_fee_pct",
+        ):
+            validated[key] = (
+                None if val is None else _validate_nonnegative_number(val, key)
+            )
+        elif key == "coupon_frequency":
+            validated[key] = (
+                None
+                if val is None
+                else _validate_enum(val, VALID_COUPON_FREQUENCIES, "coupon_frequency")
+            )
+        elif key == "recurring_frequency":
+            validated[key] = (
+                None
+                if val is None
+                else _validate_enum(
+                    val, VALID_RECURRING_FREQUENCIES, "recurring_frequency"
+                )
+            )
+        elif key in ("maturity_date", "next_payout_date", "unlock_date"):
+            validated[key] = None if val is None else _validate_iso_date(val, key)
+        elif key == "as_of_date":
+            validated[key] = _validate_iso_date(val, "as_of_date")
+        elif key == "is_active":
+            if val is None:
+                raise ValueError("is_active must be a boolean")
+            validated["is_active"] = 1 if bool(val) else 0
+
+    if not validated:
+        return existing
+
+    assignments = [f"{col} = ?" for col in validated]
+    assignments.append("updated_at = datetime('now')")
+    params = list(validated.values()) + [investment_id]
+
+    already_in_tx = conn.in_transaction
+    conn.execute(
+        f"UPDATE investments SET {', '.join(assignments)} WHERE id = ?",
+        params,
+    )
+    if not already_in_tx:
+        conn.commit()
+    return get_investment_by_id(conn, investment_id)
+
+
+def delete_investment(conn: sqlite3.Connection, investment_id: int) -> bool:
+    """Delete an investment holding (cascades to investment_events). Returns True if deleted."""
+    already_in_tx = conn.in_transaction
+    cur = conn.execute("DELETE FROM investments WHERE id = ?", (investment_id,))
+    if not already_in_tx:
+        conn.commit()
+    return cur.rowcount > 0
+
+
+def record_investment_event(
+    conn: sqlite3.Connection,
+    *,
+    investment_id: int,
+    event_date: str,
+    event_type: str,
+    amount: float | None = None,
+    currency: str | None = None,
+    quantity_delta: float | None = None,
+    unit_price: float | None = None,
+    linked_transaction_id: int | None = None,
+    note: str | None = None,
+) -> dict:
+    """
+    Record an investment lifecycle event and atomically update the parent holding.
+
+    Raises LookupError if investment_id (or linked_transaction_id) is missing.
+    Raises ValueError on currency mismatch (INV-01) or invalid field values.
+    """
+    clean_inv_id = _validate_int_id(investment_id, "investment_id")
+    holding = get_investment_by_id(conn, clean_inv_id)
+    if holding is None:
+        raise LookupError(f"Investment {clean_inv_id} not found")
+
+    clean_txn_id: int | None = None
+    if linked_transaction_id is not None:
+        clean_txn_id = _validate_int_id(linked_transaction_id, "linked_transaction_id")
+        if get_transaction_by_id(conn, clean_txn_id) is None:
+            raise LookupError(f"Transaction {clean_txn_id} not found")
+
+    clean_date = _validate_iso_date(event_date, "event_date")
+    clean_event_type = _validate_enum(
+        event_type, VALID_INVESTMENT_EVENT_TYPES, "event_type"
+    )
+    clean_currency = (
+        str(holding["currency"])
+        if currency is None
+        else _validate_currency(currency)
+    )
+    if clean_currency != holding["currency"]:
+        raise ValueError(
+            f"Event currency '{clean_currency}' does not match holding currency '{holding['currency']}'"
+        )
+
+    clean_unit_price = (
+        None
+        if unit_price is None
+        else _validate_nonnegative_number(unit_price, "unit_price")
+    )
+    clean_qty_delta = (
+        None
+        if quantity_delta is None
+        else _validate_finite_number(quantity_delta, "quantity_delta")
+    )
+
+    resolved_amount = amount
+    if (
+        clean_event_type == "valuation"
+        and resolved_amount is None
+        and clean_unit_price is not None
+        and holding.get("quantity") is not None
+    ):
+        resolved_amount = round(float(holding["quantity"]) * clean_unit_price, 2)
+
+    clean_amount = _validate_nonnegative_number(resolved_amount, "amount")
+    clean_note = _validate_optional_str(note, "note")
+
+    new_cost = float(holding["cost_basis"])
+    new_val = float(holding["current_value"])
+    new_qty = float(holding["quantity"]) if holding["quantity"] is not None else None
+    new_as_of = str(holding["as_of_date"])
+
+    if clean_event_type == "contribution":
+        new_cost = round(new_cost + clean_amount, 2)
+        new_val = round(new_val + clean_amount, 2)
+        if clean_qty_delta is not None:
+            new_qty = round((new_qty or 0.0) + abs(clean_qty_delta), 8)
+        new_as_of = max(new_as_of, clean_date)
+    elif clean_event_type == "capex":
+        new_cost = round(new_cost + clean_amount, 2)
+    elif clean_event_type == "fee":
+        new_val = max(0.0, round(new_val - clean_amount, 2))
+    elif clean_event_type == "withdrawal":
+        if new_val > 0:
+            ratio = min(1.0, clean_amount / new_val)
+            new_cost = max(0.0, round(new_cost * (1.0 - ratio), 2))
+        else:
+            new_cost = max(0.0, round(new_cost - clean_amount, 2))
+        new_val = max(0.0, round(new_val - clean_amount, 2))
+        if clean_qty_delta is not None:
+            new_qty = max(0.0, round((new_qty or 0.0) - abs(clean_qty_delta), 8))
+    elif clean_event_type == "valuation":
+        if clean_date >= new_as_of:
+            new_val = round(clean_amount, 2)
+            new_as_of = clean_date
+    # dividend_coupon leaves cost_basis and current_value unchanged
+
+    with _atomic_tx(conn, "sp_inv_event"):
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO investment_events (
+                    investment_id, event_date, event_type, amount, currency,
+                    quantity_delta, unit_price, linked_transaction_id, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    clean_inv_id,
+                    clean_date,
+                    clean_event_type,
+                    clean_amount,
+                    clean_currency,
+                    clean_qty_delta,
+                    clean_unit_price,
+                    clean_txn_id,
+                    clean_note,
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(
+                "Transaction is already linked to an investment event"
+            ) from exc
+
+        event_id = int(cur.lastrowid)
+        conn.execute(
+            """
+            UPDATE investments
+            SET cost_basis = ?,
+                current_value = ?,
+                quantity = ?,
+                as_of_date = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (new_cost, new_val, new_qty, new_as_of, clean_inv_id),
+        )
+
+    return _fetch_enriched_investment_event(conn, event_id)
+
+
+def link_transaction_to_investment(
+    conn: sqlite3.Connection,
+    *,
+    txn_id: int,
+    investment_id: int | None,
+    note: str | None = None,
+) -> dict | None:
+    """
+    Idempotently link (or unlink when investment_id=None) a transaction to an investment holding.
+
+    Enforces native currency equality (INV-01) and idempotent re-linking (INV-06).
+    """
+    clean_txn_id = _validate_int_id(txn_id, "txn_id")
+    clean_note = _validate_optional_str(note, "note")
+
+    with _atomic_tx(conn, "sp_link_txn"):
+        existing_row = conn.execute(
+            "SELECT * FROM investment_events WHERE linked_transaction_id = ?",
+            (clean_txn_id,),
+        ).fetchone()
+        existing = dict(existing_row) if existing_row is not None else None
+
+        if investment_id is None:
+            if existing is not None:
+                delete_investment_event(conn, int(existing["id"]))
+            return None
+
+        clean_inv_id = _validate_int_id(investment_id, "investment_id")
+        txn = get_transaction_by_id(conn, clean_txn_id)
+        if txn is None:
+            raise LookupError(f"Transaction {clean_txn_id} not found")
+        holding = get_investment_by_id(conn, clean_inv_id)
+        if holding is None:
+            raise LookupError(f"Investment {clean_inv_id} not found")
+
+        txn_currency = (txn.get("currency") or "ARS").strip().upper()
+        if txn_currency != holding["currency"]:
+            raise ValueError(
+                f"Currency mismatch: transaction is {txn_currency}, holding is {holding['currency']}"
+            )
+
+        target_amount = round(abs(float(txn["amount"])), 2)
+        target_date = str(txn["date"])
+
+        if (
+            existing is not None
+            and str(existing["event_type"]) == "contribution"
+            and int(existing["investment_id"]) == clean_inv_id
+            and abs(float(existing["amount"]) - target_amount) < 1e-6
+            and str(existing["event_date"]) == target_date
+        ):
+            if note is not None:
+                conn.execute(
+                    "UPDATE investment_events SET note = ? WHERE id = ?",
+                    (clean_note, int(existing["id"])),
+                )
+            return _fetch_enriched_investment_event(conn, int(existing["id"]))
+
+        if existing is not None:
+            delete_investment_event(conn, int(existing["id"]))
+
+        return record_investment_event(
+            conn,
+            investment_id=clean_inv_id,
+            event_date=target_date,
+            event_type="contribution",
+            amount=target_amount,
+            currency=txn_currency,
+            linked_transaction_id=clean_txn_id,
+            note=clean_note,
+        )
+
+
+def get_transaction_investment_link(
+    conn: sqlite3.Connection, txn_id: int
+) -> dict | None:
+    """Return the linked investment_events row (with investment_name) for a transaction, or None."""
+    clean_txn_id = _validate_int_id(txn_id, "txn_id")
+    row = conn.execute(
+        """
+        SELECT
+            e.*,
+            i.name AS investment_name,
+            i.vehicle_type AS vehicle_type,
+            i.ticker AS ticker
+        FROM investment_events e
+        JOIN investments i ON i.id = e.investment_id
+        WHERE e.linked_transaction_id = ?
+        """,
+        (clean_txn_id,),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def batch_checkin_investment_valuations(
+    conn: sqlite3.Connection,
+    *,
+    as_of_date: str,
+    valuations: list[dict],
+) -> list[dict]:
+    """
+    Atomically record valuation check-in events for multiple holdings on as_of_date.
+
+    Rolls back the entire batch on any ValueError or LookupError.
+    """
+    clean_date = _validate_iso_date(as_of_date, "as_of_date")
+    if not isinstance(valuations, list) or len(valuations) == 0:
+        raise ValueError("valuations must be a non-empty list")
+
+    with _atomic_tx(conn, "sp_inv_checkin"):
+        saved: list[dict] = []
+        for idx, item in enumerate(valuations):
+            if not isinstance(item, dict):
+                raise ValueError(f"valuations[{idx}] must be a dict")
+            if "investment_id" not in item:
+                raise ValueError(f"valuations[{idx}] must include 'investment_id'")
+            ev = record_investment_event(
+                conn,
+                investment_id=item["investment_id"],
+                event_date=clean_date,
+                event_type="valuation",
+                amount=item.get("current_value"),
+                unit_price=item.get("unit_price"),
+                note=item.get("note"),
+            )
+            saved.append(ev)
+        return saved
+
+
+def list_investment_events(
+    conn: sqlite3.Connection,
+    *,
+    investment_id: int | None = None,
+    event_type: str | None = None,
+    month: str | None = None,
+    limit: int = 100,
+) -> list[dict]:
+    """List investment events joined with holding metadata, ordered event_date DESC, id DESC."""
+    if limit < 0:
+        raise ValueError("limit must be >= 0")
+
+    query = """
+        SELECT
+            e.*,
+            i.name AS investment_name,
+            i.vehicle_type AS vehicle_type,
+            i.ticker AS ticker
+        FROM investment_events e
+        JOIN investments i ON i.id = e.investment_id
+        WHERE 1=1
+    """
+    params: list[object] = []
+
+    if investment_id is not None:
+        clean_inv_id = _validate_int_id(investment_id, "investment_id")
+        query += " AND e.investment_id = ?"
+        params.append(clean_inv_id)
+
+    if event_type is not None:
+        clean_type = _validate_enum(
+            event_type, VALID_INVESTMENT_EVENT_TYPES, "event_type"
+        )
+        query += " AND e.event_type = ?"
+        params.append(clean_type)
+
+    if month is not None:
+        clean_month = _validate_budget_month(month, allow_default=False)
+        query += " AND strftime('%Y-%m', e.event_date) = ?"
+        params.append(clean_month)
+
+    query += " ORDER BY e.event_date DESC, e.id DESC LIMIT ?"
+    params.append(int(limit))
+    return [dict(row) for row in conn.execute(query, params).fetchall()]
+
+
+def delete_investment_event(conn: sqlite3.Connection, event_id: int) -> bool:
+    """
+    Delete an investment event and reverse its holding mutations for
+    contribution, capex, fee, and withdrawal events atomically.
+    """
+    clean_event_id = _validate_int_id(event_id, "event_id")
+
+    with _atomic_tx(conn, "sp_del_inv_event"):
+        ev_row = conn.execute(
+            "SELECT * FROM investment_events WHERE id = ?", (clean_event_id,)
+        ).fetchone()
+        if ev_row is None:
+            return False
+        ev = dict(ev_row)
+
+        holding = get_investment_by_id(conn, int(ev["investment_id"]))
+        if holding is not None:
+            ev_type = str(ev["event_type"])
+            ev_amt = float(ev["amount"])
+            ev_qty = (
+                abs(float(ev["quantity_delta"]))
+                if ev["quantity_delta"] is not None
+                else None
+            )
+            cur_cost = float(holding["cost_basis"])
+            cur_val = float(holding["current_value"])
+            cur_qty = (
+                float(holding["quantity"]) if holding["quantity"] is not None else None
+            )
+
+            if ev_type == "contribution":
+                new_cost = max(0.0, round(cur_cost - ev_amt, 2))
+                new_val = max(0.0, round(cur_val - ev_amt, 2))
+                new_qty = (
+                    max(0.0, round((cur_qty or 0.0) - ev_qty, 8))
+                    if ev_qty is not None
+                    else cur_qty
+                )
+                conn.execute(
+                    """
+                    UPDATE investments
+                    SET cost_basis = ?, current_value = ?, quantity = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (new_cost, new_val, new_qty, int(ev["investment_id"])),
+                )
+            elif ev_type == "capex":
+                new_cost = max(0.0, round(cur_cost - ev_amt, 2))
+                conn.execute(
+                    """
+                    UPDATE investments
+                    SET cost_basis = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (new_cost, int(ev["investment_id"])),
+                )
+            elif ev_type == "fee":
+                new_val = round(cur_val + ev_amt, 2)
+                conn.execute(
+                    """
+                    UPDATE investments
+                    SET current_value = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (new_val, int(ev["investment_id"])),
+                )
+            elif ev_type == "withdrawal":
+                new_val = round(cur_val + ev_amt, 2)
+                if cur_val > 0 and new_val > 0 and cur_cost > 0:
+                    remaining_ratio = cur_val / new_val
+                    new_cost = round(cur_cost / remaining_ratio, 2)
+                else:
+                    new_cost = round(cur_cost + ev_amt, 2)
+                new_qty = (
+                    round((cur_qty or 0.0) + ev_qty, 8)
+                    if ev_qty is not None
+                    else cur_qty
+                )
+                conn.execute(
+                    """
+                    UPDATE investments
+                    SET cost_basis = ?, current_value = ?, quantity = ?, updated_at = datetime('now')
+                    WHERE id = ?
+                    """,
+                    (new_cost, new_val, new_qty, int(ev["investment_id"])),
+                )
+
+        conn.execute("DELETE FROM investment_events WHERE id = ?", (clean_event_id,))
+        return True

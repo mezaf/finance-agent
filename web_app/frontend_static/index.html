@@ -42,6 +42,9 @@
           Money Leakage
           <span id="leakageTabBadge" class="nav-badge zero" title="Active leakage alerts">0</span>
         </button>
+        <button id="navInvestmentsBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('investments')">
+          Investments
+        </button>
         <button id="navDebtBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('debt')">
           Debt &amp; Net Worth
         </button>
@@ -296,8 +299,147 @@
 
     </main>
 
+    <!-- Investments & Two-Tier Wealth Portfolio Workspace (INT-008) -->
+    <main id="investmentsView" class="debt-area" style="display: none;">
+
+      <div class="inv-scope-bar">
+        <div class="scope-toggle-wrap" aria-label="Net Worth Scope">
+          <span class="scope-toggle-label">Net Worth Scope:</span>
+          <div class="currency-toggle" role="group" aria-label="Net Worth Scope">
+            <button id="invScopeTotalBtn" type="button" class="currency-btn active" aria-pressed="true" onclick="setNetWorthScope('total')">Total Wealth (incl. House &amp; Retirement)</button>
+            <button id="invScopeLiquidBtn" type="button" class="currency-btn" aria-pressed="false" onclick="setNetWorthScope('liquid')">Liquid &amp; Marketable Only</button>
+          </div>
+        </div>
+        <div class="debt-section-actions">
+          <button type="button" class="btn-teal" onclick="openInvestmentCheckinModal()">60s Price Check-In</button>
+          <button type="button" class="btn-secondary" onclick="openInvestmentEventModal()">+ Log Contribution / Event</button>
+          <button type="button" class="btn-primary" onclick="openInvestmentModal()">+ Add Holding</button>
+        </div>
+      </div>
+
+      <section class="kpi-strip" aria-label="Portfolio KPIs">
+        <article class="kpi-card">
+          <div id="invKpiValueLabel" class="kpi-label">Total Portfolio &amp; Net Equity</div>
+          <div id="invKpiValue" class="kpi-value-stack"><div class="kpi-value">—</div></div>
+          <div id="invKpiValueSub" class="kpi-sub"></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">Total Return (Gain + Yield)</div>
+          <div id="invKpiReturn" class="kpi-value-stack"><div class="kpi-value">—</div></div>
+          <div id="invKpiReturnSub" class="kpi-sub"></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">Ongoing Monthly (20% Target) <span id="invKpiMonthlyPct" class="section-count-pill">0%</span></div>
+          <div id="invKpiMonthlyValue" class="kpi-value-stack"><div class="kpi-value">—</div></div>
+          <div class="inv-progress-track"><div id="invKpiMonthlyBar" class="inv-progress-fill"></div></div>
+          <div id="invKpiMonthlySub" class="kpi-sub"></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-label">Est. Annual Passive Income</div>
+          <div id="invKpiPassiveValue" class="kpi-value-stack"><div class="kpi-value">—</div></div>
+          <div id="invKpiExposurePills" class="inv-exposure-pills"></div>
+        </article>
+      </section>
+
+      <section class="inv-two-col">
+        <div class="debt-section">
+          <div class="debt-section-header">
+            <div class="debt-section-left"><span class="section-title">Allocation, Liquidity &amp; Jurisdiction</span></div>
+          </div>
+          <div id="invAllocStackedBar" class="inv-stacked-bar"></div>
+          <div id="invAllocBreakdown" class="inv-alloc-breakdown"></div>
+          <div class="inv-jurisdiction-block">
+            <div class="inv-jurisdiction-head">
+              <span class="field-label">Custody / Country-Risk Split</span>
+              <span id="invJurisdictionLabel" class="kpi-sub">—</span>
+            </div>
+            <div id="invJurisdictionBar" class="inv-stacked-bar inv-stacked-bar-thin"></div>
+          </div>
+        </div>
+        <div class="debt-section">
+          <div class="debt-section-header">
+            <div class="debt-section-left">
+              <span class="section-title">Ongoing Monthly Investment Plans</span>
+              <span id="invPlansProgressPill" class="section-count-pill">0/0</span>
+            </div>
+          </div>
+          <div id="invRecurringPlansList" class="inv-plans-list"></div>
+          <div class="budget-empty-note">Bank transfers tagged <code>investment_move</code> credit your 20% Savings &amp; Invest target without inflating consumption expenses.</div>
+        </div>
+      </section>
+
+      <div id="invFilterStrip" class="inv-filter-strip" role="group" aria-label="Filter holdings by asset class">
+        <button type="button" class="leak-filter-btn active" aria-pressed="true" data-inv-filter="all" onclick="setInvestmentsFilter('all')">All Holdings</button>
+        <button type="button" class="leak-filter-btn" aria-pressed="false" data-inv-filter="stock" onclick="setInvestmentsFilter('stock')">Stocks &amp; CEDEARs</button>
+        <button type="button" class="leak-filter-btn" aria-pressed="false" data-inv-filter="bond" onclick="setInvestmentsFilter('bond')">Bonds &amp; ONs</button>
+        <button type="button" class="leak-filter-btn" aria-pressed="false" data-inv-filter="retirement" onclick="setInvestmentsFilter('retirement')">Offshore Retirement</button>
+        <button type="button" class="leak-filter-btn" aria-pressed="false" data-inv-filter="real_estate" onclick="setInvestmentsFilter('real_estate')">House / Real Estate</button>
+      </div>
+
+      <section id="invSecStock" class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">Stocks, ETFs &amp; CEDEARs</span>
+            <span class="section-count-pill">Market Liquid</span>
+          </div>
+          <span id="invStockSectionTotal" class="kpi-sub"></span>
+        </div>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead><tr><th>Ticker / Name</th><th>Custodian</th><th>Shares</th><th>Cost Basis</th><th>Current Value</th><th>Unrealized P&amp;L</th><th></th></tr></thead>
+            <tbody id="invStocksBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="invSecBond" class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left">
+            <span class="section-title">Bonds, Corporate ONs &amp; Funds</span>
+            <span class="section-count-pill">Fixed Income</span>
+          </div>
+          <span id="invBondSectionTotal" class="kpi-sub"></span>
+        </div>
+        <div class="rules-table-wrapper">
+          <table class="rules-table">
+            <thead><tr><th>Instrument</th><th>Custodian</th><th>Nominal</th><th>Coupon / TNA</th><th>Maturity &amp; Next Payout</th><th>Cost Basis</th><th>Market Value</th><th>P&amp;L</th></tr></thead>
+            <tbody id="invBondsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="inv-two-col">
+        <div id="invSecRetirement" class="debt-section">
+          <div class="debt-section-header"><div class="debt-section-left"><span class="section-title">Offshore Retirement</span><span class="section-count-pill">Long-Term Locked</span></div></div>
+          <div id="invRetirementCards" class="uva-metrics-grid"></div>
+        </div>
+        <div id="invSecRealEstate" class="debt-section">
+          <div class="debt-section-header"><div class="debt-section-left"><span class="section-title">House / Real Estate</span><span class="section-count-pill">Illiquid Equity</span></div></div>
+          <div id="invRealEstateCards" class="uva-metrics-grid"></div>
+        </div>
+      </section>
+
+      <section class="debt-section">
+        <div class="debt-section-header">
+          <div class="debt-section-left"><span class="section-title">Recent Investment Events</span></div>
+          <span class="kpi-sub">Separates contributions from market return &amp; yield</span>
+        </div>
+        <div id="invEventsList"></div>
+      </section>
+    </main>
+
     <!-- Debt & Net Worth Workspace (INT-004 & INT-005) -->
     <main id="debtView" class="debt-area" style="display: none;">
+
+      <div class="inv-scope-bar">
+        <div class="scope-toggle-wrap" aria-label="Net Worth Scope">
+          <span class="scope-toggle-label">Net Worth Scope:</span>
+          <div class="currency-toggle" role="group" aria-label="Net Worth Scope">
+            <button id="nwScopeTotalBtn" type="button" class="currency-btn active" aria-pressed="true" onclick="setNetWorthScope('total')">Total Wealth</button>
+            <button id="nwScopeLiquidBtn" type="button" class="currency-btn" aria-pressed="false" onclick="setNetWorthScope('liquid')">Liquid &amp; Marketable Only</button>
+          </div>
+        </div>
+      </div>
 
       <!-- Net Worth Equation Strip (INT-005: Liquid + Investments - Debt) -->
       <section id="netWorthKpiStrip" class="kpi-strip" aria-label="Net Worth Equation">
@@ -1232,6 +1374,213 @@
   </div>
 
   <!-- Category Rule Conflict Resolution Modal (INT-001 c3) -->
+  <!-- Investment Holding Modal (INT-008) -->
+  <div id="investmentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="investmentModalTitle" onclick="handleInvestmentModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="investmentModalTitle" class="modal-title">Add Investment Holding</h2>
+          <p class="modal-subtitle">Manual, local-only valuations. No paid price feeds or scrapers.</p>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="closeInvestmentModal()" aria-label="Close holding modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="investmentForm" class="rates-form" onsubmit="handleSaveInvestment(event)">
+          <input id="invEditIdInput" type="hidden" value="" />
+          <div id="invVehicleTypeSelector" class="inv-vehicle-selector" role="group" aria-label="Vehicle type">
+            <button type="button" class="leak-filter-btn active" data-vtype="stock" aria-pressed="true" onclick="setInvestmentModalVehicleType('stock')">Stock / ETF</button>
+            <button type="button" class="leak-filter-btn" data-vtype="bond" aria-pressed="false" onclick="setInvestmentModalVehicleType('bond')">Bond / ON</button>
+            <button type="button" class="leak-filter-btn" data-vtype="fund_deposit" aria-pressed="false" onclick="setInvestmentModalVehicleType('fund_deposit')">Fund / Plazo Fijo</button>
+            <button type="button" class="leak-filter-btn" data-vtype="retirement" aria-pressed="false" onclick="setInvestmentModalVehicleType('retirement')">Retirement</button>
+            <button type="button" class="leak-filter-btn" data-vtype="real_estate" aria-pressed="false" onclick="setInvestmentModalVehicleType('real_estate')">House</button>
+          </div>
+          <div class="debt-form-grid">
+            <div class="field-group span-2">
+              <label class="field-label" for="invNameInput">Name / Label</label>
+              <input id="invNameInput" class="form-input" type="text" placeholder="e.g. VOO, YPF ON 2029, Primary Residence" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invCustodianInput">Custodian / Broker</label>
+              <input id="invCustodianInput" class="form-input" type="text" placeholder="e.g. IBKR, Balanz, IOL" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invCurrencySelect">Currency</label>
+              <select id="invCurrencySelect" class="form-select"><option value="USD">USD</option><option value="ARS">ARS</option></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invJurisdictionSelect">Jurisdiction</label>
+              <select id="invJurisdictionSelect" class="form-select"><option value="offshore">Offshore</option><option value="onshore">Onshore</option></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invLiquiditySelect">Liquidity Tier</label>
+              <select id="invLiquiditySelect" class="form-select">
+                <option value="market_liquid">Market Liquid</option>
+                <option value="long_term_locked">Long-Term Locked</option>
+                <option value="illiquid_equity">Illiquid Equity</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invCostBasisInput">Cost Basis</label>
+              <input id="invCostBasisInput" class="form-input" type="number" step="0.01" min="0" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invCurrentValueInput">Current Value</label>
+              <input id="invCurrentValueInput" class="form-input" type="number" step="0.01" min="0" required />
+            </div>
+          </div>
+
+          <div id="invQtyTickerGroup" class="debt-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="invTickerInput">Ticker (Optional)</label>
+              <input id="invTickerInput" class="form-input" type="text" placeholder="e.g. VOO, AL30D" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invQuantityInput">Quantity / Nominal (Optional)</label>
+              <input id="invQuantityInput" class="form-input" type="number" step="0.0001" min="0" />
+            </div>
+          </div>
+
+          <div id="invBondFieldsGroup" class="debt-form-grid" style="display: none;">
+            <div class="field-group">
+              <label class="field-label" for="invCouponRateInput">Coupon / TNA (%)</label>
+              <input id="invCouponRateInput" class="form-input" type="number" step="0.01" min="0" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invMaturityDateInput">Maturity Date</label>
+              <input id="invMaturityDateInput" class="form-input" type="date" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invNextPayoutInput">Next Payout Date</label>
+              <input id="invNextPayoutInput" class="form-input" type="date" />
+            </div>
+          </div>
+
+          <div id="invRetirementFieldsGroup" class="debt-form-grid" style="display: none;">
+            <div class="field-group">
+              <label class="field-label" for="invRecurringTargetInput">Monthly Plan Target (Optional)</label>
+              <input id="invRecurringTargetInput" class="form-input" type="number" step="0.01" min="0" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invUnlockDateInput">Unlock Date (Optional)</label>
+              <input id="invUnlockDateInput" class="form-input" type="date" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invAnnualFeeInput">Annual Fee (%)</label>
+              <input id="invAnnualFeeInput" class="form-input" type="number" step="0.01" min="0" />
+            </div>
+          </div>
+
+          <div id="invRealEstateFieldsGroup" class="debt-form-grid" style="display: none;">
+            <div class="field-group span-2">
+              <label class="field-label" for="invLinkedDebtSelect">Linked Mortgage / Loan</label>
+              <select id="invLinkedDebtSelect" class="form-select"><option value="">None (Unencumbered)</option></select>
+            </div>
+          </div>
+
+          <div class="debt-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="invLinkedAccountSelect">Linked Account (Optional)</label>
+              <select id="invLinkedAccountSelect" class="form-select"><option value="">None (Standalone Holding)</option></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invNotesInput">Notes (Optional)</label>
+              <input id="invNotesInput" class="form-input" type="text" />
+            </div>
+          </div>
+
+          <div class="rates-form-actions">
+            <span id="invFormFeedback" class="triage-status-pill" aria-live="polite"></span>
+            <button id="saveInvestmentBtn" type="submit" class="btn-primary">Save Holding</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Investment Event Modal (INT-008) -->
+  <div id="investmentEventModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="investmentEventModalTitle" onclick="handleInvestmentEventModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="investmentEventModalTitle" class="modal-title">Log Contribution / Investment Event</h2>
+          <p class="modal-subtitle">Contributions are tracked separately from market return and yield.</p>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="closeInvestmentEventModal()" aria-label="Close event modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="investmentEventForm" class="rates-form" onsubmit="handleSaveInvestmentEvent(event)">
+          <div class="debt-form-grid">
+            <div class="field-group span-2">
+              <label class="field-label" for="invEventHoldingSelect">Holding / Plan</label>
+              <select id="invEventHoldingSelect" class="form-select" onchange="handleInvEventHoldingChange()"></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invEventTypeSelect">Event Type</label>
+              <select id="invEventTypeSelect" class="form-select">
+                <option value="contribution">Contribution / Buy</option>
+                <option value="dividend_coupon">Dividend / Coupon</option>
+                <option value="capex">Capex / Plan Fee</option>
+                <option value="fee">Fee</option>
+                <option value="withdrawal">Withdrawal / Sale</option>
+                <option value="valuation">Valuation</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invEventDateInput">Date</label>
+              <input id="invEventDateInput" class="form-input" type="date" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invEventAmountInput">Amount</label>
+              <input id="invEventAmountInput" class="form-input" type="number" step="0.01" min="0.01" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invEventCurrencySelect">Currency</label>
+              <select id="invEventCurrencySelect" class="form-select"><option value="USD">USD</option><option value="ARS">ARS</option></select>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invEventQtyDeltaInput">Units / Qty Delta (Optional)</label>
+              <input id="invEventQtyDeltaInput" class="form-input" type="number" step="0.0001" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="invEventNoteInput">Note (Optional)</label>
+              <input id="invEventNoteInput" class="form-input" type="text" />
+            </div>
+          </div>
+          <div class="rates-form-actions">
+            <span id="invEventFeedback" class="triage-status-pill" aria-live="polite"></span>
+            <button id="saveInvestmentEventBtn" type="submit" class="btn-primary">Save Event</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 60-Second Investment Valuation Check-In Modal (INT-008) -->
+  <div id="investmentCheckinModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="investmentCheckinModalTitle" onclick="handleInvestmentCheckinModalBackdropClick(event)">
+    <div class="modal-dialog" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="investmentCheckinModalTitle" class="modal-title">60-Second Valuation Check-In</h2>
+          <p class="modal-subtitle">Manual prices &amp; balances. Updates Total Wealth and P&amp;L instantly.</p>
+        </div>
+        <button type="button" class="modal-close-btn" onclick="closeInvestmentCheckinModal()" aria-label="Close check-in modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="investmentCheckinForm" class="rates-form" onsubmit="handleSaveInvestmentCheckin(event)">
+          <div class="field-group">
+            <label class="field-label" for="invCheckinDateInput">As-of Date</label>
+            <input id="invCheckinDateInput" class="form-input" type="date" required />
+          </div>
+          <div id="invCheckinRowsContainer" class="inv-checkin-rows"></div>
+          <div class="rates-form-actions">
+            <span id="invCheckinFeedback" class="triage-status-pill" aria-live="polite"></span>
+            <button id="saveInvestmentCheckinBtn" type="submit" class="btn-primary">Apply Valuations</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
   <div id="ruleConflictModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ruleConflictModalTitle" onclick="handleRuleConflictModalBackdropClick(event)">
     <div class="modal-dialog" onclick="event.stopPropagation()">
       <div class="modal-header rule-conflict-header">
@@ -1285,6 +1634,7 @@
   <script src="/js/state.js"></script>
   <script src="/js/charts.js"></script>
   <script src="/js/leakage.js"></script>
+  <script src="/js/investments.js"></script>
   <script src="/js/debt_networth.js"></script>
   <script src="/js/triage.js"></script>
   <script src="/js/assistant.js"></script>

@@ -10,7 +10,9 @@ const LEAKAGE_SIGNAL_LABELS = {
   duplicate_charge: 'Duplicate Charge',
   fees_fx_tax: 'Fees & FX Tax',
   uncategorized_blind_spot: 'Uncategorized',
-  gastos_hormiga: 'Gastos Hormiga'
+  gastos_hormiga: 'Gastos Hormiga',
+  investment_fee_drag: 'Fee Drag',
+  bond_maturity_upcoming: 'Bond Maturity'
 };
 
 const LEAKAGE_STATUS_LABELS = {
@@ -207,6 +209,13 @@ function renderLeakageEvidenceHtml(alert) {
         bits.push(`Local suggestions: ${sugList.map(x => `<b>${escapeHtml(x)}</b>`).join(' · ')}`);
       }
     }
+  } else if (type === 'investment_fee_drag') {
+    if (ev.annual_fee_pct != null) bits.push(`Annual Fee: <b>${escapeHtml(Number(ev.annual_fee_pct).toFixed(2))}%/yr</b>`);
+    if (ev.current_value != null) bits.push(`Balance: <b>${escapeHtml(formatCurrencyScalar(ev.current_value, curr))}</b>`);
+  } else if (type === 'bond_maturity_upcoming') {
+    if (ev.maturity_date) bits.push(`Maturity: <b>${escapeHtml(ev.maturity_date)}</b>`);
+    if (ev.days_to_maturity != null) bits.push(`In <b>${escapeHtml(ev.days_to_maturity)} days</b>`);
+    if (ev.coupon_rate_pct != null) bits.push(`Coupon: <b>${escapeHtml(Number(ev.coupon_rate_pct).toFixed(2))}%</b>`);
   }
 
   if (!bits.length) return '';

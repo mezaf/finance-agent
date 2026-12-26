@@ -66,6 +66,13 @@ let activeDebtPaymentsList = [];
 let netWorthData = null;
 let recentSnapshotsList = [];
 
+// Investments & Two-Tier Wealth Portfolio State (INT-008)
+let netWorthScope = 'total'; // 'total' | 'liquid'
+let investmentsSummary = null;
+let investmentsFilter = 'all'; // 'all' | 'stock' | 'bond' | 'retirement' | 'real_estate'
+let activeInvestmentsList = [];
+let investmentsModalVehicleType = 'stock';
+
 // Money Leakage & Local Semantic Search State (INT-006)
 let leakageData = null;
 let activeLeakageSignalFilter = 'all';

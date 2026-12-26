@@ -678,6 +678,9 @@ function setCurrencyMode(convertTo) {
   fetchAndRenderLiveCharts(activeMonthFilter, activeMacroFilter, activeConvertTo, activeAccountScope);
   fetchAndRenderBudget({ silent: true });
   fetchAndRenderLeakage({ silent: true });
+  if (activeView === 'investments' || investmentsSummary) {
+    fetchAndRenderInvestments({ silent: true });
+  }
   if (activeView === 'debt' || debtSummaryData || netWorthData) {
     fetchAndRenderDebt({ silent: true });
     fetchAndRenderNetWorth({ silent: true });
@@ -927,6 +930,9 @@ async function handleSaveFxRate(event) {
       ]);
     }
     await fetchAndRenderLeakage({ silent: true });
+    if (activeView === 'investments' || investmentsSummary) {
+      await fetchAndRenderInvestments({ silent: true });
+    }
   } catch (err) {
     showInlineFeedback('fxRateFeedback', err.message || 'Could not save FX rate.', true);
     setAppStatus('error', 'FX save failed');
@@ -966,6 +972,9 @@ async function deleteFxRate(asOfDate, btnEl) {
       ]);
     }
     await fetchAndRenderLeakage({ silent: true });
+    if (activeView === 'investments' || investmentsSummary) {
+      await fetchAndRenderInvestments({ silent: true });
+    }
   } catch (err) {
     showInlineFeedback('fxRateFeedback', err.message || 'Delete failed.', true);
     setAppStatus('error', 'Delete failed');
@@ -1025,6 +1034,9 @@ async function handleSaveUvaRate(event) {
       ]);
     }
     await fetchAndRenderLeakage({ silent: true });
+    if (activeView === 'investments' || investmentsSummary) {
+      await fetchAndRenderInvestments({ silent: true });
+    }
   } catch (err) {
     showInlineFeedback('uvaRateFeedback', err.message || 'Could not save UVA rate.', true);
     setAppStatus('error', 'UVA save failed');
@@ -1058,6 +1070,9 @@ async function deleteUvaRate(asOfDate, btnEl) {
       ]);
     }
     await fetchAndRenderLeakage({ silent: true });
+    if (activeView === 'investments' || investmentsSummary) {
+      await fetchAndRenderInvestments({ silent: true });
+    }
   } catch (err) {
     showInlineFeedback('uvaRateFeedback', err.message || 'Delete failed.', true);
     setAppStatus('error', 'Delete failed');

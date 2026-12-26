@@ -44,3 +44,7 @@ Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time 
 ## Verification Criteria (`tests/intent_evals/`)
 1. Given Liquid (`1,000 USD` + `500,000 ARS`), Investments (`3,000 USD`), and Debt (`1,000,000 ARS` including a UVA loan) at `fx = 1,000 ARS/USD`: Net Worth unified in USD equals `1,000 + 500 + 3,000 - 1,000 = 3,500 USD` (`INV-01`, `INV-04`).
 2. Multiple balance snapshots for the same account within one month use only the latest snapshot on or before month-end (`INV-07`).
+
+---
+
+> **Phase 5 Evolution ([`INT-008`](INT-008-investments-and-wealth-portfolio.md))**: `accounts.asset_class` stays strictly `('liquid', 'investment', 'liability')`, while `INT-008` extends `get_net_worth` with `scope='total'|'liquid'` and dedicated `investments` holdings (`stock`, `bond`, `retirement`, `real_estate`, `fund_deposit`) so **Total Net Worth** includes House (linked to `debts`) & Offshore Retirement while **Liquid & Marketable Net Worth** preserves the accessible runway view.

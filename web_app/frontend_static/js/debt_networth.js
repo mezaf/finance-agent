@@ -822,10 +822,12 @@ async function fetchAndRenderNetWorth(options = {}) {
     setAppStatus('loading', 'Loading net worth...');
   }
 
-  let url = '/api/net_worth';
+  const params = new URLSearchParams();
+  params.append('scope', netWorthScope || 'total');
   if (activeConvertTo) {
-    url += `?convert_to=${encodeURIComponent(activeConvertTo)}`;
+    params.append('convert_to', activeConvertTo);
   }
+  const url = `/api/net_worth?${params.toString()}`;
 
   try {
     const res = await fetch(url);
@@ -851,6 +853,7 @@ async function fetchAndRenderNetWorth(options = {}) {
 }
 
 function renderNetWorthView() {
+  updateNetWorthScopeUI();
   renderNetWorthKpiStrip();
   renderNetWorthTimelineChart();
   renderNetWorthAccountsList();
@@ -859,7 +862,9 @@ function renderNetWorthView() {
 function renderNetWorthKpiStrip() {
   const liqEl = document.getElementById('nwKpiLiquidValue');
   const invEl = document.getElementById('nwKpiInvestValue');
+  const invSubEl = document.getElementById('nwKpiInvestSub');
   const debtEl = document.getElementById('nwKpiDebtValue');
+  const debtSubEl = document.getElementById('nwKpiDebtSub');
   const nwEl = document.getElementById('nwKpiNetWorthValue');
   const metaEl = document.getElementById('nwKpiNetWorthMeta');
   const asOfPill = document.getElementById('netWorthAsOfPill');
@@ -874,14 +879,44 @@ function renderNetWorthKpiStrip() {
     return;
   }
 
+  const scope = netWorthData.scope || netWorthScope || 'total';
   if (liqEl) liqEl.innerHTML = renderSignedSummaryKpiHtml(netWorthData.liquid_assets, false);
   if (invEl) invEl.innerHTML = renderSignedSummaryKpiHtml(netWorthData.investment_assets, false);
   if (debtEl) debtEl.innerHTML = renderSignedSummaryKpiHtml(netWorthData.total_debt, false);
   if (nwEl) nwEl.innerHTML = renderSignedSummaryKpiHtml(netWorthData.net_worth, true);
-  if (asOfPill) asOfPill.textContent = `As of ${netWorthData.as_of_date || '—'}`;
+  if (asOfPill) {
+    const scopeTag = scope === 'liquid' ? 'Liquid & Marketable' : 'Total Wealth';
+    asOfPill.textContent = `As of ${netWorthData.as_of_date || '—'} · ${scopeTag}`;
+  }
+
+  const reAssets = netWorthData.real_estate_assets || null;
+  const reInline = reAssets ? formatCurrencySummaryInline(reAssets, '') : '';
+  const tiers = netWorthData.wealth_tiers || null;
+  const reNetEqInline = (tiers && tiers.real_estate_net_equity)
+    ? formatCurrencySummaryInline(tiers.real_estate_net_equity, '')
+    : '';
+
+  if (invSubEl) {
+    if (scope === 'liquid') {
+      invSubEl.textContent = 'Marketable investments only (excl. Retirement & House)';
+    } else if (reInline && reInline !== 'ARS 0.00') {
+      invSubEl.textContent = `Market + Retirement · House: ${reInline}`;
+    } else {
+      invSubEl.textContent = 'Brokers, CEDEARs, FCI, Retirement & Portfolio';
+    }
+  }
+
+  if (debtSubEl) {
+    debtSubEl.textContent = scope === 'liquid'
+      ? 'Non-mortgage debt only (cards + cuotas + loans)'
+      : 'Cards + cuotas + manual, UVA & mortgage loans';
+  }
 
   if (metaEl) {
     const pills = [];
+    if (scope === 'total' && reNetEqInline && reNetEqInline !== 'ARS 0.00') {
+      pills.push(`<span class="nw-delta-pill neutral">Home Equity ${escapeHtml(reNetEqInline)}</span>`);
+    }
     const delta = netWorthData.mom_delta;
     if (delta && typeof delta === 'object') {
       if (delta.currency && delta.amount != null && Number.isFinite(Number(delta.amount))) {

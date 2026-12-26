@@ -16,6 +16,7 @@ TIER 1: Layout & Budgeting Queries (100% deterministic SQL, no LLM reasoning)
   - get_uva_loan_monitor()
   - get_debt_summary()
   - get_net_worth()
+  - get_investment_portfolio_summary()
   - semantic_search_transactions()
   - suggest_category_for_transaction()
   - get_money_leakage()
@@ -48,6 +49,7 @@ from db.db import (
     list_budget_targets,
     list_debts,
     list_fx_rates,
+    list_investments,
     list_leakage_acknowledgments,
     list_uva_rates,
     search_transaction_vectors,
@@ -61,6 +63,7 @@ except ImportError:
 MODEL_NAME = "gemini-3.5-flash"
 SUPPORTED_CURRENCIES = ("ARS", "USD")
 VALID_ACCOUNT_SCOPES = ("all", "tdc")
+VALID_WEALTH_SCOPES = ("total", "liquid")
 BUDGET_MONTH_EXPR = (
     "strftime('%Y-%m', CASE WHEN account_type = 'tdc' THEN COALESCE(close_date, date) ELSE date END)"
 )
@@ -1004,7 +1007,7 @@ def get_budget_status(
         if existing is None or (row["month"] == target_month and existing["month"] != target_month):
             effective_targets[key] = row
 
-    # Actual unified net spend by (macro_group, currency)
+    # Actual unified net spend + Triage-confirmed investment_move outflows by (macro_group, currency)
     macro_rows = conn.execute(
         f"""
         SELECT COALESCE(NULLIF(TRIM(macro_group), ''), '10% Leisure & Others') AS macro_group,
@@ -1013,7 +1016,7 @@ def get_budget_status(
         FROM transactions
         WHERE excluded_from_budget = 0
           AND COALESCE(category, '') != 'Payment'
-          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
           AND {BUDGET_MONTH_EXPR} = ?
         GROUP BY macro_group, currency
         """,
@@ -1026,7 +1029,7 @@ def get_budget_status(
             key = (r["macro_group"], r["currency"])
             macro_actuals[key] = round(macro_actuals.get(key, 0.0) + val, 2)
 
-    # Actual unified net spend by (category, macro_group, currency)
+    # Actual unified net spend + Triage-confirmed investment_move outflows by (category, macro_group, currency)
     cat_rows = conn.execute(
         f"""
         SELECT COALESCE(NULLIF(TRIM(category), ''), 'Other/Uncategorized') AS category,
@@ -1036,7 +1039,7 @@ def get_budget_status(
         FROM transactions
         WHERE excluded_from_budget = 0
           AND COALESCE(category, '') != 'Payment'
-          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund')
+          AND COALESCE(flow_type, 'expense') IN ('expense', 'refund', 'investment_move')
           AND {BUDGET_MONTH_EXPR} = ?
         GROUP BY category, macro_group, currency
         """,
@@ -1059,6 +1062,47 @@ def get_budget_status(
         prev_any = cat_macro_any.get(cat)
         if prev_any is None or val > prev_any[0]:
             cat_macro_any[cat] = (val, macro)
+
+    # Standalone unlinked investment contributions (INT-008: linked events never double-count)
+    try:
+        standalone_inv_rows = conn.execute(
+            """
+            SELECT UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   ROUND(SUM(amount), 2) AS total
+            FROM investment_events
+            WHERE event_type = 'contribution'
+              AND linked_transaction_id IS NULL
+              AND strftime('%Y-%m', event_date) = ?
+            GROUP BY UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS'))
+            """,
+            (target_month,),
+        ).fetchall()
+        for r in standalone_inv_rows:
+            val = float(r["total"] or 0.0)
+            if val <= 0.0:
+                continue
+            curr = r["currency"]
+            macro_actuals[("20% Savings & Invest", curr)] = round(
+                macro_actuals.get(("20% Savings & Invest", curr), 0.0) + val, 2
+            )
+            cat_actuals[("Investment", curr)] = round(
+                cat_actuals.get(("Investment", curr), 0.0) + val, 2
+            )
+            prev_best = cat_macro_best.get(("Investment", curr))
+            if prev_best is None or val >= prev_best[0]:
+                cat_macro_best[("Investment", curr)] = (
+                    cat_actuals[("Investment", curr)],
+                    "20% Savings & Invest",
+                )
+            prev_any = cat_macro_any.get("Investment")
+            if prev_any is None or val >= prev_any[0]:
+                cat_macro_any["Investment"] = (
+                    cat_actuals[("Investment", curr)],
+                    "20% Savings & Invest",
+                )
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
 
     macro_results: list[dict[str, Any]] = []
     category_results: list[dict[str, Any]] = []
@@ -2121,17 +2165,42 @@ def _build_signed_currency_summary(
     }
 
 
+def _normalize_wealth_scope(scope: str | None) -> str:
+    if scope is None:
+        return "total"
+    if not isinstance(scope, str):
+        raise ValueError(f"Unsupported scope: {scope!r}")
+    cleaned = scope.strip().lower()
+    if cleaned not in VALID_WEALTH_SCOPES:
+        raise ValueError(
+            f"Unsupported scope '{scope}'. Expected one of: {', '.join(VALID_WEALTH_SCOPES)}."
+        )
+    return cleaned
+
+
+def _safe_list_investments(conn, active_only: bool = True) -> list[dict]:
+    try:
+        return list_investments(conn, active_only=active_only)
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return []
+        raise
+
+
 def _latest_asset_balances_as_of(
     conn,
     cutoff_date: str,
+    exclude_account_ids: set[int] | None = None,
 ) -> tuple[dict[str, float], dict[str, float], dict[int, list[dict[str, Any]]]]:
     """
     Compute latest balance snapshot per active liquid/investment (account_id, currency)
-    on or before cutoff_date (INV-07). Strictly excludes illiquid & liability accounts.
+    on or before cutoff_date (INV-07). Strictly excludes illiquid & liability accounts,
+    plus any account_ids linked to active investments rows to prevent double-counting.
     """
     liquid_by_curr: dict[str, float] = {}
     inv_by_curr: dict[str, float] = {}
     snapshots_by_account: dict[int, list[dict[str, Any]]] = {}
+    excluded = exclude_account_ids or set()
 
     try:
         rows = conn.execute(
@@ -2171,11 +2240,6 @@ def _latest_asset_balances_as_of(
         acct_id = int(r["account_id"])
         curr = r["currency"]
         bal = round(float(r["balance"] or 0.0), 2)
-        if r["asset_class"] == "liquid":
-            liquid_by_curr[curr] = liquid_by_curr.get(curr, 0.0) + bal
-        elif r["asset_class"] == "investment":
-            inv_by_curr[curr] = inv_by_curr.get(curr, 0.0) + bal
-
         snapshots_by_account.setdefault(acct_id, []).append({
             "id": int(r["id"]),
             "currency": curr,
@@ -2184,8 +2248,132 @@ def _latest_asset_balances_as_of(
             "source": r["source"],
             "note": r["note"],
         })
+        if acct_id in excluded:
+            continue
+        if r["asset_class"] == "liquid":
+            liquid_by_curr[curr] = liquid_by_curr.get(curr, 0.0) + bal
+        elif r["asset_class"] == "investment":
+            inv_by_curr[curr] = inv_by_curr.get(curr, 0.0) + bal
 
     return liquid_by_curr, inv_by_curr, snapshots_by_account
+
+
+def _latest_investment_balances_as_of(
+    conn,
+    active_investments: list[dict[str, Any]],
+    cutoff_date: str,
+    scope: str,
+) -> tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, float], dict[str, float]]:
+    """
+    Value active investments as of cutoff_date using latest 'valuation' event <= cutoff_date
+    (falling back to current_value only if holding.as_of_date <= cutoff_date) (INV-07).
+
+    Returns:
+      (scoped_inv_by_curr, scoped_re_by_curr, market_inv_by_curr, retirement_by_curr, re_gross_by_curr)
+    """
+    scoped_inv: dict[str, float] = {}
+    scoped_re: dict[str, float] = {}
+    market_inv: dict[str, float] = {}
+    retirement_inv: dict[str, float] = {}
+    re_gross: dict[str, float] = {}
+
+    if not active_investments:
+        return scoped_inv, scoped_re, market_inv, retirement_inv, re_gross
+
+    val_by_inv: dict[int, tuple[int, str, float, str]] = {}
+    post_val_events_by_inv: dict[int, list[tuple[int, str, str, float]]] = {}
+    try:
+        rows = conn.execute(
+            """
+            WITH ranked AS (
+                SELECT id,
+                       investment_id,
+                       event_date,
+                       amount,
+                       UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'USD')) AS currency,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY investment_id
+                           ORDER BY event_date DESC, id DESC
+                       ) AS rn
+                FROM investment_events
+                WHERE event_type = 'valuation'
+                  AND event_date <= ?
+            )
+            SELECT id, investment_id, event_date, amount, currency
+            FROM ranked
+            WHERE rn = 1
+            """,
+            (cutoff_date,),
+        ).fetchall()
+        for r in rows:
+            val_by_inv[int(r["investment_id"])] = (
+                int(r["id"]),
+                str(r["event_date"]),
+                round(float(r["amount"] or 0.0), 2),
+                str(r["currency"]),
+            )
+        delta_rows = conn.execute(
+            """
+            SELECT id, investment_id, event_date, event_type, amount
+            FROM investment_events
+            WHERE event_type IN ('contribution', 'withdrawal', 'fee')
+              AND event_date <= ?
+            ORDER BY event_date ASC, id ASC
+            """,
+            (cutoff_date,),
+        ).fetchall()
+        for dr in delta_rows:
+            post_val_events_by_inv.setdefault(int(dr["investment_id"]), []).append((
+                int(dr["id"]),
+                str(dr["event_date"]),
+                str(dr["event_type"]),
+                float(dr["amount"] or 0.0),
+            ))
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    for h in active_investments:
+        hid = int(h["id"])
+        tier = str(h.get("liquidity_tier") or "market_liquid")
+        h_curr = (h.get("currency") or "USD").strip().upper()
+        h_as_of = str(h.get("as_of_date") or "")
+
+        if h_as_of and cutoff_date >= h_as_of:
+            # At or after the holding's latest as_of_date, current_value already
+            # reflects the latest valuation plus all contributions/withdrawals/fees.
+            val = round(float(h.get("current_value") or 0.0), 2)
+            val_curr = h_curr
+        elif hid in val_by_inv:
+            val_id, val_date, base_val, val_curr = val_by_inv[hid]
+            adj_val = base_val
+            for ev_id, ev_date, ev_type, ev_amt in post_val_events_by_inv.get(hid, []):
+                if (ev_date, ev_id) <= (val_date, val_id):
+                    continue
+                if ev_type == "contribution":
+                    adj_val += ev_amt
+                elif ev_type in ("withdrawal", "fee"):
+                    adj_val = max(0.0, adj_val - ev_amt)
+            val = round(adj_val, 2)
+        else:
+            continue
+
+        if val <= 0.0:
+            continue
+
+        if tier == "market_liquid":
+            market_inv[val_curr] = market_inv.get(val_curr, 0.0) + val
+            scoped_inv[val_curr] = scoped_inv.get(val_curr, 0.0) + val
+        elif tier == "long_term_locked":
+            retirement_inv[val_curr] = retirement_inv.get(val_curr, 0.0) + val
+            if scope == "total":
+                scoped_inv[val_curr] = scoped_inv.get(val_curr, 0.0) + val
+        elif tier == "illiquid_equity":
+            re_gross[val_curr] = re_gross.get(val_curr, 0.0) + val
+            if scope == "total":
+                scoped_re[val_curr] = scoped_re.get(val_curr, 0.0) + val
+
+    return scoped_inv, scoped_re, market_inv, retirement_inv, re_gross
 
 
 def _native_debt_by_currency_at_uva(
@@ -2227,40 +2415,115 @@ def get_net_worth(
     conn,
     as_of_date: str | None = None,
     convert_to: str | None = None,
+    scope: str = "total",
 ) -> dict:
     """
-    Compute Net Worth = Liquid Assets + Investments - Total Debt using latest
-    balance_snapshots per account on or before cutoff_date (INV-01, INV-04, INV-07),
-    paired with a monthly Net Worth timeline, MoM delta, Savings Rate, and
-    accounts_latest check-in state (INT-005).
+    Compute Two-Tier Net Worth using latest balance_snapshots and investment valuations
+    on or before cutoff_date (INV-01, INV-04, INV-07, INT-005, INT-008):
+      - scope='total': Liquid Cash + Market Investments + Retirement + Real Estate - Total Debt
+      - scope='liquid': Liquid Cash + Market Investments - Non-Mortgage Debt
     """
+    clean_scope = _normalize_wealth_scope(scope)
     clean_as_of = _validate_iso_date_filter(as_of_date)
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    active_investments = _safe_list_investments(conn, active_only=True)
+    linked_account_ids = {
+        int(h["account_id"])
+        for h in active_investments
+        if h.get("account_id") is not None
+    }
+    linked_mortgage_debt_ids = {
+        int(h["linked_debt_id"])
+        for h in active_investments
+        if str(h.get("vehicle_type")) == "real_estate" and h.get("linked_debt_id") is not None
+    }
 
     if clean_as_of is not None:
         cutoff_date = clean_as_of
     else:
-        latest_snap_date = None
+        candidate_dates: list[str] = []
         try:
-            row = conn.execute(
-                """
-                SELECT MAX(s.as_of_date) AS latest_date
-                FROM balance_snapshots s
-                JOIN accounts a ON a.id = s.account_id
-                WHERE a.is_active = 1
-                  AND a.asset_class IN ('liquid', 'investment')
-                """
-            ).fetchone()
+            if linked_account_ids:
+                placeholders = ", ".join("?" for _ in linked_account_ids)
+                row = conn.execute(
+                    f"""
+                    SELECT MAX(s.as_of_date) AS latest_date
+                    FROM balance_snapshots s
+                    JOIN accounts a ON a.id = s.account_id
+                    WHERE a.is_active = 1
+                      AND a.asset_class IN ('liquid', 'investment')
+                      AND s.account_id NOT IN ({placeholders})
+                    """,
+                    sorted(linked_account_ids),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT MAX(s.as_of_date) AS latest_date
+                    FROM balance_snapshots s
+                    JOIN accounts a ON a.id = s.account_id
+                    WHERE a.is_active = 1
+                      AND a.asset_class IN ('liquid', 'investment')
+                    """
+                ).fetchone()
             if row and row["latest_date"]:
-                latest_snap_date = str(row["latest_date"])
+                candidate_dates.append(str(row["latest_date"]))
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc).lower():
                 raise
-        cutoff_date = latest_snap_date or datetime.now().strftime("%Y-%m-%d")
 
-    liquid_by_curr, inv_by_curr, snapshots_by_account = _latest_asset_balances_as_of(
-        conn, cutoff_date
+        scoped_holdings_for_dates = [
+            h
+            for h in active_investments
+            if clean_scope == "total" or str(h.get("liquidity_tier")) == "market_liquid"
+        ]
+        for h in scoped_holdings_for_dates:
+            if h.get("as_of_date"):
+                candidate_dates.append(str(h["as_of_date"]))
+        if scoped_holdings_for_dates:
+            try:
+                tier_clause = (
+                    " AND i.liquidity_tier = 'market_liquid'"
+                    if clean_scope == "liquid"
+                    else ""
+                )
+                ev_row = conn.execute(
+                    f"""
+                    SELECT MAX(e.event_date) AS latest_date
+                    FROM investment_events e
+                    JOIN investments i ON i.id = e.investment_id
+                    WHERE i.is_active = 1{tier_clause}
+                    """
+                ).fetchone()
+                if ev_row and ev_row["latest_date"]:
+                    candidate_dates.append(str(ev_row["latest_date"]))
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc).lower():
+                    raise
+
+        cutoff_date = max(candidate_dates) if candidate_dates else datetime.now().strftime("%Y-%m-%d")
+
+    liquid_by_curr, snap_inv_by_curr, snapshots_by_account = _latest_asset_balances_as_of(
+        conn, cutoff_date, exclude_account_ids=linked_account_ids
     )
+    (
+        inv_holdings_by_curr,
+        re_by_curr,
+        market_holdings_by_curr,
+        retirement_by_curr,
+        re_gross_by_curr,
+    ) = _latest_investment_balances_as_of(conn, active_investments, cutoff_date, clean_scope)
+
+    inv_by_curr: dict[str, float] = dict(snap_inv_by_curr)
+    for curr, val in inv_holdings_by_curr.items():
+        inv_by_curr[curr] = inv_by_curr.get(curr, 0.0) + val
+
+    market_investments_tier_by_curr: dict[str, float] = dict(snap_inv_by_curr)
+    for curr, val in market_holdings_by_curr.items():
+        market_investments_tier_by_curr[curr] = (
+            market_investments_tier_by_curr.get(curr, 0.0) + val
+        )
 
     native_debt_summary = get_debt_summary(conn, convert_to=None)
 
@@ -2272,9 +2535,26 @@ def get_net_worth(
 
     active_debts = _safe_list_debts(conn, active_only=True)
     active_uva_debts: list[dict[str, Any]] = []
+    re_linked_non_uva_by_curr: dict[str, float] = {}
+    re_linked_uva_debts: list[dict[str, Any]] = []
+
     for debt in active_debts:
+        debt_id = int(debt["id"])
+        is_linked_mortgage = debt_id in linked_mortgage_debt_ids
         unit = (debt.get("principal_unit") or "ARS").strip().upper()
         is_uva = bool(debt.get("is_uva_indexed")) or unit == "UVA"
+
+        if is_linked_mortgage:
+            if is_uva:
+                re_linked_uva_debts.append(debt)
+            elif unit in ("ARS", "USD"):
+                re_linked_non_uva_by_curr[unit] = re_linked_non_uva_by_curr.get(unit, 0.0) + round(
+                    float(debt["principal_remaining"]), 2
+                )
+
+        if clean_scope == "liquid" and is_linked_mortgage:
+            continue
+
         if is_uva:
             active_uva_debts.append(debt)
         elif unit in ("ARS", "USD"):
@@ -2292,13 +2572,23 @@ def get_net_worth(
     debt_by_curr = _native_debt_by_currency_at_uva(
         non_uva_debt_by_curr, active_uva_debts, cutoff_uva_val
     )
+    re_linked_debt_by_curr = _native_debt_by_currency_at_uva(
+        re_linked_non_uva_by_curr, re_linked_uva_debts, cutoff_uva_val
+    )
     uva_missing = bool(active_uva_debts and cutoff_uva_row is None)
 
     active_currencies = sorted(
-        set(liquid_by_curr.keys()) | set(inv_by_curr.keys()) | set(debt_by_curr.keys())
+        set(liquid_by_curr.keys())
+        | set(inv_by_curr.keys())
+        | set(re_by_curr.keys())
+        | set(debt_by_curr.keys())
     )
     total_assets_by_curr = {
-        curr: liquid_by_curr.get(curr, 0.0) + inv_by_curr.get(curr, 0.0)
+        curr: (
+            liquid_by_curr.get(curr, 0.0)
+            + inv_by_curr.get(curr, 0.0)
+            + re_by_curr.get(curr, 0.0)
+        )
         for curr in active_currencies
     }
     net_worth_by_curr = {
@@ -2312,6 +2602,9 @@ def get_net_worth(
     investment_assets = _build_signed_currency_summary(
         inv_by_curr, fx_ctx, currencies=active_currencies
     )
+    real_estate_assets = _build_signed_currency_summary(
+        re_by_curr, fx_ctx, currencies=active_currencies
+    )
     total_assets = _build_signed_currency_summary(
         total_assets_by_curr, fx_ctx, currencies=active_currencies
     )
@@ -2322,25 +2615,87 @@ def get_net_worth(
         net_worth_by_curr, fx_ctx, currencies=active_currencies
     )
 
-    # Monthly Net Worth timeline (most recent 12 snapshot months <= cutoff_date)
-    snapshot_months: list[str] = []
+    re_equity_currencies = sorted(set(re_gross_by_curr.keys()) | set(re_linked_debt_by_curr.keys()))
+    re_net_equity_by_curr = {
+        curr: re_gross_by_curr.get(curr, 0.0) - re_linked_debt_by_curr.get(curr, 0.0)
+        for curr in re_equity_currencies
+    }
+    wealth_tiers = {
+        "liquid_cash": _build_signed_currency_summary(liquid_by_curr, fx_ctx),
+        "market_investments": _build_signed_currency_summary(
+            market_investments_tier_by_curr, fx_ctx
+        ),
+        "retirement_locked": _build_signed_currency_summary(retirement_by_curr, fx_ctx),
+        "real_estate_gross": _build_signed_currency_summary(re_gross_by_curr, fx_ctx),
+        "real_estate_linked_debt": _build_signed_currency_summary(re_linked_debt_by_curr, fx_ctx),
+        "real_estate_net_equity": _build_signed_currency_summary(
+            re_net_equity_by_curr, fx_ctx, currencies=re_equity_currencies
+        ),
+    }
+
+    # Monthly Net Worth timeline (most recent 12 snapshot/valuation months <= cutoff_date)
+    snapshot_months_set: set[str] = set()
     try:
-        month_rows = conn.execute(
-            """
-            SELECT DISTINCT strftime('%Y-%m', s.as_of_date) AS month_key
-            FROM balance_snapshots s
-            JOIN accounts a ON a.id = s.account_id
-            WHERE a.is_active = 1
-              AND a.asset_class IN ('liquid', 'investment')
-              AND s.as_of_date <= ?
-            ORDER BY month_key ASC
-            """,
-            (cutoff_date,),
-        ).fetchall()
-        snapshot_months = [str(r["month_key"]) for r in month_rows if r["month_key"]]
+        if linked_account_ids:
+            placeholders = ", ".join("?" for _ in linked_account_ids)
+            month_rows = conn.execute(
+                f"""
+                SELECT DISTINCT strftime('%Y-%m', s.as_of_date) AS month_key
+                FROM balance_snapshots s
+                JOIN accounts a ON a.id = s.account_id
+                WHERE a.is_active = 1
+                  AND a.asset_class IN ('liquid', 'investment')
+                  AND s.as_of_date <= ?
+                  AND s.account_id NOT IN ({placeholders})
+                """,
+                [cutoff_date, *sorted(linked_account_ids)],
+            ).fetchall()
+        else:
+            month_rows = conn.execute(
+                """
+                SELECT DISTINCT strftime('%Y-%m', s.as_of_date) AS month_key
+                FROM balance_snapshots s
+                JOIN accounts a ON a.id = s.account_id
+                WHERE a.is_active = 1
+                  AND a.asset_class IN ('liquid', 'investment')
+                  AND s.as_of_date <= ?
+                """,
+                (cutoff_date,),
+            ).fetchall()
+        snapshot_months_set.update(str(r["month_key"]) for r in month_rows if r["month_key"])
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
             raise
+
+    if active_investments:
+        for h in active_investments:
+            if clean_scope == "liquid" and str(h.get("liquidity_tier")) != "market_liquid":
+                continue
+            h_date = str(h.get("as_of_date") or "")
+            if h_date and h_date <= cutoff_date and len(h_date) >= 7:
+                snapshot_months_set.add(h_date[:7])
+        try:
+            tier_clause = (
+                " AND i.liquidity_tier = 'market_liquid'"
+                if clean_scope == "liquid"
+                else ""
+            )
+            inv_m_rows = conn.execute(
+                f"""
+                SELECT DISTINCT strftime('%Y-%m', e.event_date) AS month_key
+                FROM investment_events e
+                JOIN investments i ON i.id = e.investment_id
+                WHERE i.is_active = 1{tier_clause}
+                  AND e.event_date <= ?
+                """,
+                (cutoff_date,),
+            ).fetchall()
+            snapshot_months_set.update(str(r["month_key"]) for r in inv_m_rows if r["month_key"])
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc).lower():
+                raise
+
+    snapshot_months = sorted(snapshot_months_set)
     if len(snapshot_months) > 12:
         snapshot_months = snapshot_months[-12:]
 
@@ -2349,7 +2704,16 @@ def get_net_worth(
 
     for m in snapshot_months:
         month_end = _month_end_date(m, cutoff_date)
-        m_liq, m_inv, _ = _latest_asset_balances_as_of(conn, month_end)
+        m_liq, m_snap_inv, _ = _latest_asset_balances_as_of(
+            conn, month_end, exclude_account_ids=linked_account_ids
+        )
+        m_inv_h, m_re, _, _, _ = _latest_investment_balances_as_of(
+            conn, active_investments, month_end, clean_scope
+        )
+        m_inv = dict(m_snap_inv)
+        for curr, val in m_inv_h.items():
+            m_inv[curr] = m_inv.get(curr, 0.0) + val
+
         m_uva_row = _safe_get_latest_uva_rate(conn, on_or_before=month_end) or fallback_uva_row
         m_uva_val = float(m_uva_row["ars_per_uva"]) if m_uva_row is not None else None
         m_debt_map = _native_debt_by_currency_at_uva(
@@ -2357,10 +2721,11 @@ def get_net_worth(
         )
 
         m_currencies = sorted(
-            set(m_liq.keys()) | set(m_inv.keys()) | set(m_debt_map.keys())
+            set(m_liq.keys()) | set(m_inv.keys()) | set(m_re.keys()) | set(m_debt_map.keys())
         )
         m_total_assets_map = {
-            curr: m_liq.get(curr, 0.0) + m_inv.get(curr, 0.0) for curr in m_currencies
+            curr: m_liq.get(curr, 0.0) + m_inv.get(curr, 0.0) + m_re.get(curr, 0.0)
+            for curr in m_currencies
         }
         m_nw_map = {
             curr: m_total_assets_map.get(curr, 0.0) - m_debt_map.get(curr, 0.0)
@@ -2369,6 +2734,7 @@ def get_net_worth(
 
         m_liquid_summary = _build_signed_currency_summary(m_liq, fx_ctx, currencies=m_currencies)
         m_invest_summary = _build_signed_currency_summary(m_inv, fx_ctx, currencies=m_currencies)
+        m_re_summary = _build_signed_currency_summary(m_re, fx_ctx, currencies=m_currencies)
         m_assets_summary = _build_signed_currency_summary(
             m_total_assets_map, fx_ctx, currencies=m_currencies
         )
@@ -2413,6 +2779,7 @@ def get_net_worth(
             "as_of_date": month_end,
             "liquid_assets": m_liquid_summary,
             "investment_assets": m_invest_summary,
+            "real_estate_assets": m_re_summary,
             "total_assets": m_assets_summary,
             "total_debt": m_debt_summary,
             "net_worth": m_nw_summary,
@@ -2464,6 +2831,7 @@ def get_net_worth(
 
     return {
         "as_of_date": cutoff_date,
+        "scope": clean_scope,
         "mode": fx_ctx["mode"],
         "currency": fx_ctx["currency"],
         "fx_applied": fx_ctx["fx_applied"],
@@ -2472,13 +2840,477 @@ def get_net_worth(
         "latest_uva": cutoff_uva_row,
         "liquid_assets": liquid_assets,
         "investment_assets": investment_assets,
+        "real_estate_assets": real_estate_assets,
         "total_assets": total_assets,
         "total_debt": total_debt,
         "net_worth": net_worth,
+        "wealth_tiers": wealth_tiers,
         "mom_delta": mom_delta,
         "latest_savings_rate": latest_savings_rate,
         "accounts_latest": accounts_latest,
         "timeline": timeline,
+    }
+
+
+# =====================================================================
+# Investments & Two-Tier Wealth Portfolio Summary (INT-008)
+# =====================================================================
+
+def get_investment_portfolio_summary(
+    conn,
+    *,
+    month: str | None = None,
+    convert_to: str | None = None,
+    scope: str = "total",
+) -> dict:
+    """
+    Deterministic multi-vehicle Investments & Wealth Portfolio summary (INT-008):
+      - Stocks/ETFs/CEDEARs, Bonds/ONs/Treasuries, Offshore Retirement, Real Estate
+      - Separates Net Contributed Cost Basis from Unrealized P&L + Realized Yield (INV-04)
+      - Computes Home Equity Bridge for real_estate linked to active debts (incl. UVA)
+      - Tracks ongoing DCA/retirement contributions, streaks, fee drag, & 20% budget progress
+    """
+    clean_scope = _normalize_wealth_scope(scope)
+    clean_month = _validate_month_filter(month)
+    target_month = clean_month or datetime.now().strftime("%Y-%m")
+    fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
+
+    target_year, target_m_num = map(int, target_month.split("-"))
+    last_day = calendar.monthrange(target_year, target_m_num)[1]
+    target_month_end = f"{target_year:04d}-{target_m_num:02d}-{last_day:02d}"
+    trailing_12m_start = f"{_add_months(target_month, -11)}-01"
+
+    active_holdings = _safe_list_investments(conn, active_only=True)
+    events_by_inv: dict[int, list[dict[str, Any]]] = {}
+    all_events_enriched: list[dict[str, Any]] = []
+    try:
+        ev_rows = conn.execute(
+            """
+            SELECT e.*,
+                   i.name AS investment_name,
+                   i.vehicle_type AS vehicle_type,
+                   i.liquidity_tier AS liquidity_tier,
+                   i.ticker AS ticker,
+                   t.file_name AS txn_file_name,
+                   t.source_file_id AS txn_source_file_id,
+                   t.description AS txn_description
+            FROM investment_events e
+            JOIN investments i ON i.id = e.investment_id
+            LEFT JOIN transactions t ON t.id = e.linked_transaction_id
+            WHERE i.is_active = 1
+            ORDER BY e.event_date DESC, e.id DESC
+            """
+        ).fetchall()
+        for r in ev_rows:
+            ev = dict(r)
+            if ev.get("linked_transaction_id") is not None:
+                src = _resolve_source_file({
+                    "file_name": ev.get("txn_file_name"),
+                    "source_file_id": ev.get("txn_source_file_id"),
+                })
+            else:
+                src = "manual_investment"
+            ev_item = {
+                "id": int(ev["id"]),
+                "investment_id": int(ev["investment_id"]),
+                "investment_name": ev["investment_name"],
+                "vehicle_type": ev["vehicle_type"],
+                "liquidity_tier": ev["liquidity_tier"],
+                "ticker": ev["ticker"],
+                "event_date": ev["event_date"],
+                "event_type": ev["event_type"],
+                "amount": round(float(ev["amount"] or 0.0), 2),
+                "currency": (ev.get("currency") or "USD").strip().upper(),
+                "quantity_delta": ev.get("quantity_delta"),
+                "unit_price": ev.get("unit_price"),
+                "linked_transaction_id": ev.get("linked_transaction_id"),
+                "linked_transaction_description": ev.get("txn_description"),
+                "source_file": src,
+                "note": ev.get("note"),
+                "created_at": ev.get("created_at"),
+            }
+            events_by_inv.setdefault(int(ev["investment_id"]), []).append(ev_item)
+            all_events_enriched.append(ev_item)
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+
+    debt_summary = get_debt_summary(conn, convert_to=None)
+    debts_by_id = {int(d["id"]): d for d in debt_summary.get("debts", [])}
+
+    latest_fx_row = _safe_get_latest_fx_rate(conn)
+    latest_mep = (
+        float(latest_fx_row["ars_per_usd_mep"])
+        if latest_fx_row is not None and latest_fx_row.get("ars_per_usd_mep")
+        else None
+    )
+    is_converted = (
+        fx_ctx["mode"] == "converted"
+        and fx_ctx["currency"] is not None
+        and fx_ctx["fx_applied"] is not None
+    )
+    target_curr = fx_ctx["currency"]
+    fx_rate = fx_ctx["fx_applied"]["rate"] if is_converted else None
+
+    scoped_holdings: list[dict[str, Any]] = []
+    net_val_by_curr: dict[str, float] = {}
+    gross_val_by_curr: dict[str, float] = {}
+    linked_mortgage_by_curr: dict[str, float] = {}
+    cost_basis_by_curr: dict[str, float] = {}
+    unrealized_pnl_by_curr: dict[str, float] = {}
+    realized_yield_by_curr: dict[str, float] = {}
+    total_return_by_curr: dict[str, float] = {}
+    passive_income_by_curr: dict[str, float] = {}
+
+    by_vehicle_raw: dict[str, dict[str, float]] = {}
+    by_liquidity_raw: dict[str, dict[str, float]] = {}
+    by_jurisdiction_raw: dict[str, dict[str, float]] = {}
+    by_currency_raw: dict[str, dict[str, float]] = {}
+
+    ongoing_plan_entries: list[dict[str, Any]] = []
+    scheduled_by_curr: dict[str, float] = {}
+    funded_by_curr: dict[str, float] = {}
+    scoped_ids: set[int] = set()
+
+    for h in active_holdings:
+        l_tier = str(h.get("liquidity_tier") or "market_liquid")
+        if clean_scope == "liquid" and l_tier != "market_liquid":
+            continue
+
+        hid = int(h["id"])
+        scoped_ids.add(hid)
+        curr = (h.get("currency") or "USD").strip().upper()
+        v_type = str(h["vehicle_type"])
+        jurisdiction = str(h.get("jurisdiction") or "onshore")
+        cost_basis = round(float(h.get("cost_basis") or 0.0), 2)
+        current_value = round(float(h.get("current_value") or 0.0), 2)
+        unrealized_pnl = round(current_value - cost_basis, 2)
+        unrealized_pnl_pct = (
+            round((unrealized_pnl / cost_basis) * 100.0, 2) if cost_basis > 0.0 else None
+        )
+
+        h_events = events_by_inv.get(hid, [])
+        realized_yield_total = round(
+            sum(e["amount"] for e in h_events if e["event_type"] == "dividend_coupon"),
+            2,
+        )
+        realized_yield_12m = round(
+            sum(
+                e["amount"]
+                for e in h_events
+                if e["event_type"] == "dividend_coupon"
+                and trailing_12m_start <= str(e["event_date"])[:10] <= target_month_end
+            ),
+            2,
+        )
+        total_return = round(unrealized_pnl + realized_yield_total, 2)
+
+        coupon_rate = h.get("coupon_rate_pct")
+        qty = h.get("quantity")
+        if coupon_rate is not None and float(coupon_rate) > 0.0:
+            base_for_coupon = (
+                float(qty)
+                if (v_type == "bond" and qty is not None and float(qty) > 0.0)
+                else current_value
+            )
+            est_annual_passive = round(base_for_coupon * float(coupon_rate) / 100.0, 2)
+        else:
+            est_annual_passive = realized_yield_12m
+
+        # Home Equity Bridge for real_estate holdings
+        linked_debt_info: dict[str, Any] | None = None
+        linked_debt_in_holding_curr: float | None = None
+        debt_fx_missing = False
+        net_equity: float | None = None
+        equity_pct: float | None = None
+        ltv_pct: float | None = None
+
+        if v_type == "real_estate":
+            net_equity = current_value
+            equity_pct = 100.0 if current_value > 0.0 else None
+            ltv_pct = 0.0 if current_value > 0.0 else None
+            if h.get("linked_debt_id") is not None:
+                debt = debts_by_id.get(int(h["linked_debt_id"]))
+                if debt is not None:
+                    d_unit = (debt.get("principal_unit") or "ARS").strip().upper()
+                    d_is_uva = bool(debt.get("is_uva_indexed")) or d_unit == "UVA"
+                    if d_is_uva:
+                        d_native_curr = "ARS"
+                        d_uva_missing = debt.get("current_ars_value") is None
+                        d_native_amt = (
+                            round(float(debt["current_ars_value"]), 2)
+                            if not d_uva_missing
+                            else 0.0
+                        )
+                    elif d_unit == "USD":
+                        d_native_curr = "USD"
+                        d_uva_missing = False
+                        d_native_amt = round(float(debt["principal_remaining"]), 2)
+                    else:
+                        d_native_curr = "ARS"
+                        d_uva_missing = False
+                        d_native_amt = round(float(debt["principal_remaining"]), 2)
+
+                    if not d_uva_missing and d_native_amt > 0.0:
+                        linked_mortgage_by_curr[d_native_curr] = (
+                            linked_mortgage_by_curr.get(d_native_curr, 0.0) + d_native_amt
+                        )
+
+                    if d_uva_missing:
+                        linked_debt_in_holding_curr = None
+                        net_equity = current_value
+                        equity_pct = None
+                        ltv_pct = None
+                    elif d_native_curr == curr:
+                        linked_debt_in_holding_curr = round(d_native_amt, 2)
+                        net_equity = round(current_value - linked_debt_in_holding_curr, 2)
+                        if current_value > 0.0:
+                            equity_pct = round((net_equity / current_value) * 100.0, 2)
+                            ltv_pct = round(
+                                (linked_debt_in_holding_curr / current_value) * 100.0, 2
+                            )
+                    else:
+                        if latest_mep is not None and latest_mep > 0.0:
+                            linked_debt_in_holding_curr = round(
+                                convert_amount(d_native_amt, d_native_curr, curr, latest_mep),
+                                2,
+                            )
+                            net_equity = round(current_value - linked_debt_in_holding_curr, 2)
+                            if current_value > 0.0:
+                                equity_pct = round((net_equity / current_value) * 100.0, 2)
+                                ltv_pct = round(
+                                    (linked_debt_in_holding_curr / current_value) * 100.0, 2
+                                )
+                        else:
+                            debt_fx_missing = True
+                            linked_debt_in_holding_curr = None
+                            net_equity = current_value
+                            equity_pct = None
+                            ltv_pct = None
+
+                    linked_debt_info = {
+                        "debt_id": int(debt["id"]),
+                        "name": debt["name"],
+                        "lender": debt["lender"],
+                        "is_uva_indexed": d_is_uva,
+                        "principal_unit": d_unit,
+                        "principal_remaining": float(debt["principal_remaining"]),
+                        "native_currency": d_native_curr,
+                        "native_amount": d_native_amt,
+                        "amount_in_holding_currency": linked_debt_in_holding_curr,
+                        "debt_fx_missing": debt_fx_missing,
+                        "uva_missing": d_uva_missing,
+                    }
+            net_value = net_equity if net_equity is not None else current_value
+        else:
+            net_value = current_value
+
+        # Ongoing DCA / Retirement Tracking
+        rec_target = (
+            round(float(h["recurring_target_amount"]), 2)
+            if (h.get("recurring_target_amount") is not None and float(h["recurring_target_amount"]) > 0.0)
+            else None
+        )
+        contrib_events = [e for e in h_events if e["event_type"] == "contribution"]
+        funded_this_month = round(
+            sum(e["amount"] for e in contrib_events if str(e["event_date"])[:7] == target_month),
+            2,
+        )
+        ytd_contributions = round(
+            sum(
+                e["amount"]
+                for e in contrib_events
+                if str(e["event_date"])[:4] == target_month[:4]
+                and str(e["event_date"])[:7] <= target_month
+            ),
+            2,
+        )
+        contrib_months_set = {
+            str(e["event_date"])[:7] for e in contrib_events if e.get("event_date")
+        }
+        prev_target_month = _add_months(target_month, -1)
+        if target_month in contrib_months_set:
+            anchor_m: str | None = target_month
+        elif prev_target_month in contrib_months_set:
+            anchor_m = prev_target_month
+        else:
+            anchor_m = None
+        streak_months = 0
+        while anchor_m is not None and anchor_m in contrib_months_set:
+            streak_months += 1
+            anchor_m = _add_months(anchor_m, -1)
+
+        is_funded_this_month = bool(rec_target is not None and funded_this_month >= rec_target)
+        annual_fee_pct = (
+            float(h["annual_fee_pct"]) if h.get("annual_fee_pct") is not None else None
+        )
+        estimated_annual_fee = (
+            round(current_value * annual_fee_pct / 100.0, 2)
+            if annual_fee_pct is not None
+            else None
+        )
+        fee_drag_alert = bool(annual_fee_pct is not None and annual_fee_pct > 1.25)
+
+        enriched: dict[str, Any] = dict(h)
+        enriched.update({
+            "currency": curr,
+            "cost_basis": cost_basis,
+            "current_value": current_value,
+            "net_value": round(net_value, 2),
+            "unrealized_pnl": unrealized_pnl,
+            "unrealized_pnl_pct": unrealized_pnl_pct,
+            "realized_yield_total": realized_yield_total,
+            "realized_yield_12m": realized_yield_12m,
+            "total_return": total_return,
+            "estimated_annual_passive_income": est_annual_passive,
+            "net_equity": net_equity,
+            "equity_pct": equity_pct,
+            "ltv_pct": ltv_pct,
+            "linked_debt": linked_debt_info,
+            "linked_debt_in_holding_currency": linked_debt_in_holding_curr,
+            "debt_fx_missing": debt_fx_missing,
+            "funded_this_month": funded_this_month,
+            "is_funded_this_month": is_funded_this_month,
+            "ytd_contributions": ytd_contributions,
+            "streak_months": streak_months,
+            "estimated_annual_fee": estimated_annual_fee,
+            "fee_drag_alert": fee_drag_alert,
+        })
+        if is_converted and target_curr and fx_rate:
+            enriched["converted_currency"] = target_curr
+            enriched["converted_current_value"] = round(
+                convert_amount(current_value, curr, target_curr, fx_rate), 2
+            )
+            enriched["converted_net_value"] = round(
+                convert_amount(net_value, curr, target_curr, fx_rate), 2
+            )
+            enriched["converted_cost_basis"] = round(
+                convert_amount(cost_basis, curr, target_curr, fx_rate), 2
+            )
+            enriched["converted_unrealized_pnl"] = round(
+                convert_amount(unrealized_pnl, curr, target_curr, fx_rate), 2
+            )
+
+        scoped_holdings.append(enriched)
+
+        if rec_target is not None:
+            scheduled_by_curr[curr] = round(scheduled_by_curr.get(curr, 0.0) + rec_target, 2)
+            funded_by_curr[curr] = round(funded_by_curr.get(curr, 0.0) + funded_this_month, 2)
+            ongoing_plan_entries.append({
+                "investment_id": hid,
+                "name": h["name"],
+                "vehicle_type": v_type,
+                "jurisdiction": jurisdiction,
+                "currency": curr,
+                "recurring_target_amount": rec_target,
+                "recurring_frequency": h.get("recurring_frequency") or "monthly",
+                "funded_this_month": funded_this_month,
+                "is_funded_this_month": is_funded_this_month,
+                "ytd_contributions": ytd_contributions,
+                "streak_months": streak_months,
+                "annual_fee_pct": annual_fee_pct,
+                "estimated_annual_fee": estimated_annual_fee,
+                "fee_drag_alert": fee_drag_alert,
+            })
+
+        net_val_by_curr[curr] = net_val_by_curr.get(curr, 0.0) + net_value
+        gross_val_by_curr[curr] = gross_val_by_curr.get(curr, 0.0) + current_value
+        cost_basis_by_curr[curr] = cost_basis_by_curr.get(curr, 0.0) + cost_basis
+        unrealized_pnl_by_curr[curr] = unrealized_pnl_by_curr.get(curr, 0.0) + unrealized_pnl
+        realized_yield_by_curr[curr] = realized_yield_by_curr.get(curr, 0.0) + realized_yield_total
+        total_return_by_curr[curr] = total_return_by_curr.get(curr, 0.0) + total_return
+        passive_income_by_curr[curr] = passive_income_by_curr.get(curr, 0.0) + est_annual_passive
+
+        by_vehicle_raw.setdefault(v_type, {})[curr] = (
+            by_vehicle_raw.get(v_type, {}).get(curr, 0.0) + net_value
+        )
+        by_liquidity_raw.setdefault(l_tier, {})[curr] = (
+            by_liquidity_raw.get(l_tier, {}).get(curr, 0.0) + net_value
+        )
+        by_jurisdiction_raw.setdefault(jurisdiction, {})[curr] = (
+            by_jurisdiction_raw.get(jurisdiction, {}).get(curr, 0.0) + net_value
+        )
+        by_currency_raw.setdefault(curr, {})[curr] = (
+            by_currency_raw.get(curr, {}).get(curr, 0.0) + net_value
+        )
+
+    all_currencies = sorted(
+        set(net_val_by_curr.keys())
+        | set(gross_val_by_curr.keys())
+        | set(cost_basis_by_curr.keys())
+        | set(realized_yield_by_curr.keys())
+    )
+
+    by_vehicle = {
+        k: _build_signed_currency_summary(v, fx_ctx)
+        for k, v in sorted(by_vehicle_raw.items())
+    }
+    by_liquidity = {
+        k: _build_signed_currency_summary(v, fx_ctx)
+        for k, v in sorted(by_liquidity_raw.items())
+    }
+    by_jurisdiction = {
+        k: _build_signed_currency_summary(v, fx_ctx)
+        for k, v in sorted(by_jurisdiction_raw.items())
+    }
+    by_currency = {
+        k: _build_signed_currency_summary(v, fx_ctx)
+        for k, v in sorted(by_currency_raw.items())
+    }
+
+    budget_status = get_budget_status(conn, month=target_month, convert_to=convert_to)
+    budget_20_pct = [
+        m for m in budget_status.get("macro_groups", []) if m["macro_group"] == "20% Savings & Invest"
+    ]
+    ongoing_plans = {
+        "plans": ongoing_plan_entries,
+        "funded_count": sum(1 for p in ongoing_plan_entries if p["is_funded_this_month"]),
+        "total_plans": len(ongoing_plan_entries),
+        "scheduled_by_currency": {k: v for k, v in sorted(scheduled_by_curr.items())},
+        "funded_by_currency": {k: v for k, v in sorted(funded_by_curr.items())},
+        "budget_20_pct": budget_20_pct,
+    }
+
+    recent_events = [
+        ev for ev in all_events_enriched if ev["investment_id"] in scoped_ids
+    ][:25]
+
+    return {
+        "scope": clean_scope,
+        "month": target_month,
+        "mode": fx_ctx["mode"],
+        "currency": fx_ctx["currency"],
+        "fx_applied": fx_ctx["fx_applied"],
+        "fx_missing": fx_ctx["fx_missing"],
+        "portfolio_net_value": _build_signed_currency_summary(
+            net_val_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "gross_assets_value": _build_signed_currency_summary(
+            gross_val_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "linked_mortgage_debt": _build_signed_currency_summary(linked_mortgage_by_curr, fx_ctx),
+        "cost_basis": _build_signed_currency_summary(
+            cost_basis_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "unrealized_pnl": _build_signed_currency_summary(
+            unrealized_pnl_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "realized_yield_total": _build_signed_currency_summary(
+            realized_yield_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "total_return": _build_signed_currency_summary(
+            total_return_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "estimated_annual_passive_income": _build_signed_currency_summary(
+            passive_income_by_curr, fx_ctx, currencies=all_currencies
+        ),
+        "by_vehicle": by_vehicle,
+        "by_liquidity": by_liquidity,
+        "by_jurisdiction": by_jurisdiction,
+        "by_currency": by_currency,
+        "ongoing_plans": ongoing_plans,
+        "holdings": scoped_holdings,
+        "recent_events": recent_events,
     }
 
 
@@ -3603,6 +4435,89 @@ def get_money_leakage(
         )
     )
     all_signals.extend(hormiga_candidates[:5])
+
+    # -----------------------------------------------------------------
+    # Signals 8 & 9 (INT-008): Investment Fee Drag & Bond Maturity Upcoming
+    # -----------------------------------------------------------------
+    active_investments = _safe_list_investments(conn, active_only=True)
+    today_date = datetime.now().date()
+    for holding in active_investments:
+        hid = int(holding["id"])
+        curr = (holding.get("currency") or "USD").strip().upper()
+        cur_val = round(float(holding.get("current_value") or 0.0), 2)
+
+        # Signal 8: investment_fee_drag (annual_fee_pct > 1.25% & current_value > 0)
+        raw_fee_pct = holding.get("annual_fee_pct")
+        if raw_fee_pct is not None and float(raw_fee_pct) > 1.25 and cur_val > 0.0:
+            fee_pct = float(raw_fee_pct)
+            annual_fee = round(cur_val * fee_pct / 100.0, 2)
+            monthly_fee = round(annual_fee / 12.0, 2)
+            all_signals.append(
+                _make_leakage_signal(
+                    signal_type="investment_fee_drag",
+                    fingerprint=f"investment_fee_drag:inv_{hid}",
+                    severity="high" if fee_pct >= 2.0 else "medium",
+                    title=f"High Investment Fee Drag: {holding['name']} ({fee_pct:.2f}%/yr)",
+                    summary=(
+                        f"{holding['name']} charges {fee_pct:.2f}%/yr in annual fees, "
+                        f"costing ~{curr} {annual_fee:,.2f}/yr ({curr} {monthly_fee:,.2f}/mo)."
+                    ),
+                    monthly_impact=monthly_fee,
+                    annualized_impact=annual_fee,
+                    currency=curr,
+                    evidence={
+                        "investment_id": hid,
+                        "name": holding["name"],
+                        "vehicle_type": holding["vehicle_type"],
+                        "custodian": holding.get("custodian"),
+                        "current_value": cur_val,
+                        "annual_fee_pct": fee_pct,
+                        "estimated_annual_fee": annual_fee,
+                    },
+                    source_files=["manual_investment"],
+                    ack_map=ack_map,
+                    fx_ctx=fx_ctx,
+                )
+            )
+
+        # Signal 9: bond_maturity_upcoming (bond maturing in 0..60 days)
+        if str(holding.get("vehicle_type")) == "bond" and holding.get("maturity_date"):
+            mat_str = str(holding["maturity_date"])[:10]
+            try:
+                mat_date = datetime.strptime(mat_str, "%Y-%m-%d").date()
+            except ValueError:
+                mat_date = None
+            if mat_date is not None:
+                days_to_mat = (mat_date - today_date).days
+                if 0 <= days_to_mat <= 60:
+                    all_signals.append(
+                        _make_leakage_signal(
+                            signal_type="bond_maturity_upcoming",
+                            fingerprint=f"bond_maturity:inv_{hid}:{mat_str}",
+                            severity="high" if days_to_mat <= 15 else "medium",
+                            title=f"Upcoming Bond Maturity: {holding['name']} ({days_to_mat}d)",
+                            summary=(
+                                f"Bond {holding['name']} matures on {mat_str} (in {days_to_mat} day(s)); "
+                                f"plan reinvestment of {curr} {cur_val:,.2f} principal to avoid idle cash drag."
+                            ),
+                            monthly_impact=0.0,
+                            annualized_impact=0.0,
+                            currency=curr,
+                            evidence={
+                                "investment_id": hid,
+                                "name": holding["name"],
+                                "ticker": holding.get("ticker"),
+                                "custodian": holding.get("custodian"),
+                                "maturity_date": mat_str,
+                                "days_to_maturity": days_to_mat,
+                                "maturity_value": cur_val,
+                                "coupon_rate_pct": holding.get("coupon_rate_pct"),
+                            },
+                            source_files=["manual_investment"],
+                            ack_map=ack_map,
+                            fx_ctx=fx_ctx,
+                        )
+                    )
 
     # -----------------------------------------------------------------
     # Partition Active vs Acknowledged, Sort, and Summarize

@@ -33,10 +33,13 @@ if __package__:
         RuleConflictError,
         acknowledge_leakage_signal,
         apply_category_rules,
+        checkin_investment_valuations,
         create_account_entry,
         create_category_rule_entry,
         create_debt_entry,
         create_debt_payment_entry,
+        create_investment_entry,
+        create_investment_event_entry,
         create_manual_transaction_entry,
         get_accounts_list,
         get_all_chart_data,
@@ -53,6 +56,9 @@ if __package__:
         get_debts_list,
         get_fx_rates,
         get_intake_job,
+        get_investment_events,
+        get_investments_list,
+        get_investments_summary_data,
         get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
@@ -71,6 +77,8 @@ if __package__:
         remove_category_rule,
         remove_debt_entry,
         remove_fx_rate,
+        remove_investment_entry,
+        remove_investment_event,
         remove_leakage_acknowledgment,
         remove_manual_transaction,
         remove_uva_rate,
@@ -84,6 +92,7 @@ if __package__:
         suggest_transaction_category,
         update_account_entry,
         update_debt_entry,
+        update_investment_entry,
         validate_pdf_upload,
     )
     from .chat import simple_intent_matches
@@ -94,10 +103,13 @@ else:
         RuleConflictError,
         acknowledge_leakage_signal,
         apply_category_rules,
+        checkin_investment_valuations,
         create_account_entry,
         create_category_rule_entry,
         create_debt_entry,
         create_debt_payment_entry,
+        create_investment_entry,
+        create_investment_event_entry,
         create_manual_transaction_entry,
         get_accounts_list,
         get_all_chart_data,
@@ -114,6 +126,9 @@ else:
         get_debts_list,
         get_fx_rates,
         get_intake_job,
+        get_investment_events,
+        get_investments_list,
+        get_investments_summary_data,
         get_leakage_data,
         get_manual_transactions,
         get_net_worth_data,
@@ -132,6 +147,8 @@ else:
         remove_category_rule,
         remove_debt_entry,
         remove_fx_rate,
+        remove_investment_entry,
+        remove_investment_event,
         remove_leakage_acknowledgment,
         remove_manual_transaction,
         remove_uva_rate,
@@ -145,6 +162,7 @@ else:
         suggest_transaction_category,
         update_account_entry,
         update_debt_entry,
+        update_investment_entry,
         validate_pdf_upload,
     )
     from chat import simple_intent_matches
@@ -421,7 +439,9 @@ def patch_transaction(txn_id):
         return jsonify({"error": "JSON object body is required."}), 400
 
     try:
-        updated = override_transaction(txn_id, data)
+        updated, linked_event = override_transaction(txn_id, data, include_link=True)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -431,10 +451,13 @@ def patch_transaction(txn_id):
     if updated is None:
         return jsonify({"error": f"Transaction {txn_id} not found."}), 404
 
-    return jsonify({
+    response_payload: dict = {
         "transaction": updated,
         "charts": get_all_chart_data(),
-    }), 200
+    }
+    if "investment_id" in data:
+        response_payload["investment_event"] = linked_event
+    return jsonify(response_payload), 200
 
 
 @app.route("/api/category_rules", methods=["GET"])
@@ -830,9 +853,10 @@ def create_debt_payment_route(debt_id):
 def net_worth_route():
     as_of_date = (request.args.get("as_of_date") or "").strip() or None
     convert_to = request.args.get("convert_to")
+    scope = (request.args.get("scope") or "total").strip().lower()
     try:
         return jsonify(
-            get_net_worth_data(as_of_date=as_of_date, convert_to=convert_to)
+            get_net_worth_data(as_of_date=as_of_date, convert_to=convert_to, scope=scope)
         ), 200
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -1063,6 +1087,191 @@ def suggest_transaction_category_route(txn_id):
         logger.exception(f"Exception during GET /api/transactions/{txn_id}/suggest_category: {exc}")
         return jsonify({"error": f"Failed to suggest category: {str(exc)}"}), 500
     return jsonify({"txn_id": txn_id, "suggestion": suggestion}), 200
+
+
+@app.route("/api/investments", methods=["GET"])
+def list_investments_route():
+    raw_active = request.args.get("active_only")
+    if raw_active is None:
+        active_only = True
+    else:
+        norm = raw_active.strip().lower()
+        if norm in ("1", "true", "yes"):
+            active_only = True
+        elif norm in ("0", "false", "no"):
+            active_only = False
+        else:
+            return jsonify({"error": "active_only must be 'true' or 'false'."}), 400
+
+    vehicle_type = (request.args.get("vehicle_type") or "").strip() or None
+    liquidity_tier = (request.args.get("liquidity_tier") or "").strip() or None
+    try:
+        return jsonify(
+            get_investments_list(
+                active_only=active_only,
+                vehicle_type=vehicle_type,
+                liquidity_tier=liquidity_tier,
+            )
+        ), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/investments: {exc}")
+        return jsonify({"error": f"Failed to list investments: {str(exc)}"}), 500
+
+
+@app.route("/api/investments", methods=["POST"])
+def create_investment_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = create_investment_entry(data)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/investments: {exc}")
+        return jsonify({"error": f"Failed to create investment: {str(exc)}"}), 500
+    return jsonify(result), 201
+
+
+@app.route("/api/investments/summary", methods=["GET"])
+def investments_summary_route():
+    month = (request.args.get("month") or "").strip() or None
+    convert_to = request.args.get("convert_to")
+    scope = (request.args.get("scope") or "total").strip().lower()
+    try:
+        return jsonify(
+            get_investments_summary_data(
+                month=month,
+                convert_to=convert_to,
+                scope=scope,
+            )
+        ), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/investments/summary: {exc}")
+        return jsonify({"error": f"Failed to load investment summary: {str(exc)}"}), 500
+
+
+@app.route("/api/investments/events", methods=["GET"])
+def list_investment_events_route():
+    raw_limit = request.args.get("limit", "100")
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError):
+        return jsonify({"error": "limit must be an integer between 1 and 500."}), 400
+    if limit < 1 or limit > 500:
+        return jsonify({"error": "limit must be an integer between 1 and 500."}), 400
+
+    raw_inv_id = (request.args.get("investment_id") or "").strip()
+    if raw_inv_id:
+        try:
+            investment_id: int | None = int(raw_inv_id)
+        except (TypeError, ValueError):
+            return jsonify({"error": "investment_id must be a valid integer."}), 400
+    else:
+        investment_id = None
+
+    event_type = (request.args.get("event_type") or "").strip() or None
+    month = (request.args.get("month") or "").strip() or None
+    try:
+        return jsonify(
+            get_investment_events(
+                investment_id=investment_id,
+                event_type=event_type,
+                month=month,
+                limit=limit,
+            )
+        ), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during GET /api/investments/events: {exc}")
+        return jsonify({"error": f"Failed to list investment events: {str(exc)}"}), 500
+
+
+@app.route("/api/investments/events/<int:event_id>", methods=["DELETE"])
+def delete_investment_event_route(event_id):
+    try:
+        deleted = remove_investment_event(event_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/investments/events/{event_id}: {exc}")
+        return jsonify({"error": f"Failed to delete investment event: {str(exc)}"}), 500
+
+    if not deleted:
+        return jsonify({"error": f"Investment event {event_id} not found."}), 404
+    return jsonify({"deleted": True, "id": event_id}), 200
+
+
+@app.route("/api/investments/checkin", methods=["POST"])
+def checkin_investment_valuations_route():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = checkin_investment_valuations(data)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/investments/checkin: {exc}")
+        return jsonify({"error": f"Failed to record investment check-in: {str(exc)}"}), 500
+    return jsonify(result), 200
+
+
+@app.route("/api/investments/<int:inv_id>", methods=["PUT", "PATCH"])
+def update_investment_route(inv_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = update_investment_entry(inv_id, data)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during {request.method} /api/investments/{inv_id}: {exc}")
+        return jsonify({"error": f"Failed to update investment: {str(exc)}"}), 500
+
+    if result is None:
+        return jsonify({"error": f"Investment {inv_id} not found."}), 404
+    return jsonify(result), 200
+
+
+@app.route("/api/investments/<int:inv_id>", methods=["DELETE"])
+def delete_investment_route(inv_id):
+    try:
+        deleted = remove_investment_entry(inv_id)
+    except Exception as exc:
+        logger.exception(f"Exception during DELETE /api/investments/{inv_id}: {exc}")
+        return jsonify({"error": f"Failed to delete investment: {str(exc)}"}), 500
+
+    if not deleted:
+        return jsonify({"error": f"Investment {inv_id} not found."}), 404
+    return jsonify({"deleted": True, "id": inv_id}), 200
+
+
+@app.route("/api/investments/<int:inv_id>/events", methods=["POST"])
+def create_investment_event_route(inv_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON object body is required."}), 400
+    try:
+        result = create_investment_event_entry(inv_id, data)
+    except LookupError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        logger.exception(f"Exception during POST /api/investments/{inv_id}/events: {exc}")
+        return jsonify({"error": f"Failed to record investment event: {str(exc)}"}), 500
+    return jsonify(result), 201
 
 
 @app.route("/api/analysis", methods=["GET"])

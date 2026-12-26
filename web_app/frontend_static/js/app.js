@@ -1,7 +1,7 @@
-// js/app.js — Primary 4-tab view router, global modal Escape bindings & page bootstrap (INT-007)
+// js/app.js — Primary 5-tab view router, global modal Escape bindings & page bootstrap (INT-007 & INT-008)
 
 function switchView(view) {
-  if (view === 'triage' || view === 'debt' || view === 'leakage') {
+  if (view === 'triage' || view === 'debt' || view === 'leakage' || view === 'investments') {
     activeView = view;
   } else {
     activeView = 'dashboard';
@@ -9,16 +9,19 @@ function switchView(view) {
 
   const dashboardEl = document.getElementById('dashboardView');
   const leakageEl = document.getElementById('leakageView');
+  const investmentsEl = document.getElementById('investmentsView');
   const debtEl = document.getElementById('debtView');
   const triageEl = document.getElementById('triageView');
   const dashBtn = document.getElementById('navDashboardBtn');
   const leakageBtn = document.getElementById('navLeakageBtn');
+  const investmentsBtn = document.getElementById('navInvestmentsBtn');
   const debtBtn = document.getElementById('navDebtBtn');
   const triageBtn = document.getElementById('navTriageBtn');
 
   const panels = [
     [dashboardEl, dashBtn, activeView === 'dashboard', 'grid'],
     [leakageEl, leakageBtn, activeView === 'leakage', 'flex'],
+    [investmentsEl, investmentsBtn, activeView === 'investments', 'flex'],
     [debtEl, debtBtn, activeView === 'debt', 'flex'],
     [triageEl, triageBtn, activeView === 'triage', 'flex']
   ];
@@ -35,6 +38,8 @@ function switchView(view) {
     loadTriageAndRules();
   } else if (activeView === 'leakage') {
     fetchAndRenderLeakage();
+  } else if (activeView === 'investments') {
+    fetchAndRenderInvestments();
   } else if (activeView === 'debt') {
     fetchAndRenderNetWorth();
     fetchAndRenderDebt({ silent: true });
@@ -53,6 +58,9 @@ function refreshAllViewsAfterIntake(chartsPayload = null) {
   fetchAndRenderBudget({ silent: true });
   fetchAndRenderLeakage({ silent: true });
   loadTriageAndRules({ silent: true });
+  if (activeView === 'investments' || investmentsSummary) {
+    fetchAndRenderInvestments({ silent: true });
+  }
   if (activeView === 'debt' || debtSummaryData || netWorthData) {
     fetchAndRenderDebt({ silent: true });
     fetchAndRenderNetWorth({ silent: true });
@@ -83,7 +91,10 @@ document.addEventListener('DOMContentLoaded', () => {
       ['debtPaymentModal', closeDebtPaymentModal],
       ['accountModal', closeAccountModal],
       ['checkinModal', closeCheckinModal],
-      ['ruleConflictModal', closeRuleConflictModal]
+      ['ruleConflictModal', closeRuleConflictModal],
+      ['investmentModal', closeInvestmentModal],
+      ['investmentEventModal', closeInvestmentEventModal],
+      ['investmentCheckinModal', closeInvestmentCheckinModal]
     ];
 
     modalClosers.forEach(([id, closeFn]) => {
@@ -98,6 +109,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setAppStatus('loading', 'Loading charts...');
   updateCurrencyToggleUI();
   updateAccountScopeUI();
+  updateNetWorthScopeUI();
   fetchAndRenderLiveCharts();
   fetchAndRenderBudget({ silent: true });
   fetchAndRenderLeakage({ silent: true });
