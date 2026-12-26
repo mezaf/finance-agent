@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -69,6 +69,36 @@ VALID_COUPON_FREQUENCIES = (
     "at_maturity",
 )
 VALID_RECURRING_FREQUENCIES = ("monthly", "quarterly", "annual")
+
+_INVESTMENT_WORDS = (
+    r"plazo\s+fijo|fci|fondo\s+comun|balanz|invercap|bull\s+market|invertir\s*online|iol|"
+    r"broker|cedear|caucion|bonos"
+)
+
+# Costs and yields that mention a broker or fund are not principal (INT-003 c2). No flow_type:
+# the sign decides between expense and income.
+_INVESTMENT_EXCEPTION_RULES: list[tuple[str, str, str, str, str | None, int]] = [
+    (
+        rf"^(?=.*\b(?:{_INVESTMENT_WORDS})\b)(?=.*\b(?:comisi[oó]n(?:es)?|arancel(?:es)?|custodia|"
+        r"mantenimiento|impuestos?|imp|iva|sellos|percepci[oó]n|retenci[oó]n|ley\s+25\.?413)\b)",
+        "regex",
+        "Taxes/Fees",
+        "70% Needs/Fixed Pays",
+        None,
+        65,
+    ),
+    # A credit that also mentions principal is mixed, so it stays an investment move
+    (
+        rf"^(?=.*\b(?:{_INVESTMENT_WORDS})\b)(?!.*(?:(?<!balanz )\bcapital|\brescate|\bvencimiento|"
+        r"\bvto|\bcancelaci[oó]n|\bsuscripci[oó]n|\bconstituci[oó]n)\b)"
+        r"(?=.*\b(?:inter[eé]s(?:es)?|dividendos?|cup[oó]n(?:es)?)\b)",
+        "regex",
+        "Investment",
+        "20% Savings & Invest",
+        None,
+        66,
+    ),
+]
 
 DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
     # (pattern, match_type, category, macro_group, flow_type, priority)
@@ -156,13 +186,14 @@ DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
         None,
         60,
     ),
-    # 5. 20% Savings & Invest
+    # 5. 20% Savings & Invest — principal moves are neither spending nor income
+    *_INVESTMENT_EXCEPTION_RULES,
     (
         r"\b(plazo\s+fijo|fci|fondo\s+comun)\b",
         "regex",
         "Savings",
         "20% Savings & Invest",
-        None,
+        "investment_move",
         70,
     ),
     (
@@ -170,7 +201,7 @@ DEFAULT_CATEGORY_RULES: list[tuple[str, str, str, str, str | None, int]] = [
         "regex",
         "Investment",
         "20% Savings & Invest",
-        None,
+        "investment_move",
         75,
     ),
     # 6. 10% Leisure & Others — Leisure
@@ -916,6 +947,38 @@ def _migrate_v8_to_v9(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 9")
 
 
+def _migrate_v9_to_v10(conn: sqlite3.Connection) -> None:
+    """
+    Make the default broker and fund rules tag principal as investment_move (INT-003 c2).
+
+    Only rules identical to the original defaults change; edited, disabled, or deleted
+    rules are the user's choice. Stored transactions are not reclassified here.
+    """
+    upgraded = 0
+    for rule in DEFAULT_CATEGORY_RULES:
+        pattern, match_type, category, macro_group, flow_type, priority = rule
+        if flow_type != "investment_move":
+            continue
+        upgraded += conn.execute(
+            """
+            UPDATE category_rules SET flow_type = ?
+            WHERE pattern = ? AND match_type = ? AND category = ? AND macro_group = ?
+              AND flow_type IS NULL AND priority = ? AND enabled = 1
+            """,
+            (flow_type, pattern, match_type, category, macro_group, priority),
+        ).rowcount
+    if upgraded:
+        conn.executemany(
+            """
+            INSERT INTO category_rules (pattern, match_type, category, macro_group, flow_type, priority, enabled)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+            """,
+            _INVESTMENT_EXCEPTION_RULES,
+        )
+
+    conn.execute("PRAGMA user_version = 10")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -945,6 +1008,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v7_to_v8(conn)
     if current_version < 9:
         _migrate_v8_to_v9(conn)
+    if current_version < 10:
+        _migrate_v9_to_v10(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -2729,6 +2794,9 @@ def list_transactions(
         query += (
             " AND COALESCE(manual_override, 0) = 0"
             " AND (transfer_candidate = 1"
+            "      OR (flow_type = 'investment_move'"
+            "          AND id NOT IN (SELECT linked_transaction_id FROM investment_events"
+            "                         WHERE linked_transaction_id IS NOT NULL))"
             "      OR (category = 'Other/Uncategorized'"
             "          AND excluded_from_budget = 0"
             "          AND flow_type != 'transfer'))"
@@ -4156,6 +4224,7 @@ def link_transaction_to_investment(
 ) -> dict | None:
     """
     Idempotently link (or unlink when investment_id=None) a transaction to an investment holding.
+    Money leaving the bank is a contribution; money coming back is a withdrawal.
 
     Enforces native currency equality (INV-01) and idempotent re-linking (INV-06).
     """
@@ -4189,11 +4258,12 @@ def link_transaction_to_investment(
             )
 
         target_amount = round(abs(float(txn["amount"])), 2)
+        target_type = "withdrawal" if float(txn["amount"]) > 0 else "contribution"
         target_date = str(txn["date"])
 
         if (
             existing is not None
-            and str(existing["event_type"]) == "contribution"
+            and str(existing["event_type"]) == target_type
             and int(existing["investment_id"]) == clean_inv_id
             and abs(float(existing["amount"]) - target_amount) < 1e-6
             and str(existing["event_date"]) == target_date
@@ -4212,7 +4282,7 @@ def link_transaction_to_investment(
             conn,
             investment_id=clean_inv_id,
             event_date=target_date,
-            event_type="contribution",
+            event_type=target_type,
             amount=target_amount,
             currency=txn_currency,
             linked_transaction_id=clean_txn_id,
