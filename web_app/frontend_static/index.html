@@ -624,13 +624,14 @@
       <!-- Workspace Header & Global Actions -->
       <section class="triage-topbar">
         <div class="triage-heading">
-          <h1>Uncategorized Transaction Triage &amp; Rules</h1>
-          <p>Classify uncategorized charges in their native currency and save reusable deterministic rules. Manual overrides are always preserved.</p>
+          <h1>Transaction Triage &amp; Rules</h1>
+          <p>Classify new charges, confirm investment moves, and save reusable deterministic rules. Manual overrides are always preserved.</p>
         </div>
         <div class="triage-topbar-actions">
           <span id="triageApplyFeedback" class="triage-status-pill" aria-live="polite"></span>
           <button type="button" class="btn-secondary" onclick="loadTriageAndRules()">Refresh</button>
           <button type="button" id="applyRulesNowBtn" class="btn-teal" onclick="applyRulesNow()">Apply Rules Now</button>
+          <button type="button" id="reevaluateAllBtn" class="btn-secondary" title="Apply the current rules to past transactions that already have a category" onclick="applyRulesNow(false)">Re-evaluate All</button>
         </div>
       </section>
 
@@ -670,17 +671,17 @@
         <div id="semanticSearchResults" class="semantic-results-panel" aria-live="polite"></div>
       </section>
 
-      <!-- Uncategorized Transactions Queue -->
+      <!-- Triage Queue -->
       <section class="triage-card-section">
         <div class="section-header-row">
           <div class="section-title">
-            Uncategorized Transactions
+            Transactions to Review
             <span id="triageQueueCount" class="section-count-pill">0 items</span>
           </div>
         </div>
         <div id="triageList" class="triage-list">
           <div class="triage-empty-state">
-            <div class="triage-empty-title">Loading uncategorized transactions...</div>
+            <div class="triage-empty-title">Loading transactions...</div>
           </div>
         </div>
       </section>

@@ -73,7 +73,7 @@ function updateTriageBadge(count) {
   }
   if (kpiTriageSub) {
     kpiTriageSub.textContent = safeCount === 0
-      ? 'All caught up — zero uncategorized items'
+      ? 'All caught up — nothing to review'
       : 'Click to triage & save rules';
   }
 }
@@ -159,8 +159,8 @@ function renderTriageList() {
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
         </div>
-        <div class="triage-empty-title">All transactions categorized!</div>
-        <div class="triage-empty-sub">There are no uncategorized transactions waiting for triage right now.</div>
+        <div class="triage-empty-title">Nothing to review!</div>
+        <div class="triage-empty-sub">There are no transactions waiting for triage right now.</div>
       </div>`;
     return;
   }
@@ -194,6 +194,7 @@ function renderTriageList() {
               <span class="triage-bank-pill">${escapeHtml(bankLabel)}</span>
               ${pdfLinkMarkup}
               ${tx.transfer_candidate ? '<span class="rule-pill flow-transfer" title="More than one movement could match. Choose Transfer if this is between your own accounts.">Possible own transfer</span>' : ''}
+              ${tx.flow_type === 'investment_move' ? '<span class="rule-pill flow-transfer" title="Not counted as spending or income. Save to confirm, or link it to one of your investments.">Investment move: confirm or link</span>' : ''}
             </div>
             <div class="triage-merchant">${escapeHtml(merchant)}</div>
             <div class="triage-raw-desc" title="Original statement description">${escapeHtml(rawDesc)}</div>
@@ -670,16 +671,19 @@ async function resolveRuleConflict(decision) {
   }
 }
 
-async function applyRulesNow() {
-  const btn = document.getElementById('applyRulesNowBtn');
-  if (btn) btn.disabled = true;
+async function applyRulesNow(uncategorizedOnly = true) {
+  if (!uncategorizedOnly && !window.confirm(
+    'Re-evaluate every stored transaction with the current rules? Categories and totals of past months may change. Your manual changes are kept.'
+  )) return;
+  const buttons = ['applyRulesNowBtn', 'reevaluateAllBtn'].map(id => document.getElementById(id)).filter(Boolean);
+  buttons.forEach(btn => { btn.disabled = true; });
   setAppStatus('loading', 'Applying category rules...');
 
   try {
     const res = await fetch('/api/category_rules/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uncategorized_only: true })
+      body: JSON.stringify({ uncategorized_only: uncategorizedOnly })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -705,7 +709,7 @@ async function applyRulesNow() {
     showInlineFeedback('triageApplyFeedback', err.message || 'Apply rules failed.', true);
     setAppStatus('error', 'Apply rules failed');
   } finally {
-    if (btn) btn.disabled = false;
+    buttons.forEach(btn => { btn.disabled = false; });
   }
 }
 
