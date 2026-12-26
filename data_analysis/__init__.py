@@ -1,7 +1,7 @@
 """Data Analysis Middleware package."""
 
 from .card_debt import get_card_balances
-from .month_overview import get_month_overview
+from .month_overview import CHECKS, LOAN_PAID, get_month_overview, list_card_bills
 from .analysis import (
     resolve_fx_context,
     convert_amount,
@@ -25,7 +25,10 @@ from .analysis import (
 )
 
 __all__ = [
+    "CHECKS",
+    "LOAN_PAID",
     "get_month_overview",
+    "list_card_bills",
     "resolve_fx_context",
     "convert_amount",
     "get_monthly_expenses",
