@@ -263,6 +263,10 @@ body {
   background-color: var(--color-primary-hover);
 }
 
+.app-container.panel-expanded .assistant-tab {
+  display: none;
+}
+
 .assistant-tab-label {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
