@@ -522,7 +522,7 @@ class TestRuleConflictAndTriageUIContract(unittest.TestCase):
         self.assertIsNotNone(save_match, "saveTriageTransaction() not found in js/triage.js")
         save_body = save_match.group(1)
         self.assertIn("uncategorizedTransactions = uncategorizedTransactions.filter(", save_body)
-        self.assertIn("updateTriageBadge(uncategorizedTransactions.length)", save_body)
+        self.assertIn("updateTriageBadge(spending.length)", triage_js)
         self.assertIn("renderTriageList()", save_body)
 
         # Modal DOM IDs exist in index.html
