@@ -389,6 +389,7 @@ class TestModularFrontendAssetsAndPlotlyReact(unittest.TestCase, _IsolatedWebMix
                 "assistant.js",
                 "charts.js",
                 "debt_networth.js",
+                "home.js",
                 "investments.js",
                 "leakage.js",
                 "state.js",
@@ -425,9 +426,10 @@ class TestModularFrontendAssetsAndPlotlyReact(unittest.TestCase, _IsolatedWebMix
         self.assertIn("/api/jobs/", assistant_js)
         self.assertIn("sessionStorage", assistant_js)
 
-        # 4 primary navigation tabs present
+        # Primary navigation tabs present
         for tab_label in (
-            "Overview &amp; Budget",
+            "Overview\n",
+            "Budget\n",
             "Money Leakage",
             "Debt &amp; Net Worth",
             "Transactions &amp; Triage",

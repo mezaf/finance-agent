@@ -917,7 +917,7 @@ class TestInvestmentsUiContract(unittest.TestCase, _IsolatedFlaskMixin):
         self.assertEqual(
             js_names,
             ["app.js", "assistant.js", "charts.js", "debt_networth.js",
-             "investments.js", "leakage.js", "state.js", "triage.js"],
+             "home.js", "investments.js", "leakage.js", "state.js", "triage.js"],
         )
         self.assertGreaterEqual(js_checked, 8)
         for route in ("/", "/styles.css", *(f"/js/{n}" for n in js_names)):
@@ -925,9 +925,9 @@ class TestInvestmentsUiContract(unittest.TestCase, _IsolatedFlaskMixin):
             self.assertEqual(res.status_code, 200, route)
             res.close()
 
-        # 5 primary tabs
+        # 6 primary tabs
         nav_tabs = re.findall(r'<button[^>]*class="nav-tab[^"]*"[^>]*onclick="switchView\(\'(\w+)\'\)"', html)
-        self.assertEqual(len(nav_tabs), 5, nav_tabs)
+        self.assertEqual(len(nav_tabs), 6, nav_tabs)
         self.assertIn("investments", nav_tabs)
         self.assertIn("Investments", html)
 

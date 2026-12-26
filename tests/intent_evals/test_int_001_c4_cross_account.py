@@ -134,8 +134,8 @@ class TestLosslessDeduplication(_IntakeCase):
 class TestMigrationAndReprocess(_IntakeCase):
     def _make_v8(self):
         with db.fresh_connection(self.db_path) as conn:
-            for name in sorted(n for n in dir(db) if n.startswith("_migrate_v") and n < "_migrate_v8"):
-                getattr(db, name)(conn)
+            for version in range(8):
+                getattr(db, f"_migrate_v{version}_to_v{version + 1}")(conn)
             self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 8)
             account = db.get_or_create_account(conn, "galicia", "savings", name="CA 1")
             base = {"close_date": "2026-07-31", "date": "2026-07-05", "description": "UBER", "amount": -10.0}
