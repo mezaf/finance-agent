@@ -216,13 +216,13 @@ class TestDataAnalysisMiddleware(unittest.TestCase):
     def test_tier2_query_insights_leisure(self):
         with fresh_connection(self.db_path) as conn:
             res = query_insights(conn, "Which leisure spends are easier to remove?")
-            self.assertEqual(res["route"], "hybrid")
+            self.assertEqual(res["route"], "spend_review")
             self.assertIn("answer_summary", res)
             self.assertIn("supporting_data", res)
 
     def test_chat_answers_leisure_question_with_tdc_totals_and_source(self):
         with fresh_connection(self.db_path) as conn:
-            result = answer_chat_query(conn, "How much did I spend on leisure in July 2026?")
+            result = answer_chat_query(conn, "How much did I spend on leisure by credit card in July 2026?")
 
         self.assertIn("ARS 9,000.00", result["reply"])
         self.assertIn("USD 25.00", result["reply"])
@@ -246,7 +246,8 @@ class TestDataAnalysisMiddleware(unittest.TestCase):
         descriptions = [item["description"] for items in leisure.values() for item in items]
         self.assertIn("Rappi Pedido", descriptions)
         self.assertIn("Netflix", descriptions)
-        self.assertEqual(result["filters_applied"]["account_type"], "tdc")
+        self.assertIn("Leisure account-only record", descriptions)
+        self.assertEqual(result["filters_applied"]["account_type"], "all")
 
     def test_chat_answers_uncategorized_with_transaction_provenance(self):
         with fresh_connection(self.db_path) as conn:
@@ -264,7 +265,7 @@ class TestDataAnalysisMiddleware(unittest.TestCase):
         self.assertTrue(result["conversation_context_used"])
         self.assertEqual(result["filters_applied"]["month"], "2026-08")
         self.assertEqual(result["supporting_data"], [])
-        self.assertIn("couldn't find eligible TDC charges", result["reply"])
+        self.assertIn("no spending", result["reply"])
 
     def test_chat_follow_up_relative_month_overrides_previous_explicit_month(self):
         history = [{"role": "user", "text": "How much did I spend on leisure in July 2026?"}]
@@ -284,12 +285,16 @@ class TestDataAnalysisMiddleware(unittest.TestCase):
         self.assertEqual(result["sources"], [])
         self.assertEqual(result["supporting_data"], [])
 
-    def test_chat_explains_tdc_only_scope_for_bank_account_questions(self):
+    def test_chat_answers_bank_account_questions(self):
         with fresh_connection(self.db_path) as conn:
-            result = answer_chat_query(conn, "How much did I spend from my checking account?")
+            result = answer_chat_query(conn, "How much did I spend from my bank accounts?")
+            checking = answer_chat_query(conn, "How much did I spend from my checking account?")
 
-        self.assertIn("credit-card (TDC)", result["reply"])
-        self.assertEqual(result["sources"], [])
+        self.assertIn("ARS 99,999.00", result["reply"])
+        self.assertEqual(result["sources"], ["checking_statement.pdf"])
+        # The statement does not say which kind of bank account it is
+        self.assertNotIn("99,999", checking["reply"])
+        self.assertIn("leaves out 1 transaction", checking["reply"])
 
 
 if __name__ == "__main__":
