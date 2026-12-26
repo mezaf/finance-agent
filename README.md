@@ -19,7 +19,7 @@ All product definitions, domain laws, and role boundaries live under one source 
 - **Domain Glossary**: [`intent/domain.md`](intent/domain.md)
 - **Hard Invariants (`INV-01` – `INV-11`)**: [`intent/invariants.md`](intent/invariants.md)
 - **Role Definitions**: [`intent/roles/`](intent/roles/) (`project-manager`, `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`, `qa-verifier`)
-- **Capability Intents**: [`intent/intents/`](intent/intents/) (`INT-001` – `INT-007`)
+- **Capability Intents**: [`intent/intents/`](intent/intents/) (`INT-001` – `INT-008`)
 
 ---
 

@@ -1,6 +1,6 @@
 # INT-008: Investments & Two-Tier Wealth Portfolio
 
-- **Status**: `in_progress`
+- **Status**: `verified`
 - **Phase**: Phase 5 — Full Wealth & Ongoing Investments
 - **Depends On**: `INT-001`, `INT-002`, `INT-003`, `INT-004`, `INT-005`, `INT-006`
 - **Invariants**: `INV-01`, `INV-04`, `INV-05`, `INV-06`, `INV-07`, `INV-08`, `INV-09`, `INV-10`, `INV-11`
