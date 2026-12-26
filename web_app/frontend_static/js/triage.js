@@ -259,6 +259,7 @@ function renderTriageList() {
             </div>
             <div class="triage-merchant">${escapeHtml(merchant)}</div>
             <div class="triage-raw-desc" title="Original statement description">${escapeHtml(rawDesc)}</div>
+            ${tx.counterparty_id ? `<div class="triage-raw-desc" title="Save + Rule applies to every transfer with this tax ID">${tx.amount < 0 ? 'To' : 'From'} tax ID ${escapeHtml(tx.counterparty_id)}</div>` : ''}
           </div>
           <div class="triage-amount-box">
             <div class="triage-amount${amtInfo.isCredit ? ' credit' : ''}">
@@ -364,7 +365,8 @@ async function saveTriageTransaction(txnId, createRule) {
     let latestCharts = patchData.charts || null;
 
     if (createRule) {
-      const rulePattern = (tx.normalized_merchant || tx.description || '').trim();
+      // BBVA words every transfer alike, so the other party's tax ID identifies it better
+      const rulePattern = (tx.counterparty_id || tx.normalized_merchant || tx.description || '').trim();
       if (!rulePattern) {
         if (latestCharts) applyChartsPayload(latestCharts);
         throw new Error('Transaction saved, but cannot create rule: missing merchant or description.');
@@ -374,7 +376,7 @@ async function saveTriageTransaction(txnId, createRule) {
         pattern: rulePattern,
         category: category,
         macro_group: macroGroup,
-        match_type: 'merchant',
+        match_type: tx.counterparty_id ? 'keyword' : 'merchant',
         flow_type: ruleFlowType,
         priority: 100,
         apply_to_existing: true
