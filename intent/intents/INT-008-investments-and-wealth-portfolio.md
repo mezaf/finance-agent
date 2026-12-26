@@ -1,6 +1,6 @@
 # INT-008: Investments & Two-Tier Wealth Portfolio
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c3`; cycle 1 remains `verified`)
 - **Phase**: Phase 5 — Full Wealth & Ongoing Investments
 - **Depends On**: `INT-001`, `INT-002`, `INT-003`, `INT-004`, `INT-005`, `INT-006`
 - **Invariants**: `INV-01`, `INV-04`, `INV-05`, `INV-06`, `INV-07`, `INV-08`, `INV-09`, `INV-10`, `INV-11`
@@ -55,3 +55,28 @@ Track ongoing investments and long-term wealth across **Stocks/ETFs/CEDEARs**, *
 2. House (`185,000 USD`) linked to a UVA mortgage (`100,000 UVA @ 1,200 = 100,000 USD` at `MEP 1,200`) computes `net_equity == 85,000 USD`; `scope=total` includes House + Retirement + Mortgage, while `scope=liquid` excludes all three (`INV-07`).
 3. Confirming a `-500 USD` bank debit in Triage with `investment_id` sets `manual_override=1`, `flow_type='investment_move'`, `macro_group='20% Savings & Invest'`, updates holding `cost_basis`/`current_value` idempotently (`INV-06`), credits `+500 USD` to `20% Savings & Invest` exactly once, and leaves `Net Monthly Expenses == 0`.
 4. Atomic batch check-in (`POST /api/investments/checkin`), `investment_fee_drag` & `bond_maturity_upcoming` leakage signals, `v7 -> v8` migration, and all `INT-008` endpoints run 100% offline with `GEMINI_API_KEY` unset (`INV-09`).
+
+---
+
+## Cycle 3 — House and Mortgage in One Place
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-01`, `INV-05`, `INV-09`
+- **Owner Roles**: `ui-ux-expert`
+
+### Problem
+A mortgage could only be entered in another tab, and the house form did not say so. The user could not find how to enter the debt and link it to the house.
+
+### Contract
+1. **Add House** opens the holding form for a house, with only the fields a house needs.
+2. **Add mortgage** in that form opens the loan form on top. The saved mortgage is selected, and the data already typed for the house is kept.
+3. The loan form asks for the **total owed today**. The original amount is optional and defaults to it.
+4. For UVA loans the form says that amounts are in UVA, not pesos.
+5. A house without a mortgage shows a button to link one.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `008-c3-1` | A new house, and a new mortgage added from its form | Both are saved and linked; net equity is value minus debt |
+| `008-c3-2` | A loan with only the total owed today | It is saved with that amount |
+| `008-c3-3` | A house stored without a mortgage | It can be linked from its card |
