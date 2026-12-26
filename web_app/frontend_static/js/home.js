@@ -4,7 +4,7 @@ let homeMonth = null; // null = let the server pick the latest month with card s
 let homeData = null;
 let homeRequestId = 0;
 
-const HOME_INCOME_TYPES = { salary: 'Salary', bonus: 'Bonus', bond_coupon: 'Bond coupon', dividend: 'Dividend' };
+const HOME_INCOME_TYPES = { salary: 'Salary', bonus: 'Bonus', bond_coupon: 'Bond coupon', dividend: 'Dividend', reimbursement: 'Reimbursement' };
 
 function homeAmount(value) {
   return Math.round(Number(value) || 0).toLocaleString('en-US');
@@ -167,7 +167,7 @@ function renderHome(data) {
       ${m.income.map(i => `<div class="home-row"><div>${HOME_INCOME_TYPES[i.income_type]}${i.note ? `<small>${escapeHtml(i.note)}</small>` : ''}</div><div class="home-pay"><span>${homeAmount(i.amount)}</span>${locked ? '' : `<button type="button" class="home-remove" aria-label="Remove ${HOME_INCOME_TYPES[i.income_type]} ${homeAmount(i.amount)}" onclick="homeSave('DELETE', '/api/month_income/${i.id}')">Remove</button>`}</div></div>`).join('') || '<p class="home-muted">No income entered yet.</p>'}
     </section>
     <section class="home-card home-kpis">
-      <div><small>Income</small><b>${homeAmount(m.received)}</b></div>
+      <div><small>Income</small><b>${homeAmount(m.received)}</b>${m.reimbursed ? `<small>Includes ${homeAmount(m.reimbursed)} reimbursed to you</small>` : ''}</div>
       <div><small>To pay</small><b>${homeAmount(m.to_pay)}</b><small>${m.to_pay && !m.pending ? 'All paid' : `${homeAmount(m.pending)} not paid yet`}</small></div>
       <div class="${short ? 'home-short' : ''}"><small>${short ? 'Short' : 'Left over'}</small><b>${homeAmount(Math.abs(m.left_over))}</b></div>
     </section>
