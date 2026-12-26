@@ -51,7 +51,7 @@ Understand total debt in one place — combining credit card balances, active in
 
 ## Cycle 2 — Card Payments Reduce Card Debt
 
-- **Cycle status**: `approved`
+- **Cycle status**: `in_progress` (implemented; pending independent verification)
 - **Depends On**: `INT-001 c4`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`, `INV-07`
 - **Owner Roles**: `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
@@ -66,6 +66,8 @@ Card debt equals the latest statement's net charges. It ignores later payments, 
 4. **Partial payments**: any unpaid remainder carries into the next cycle.
 5. **Currency**: a payment reduces only the balance in its own currency. Paying a USD balance in ARS is left unallocated.
 6. **Traceability**: each card balance lists its statement and the payments applied, with source files.
+7. **Early payments**: an amount paid beyond the balance reduces the next statement, unless another currency on that card is still unpaid; then it is unallocated.
+8. **Incomplete history**: payments dated before the first loaded statement are ignored. If a statement is missing (closings more than 45 days apart), the balance restarts at the next one and the Debt view says so.
 
 ### Acceptance Criteria
 | ID | Given | Then |
