@@ -404,7 +404,10 @@ def chat():
         return jsonify(result), 200
     except Exception as exc:
         logger.exception(f"Exception during /api/chat: {exc}")
-        return jsonify({"reply": "I couldn't query the transaction data just now. Please try again."}), 500
+        return jsonify({
+            "reply": "No pude consultar tus datos. Inténtalo de nuevo. / "
+                     "I couldn't query your data just now. Please try again."
+        }), 500
 
 
 @app.route("/api/summary", methods=["GET"])
@@ -1356,8 +1359,10 @@ def analysis():
 
 @app.route("/api/analysis_query", methods=["POST"])
 def analysis_query():
-    data = request.get_json(force=True)
-    prompt = data.get("prompt") or data.get("message") or ""
+    data = request.get_json(force=True, silent=True)
+    prompt = (data.get("prompt") or data.get("message")) if isinstance(data, dict) else None
+    if not isinstance(prompt, str) or not prompt.strip():
+        return jsonify({"error": "Prompt text is required."}), 400
     logger.info(f"Received /api/analysis_query prompt: '{prompt}'")
     from data_analysis import query_insights
     from db import db as db_mod
@@ -1368,7 +1373,7 @@ def analysis_query():
         return jsonify(result)
     except Exception as exc:
         logger.exception(f"Exception during /api/analysis_query: {exc}")
-        return jsonify({"error": f"Query execution failed: {str(exc)}"}), 500
+        return jsonify({"error": "Query execution failed."}), 500
 
 
 @app.route("/api/pdf/<file_id>", methods=["GET"])
