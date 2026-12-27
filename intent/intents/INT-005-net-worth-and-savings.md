@@ -90,7 +90,8 @@ With a house in dollars and a UVA mortgage, the `ARS + USD` view showed a large 
 1. In the `ARS + USD` view, a mortgage linked to a house is valued in the currency of the house, at the latest MEP rate. The page shows the rate and its date. Without a MEP rate it stays in its own currency.
 2. A linked mortgage counts from the first date its house has a value. Loans not linked to a house do not change.
 3. The `USD` and `ARS` views keep their results for the current date.
-4. In the month a mortgaged house is added, the monthly change says that it includes the house and shows no percentage.
+4. The balance of a bank account always counts. Only a broker account (`investment`) linked to a holding is left out, because its balance is that holding.
+5. In the month a mortgaged house is added, the monthly change says that it includes the house and shows no percentage.
 
 ### Acceptance Criteria
 | ID | Given | Then |
@@ -99,3 +100,4 @@ With a house in dollars and a UVA mortgage, the `ARS + USD` view showed a large 
 | `005-c3-2` | The house has a value only from the last month | Earlier months do not include the mortgage |
 | `005-c3-3` | No MEP rate | The mortgage stays in pesos |
 | `005-c3-4` | The month the house is added | The change is USD `113,000`, without a percentage |
+| `005-c3-5` | A holding linked to a bank account with a balance | Liquid assets include the balance |

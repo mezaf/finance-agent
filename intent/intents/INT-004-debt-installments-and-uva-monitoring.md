@@ -1,6 +1,6 @@
 # INT-004: Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring
 
-- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
@@ -79,3 +79,29 @@ Card debt equals the latest statement's net charges. It ignores later payments, 
 | `004-c2-5` | Visa and Mastercard at one bank, and an unspecific `PAGO TARJETA` with no paired card credit | Neither balance changes; the payment is reported as unallocated |
 | `004-c2-6` | Balances of `300,000 ARS` and `100 USD`; an ARS payment of `300,000` | `0 ARS` and `100 USD` remain |
 | `004-c2-7` | A payment is applied | Remaining future installments are unchanged |
+
+## Cycle 3 — No Paid or Repeated Card Debt
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-004 c2`, `INT-003 c6`, `INT-005 c3`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-07`
+- **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+A statement loaded without the network of the card became a second card: its payments never reached it and its installments were added again. Statements marked as paid in the Overview still counted as debt. The Debt view showed two different totals.
+
+### Contract
+1. Statements without a network belong to the bank's only named card. If both closed less than 15 days apart, or the bank has several named cards, they stay separate.
+2. Installments come only from the latest statement of that card.
+3. A statement marked as paid in the Overview has no unpaid balance from its payment date, or from today if that is earlier. This includes what it carried from earlier statements. A payment found later is not subtracted again.
+4. Both totals in the Debt view value the mortgage of a house as `INT-005 c3` does.
+5. The Debt view warns when the monthly payment of a UVA loan does not cover its interest.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `004-c3-1` | A statement without network closing `2026-10-22`, a Visa statement closing `2026-11-19`, and a Visa payment on `2026-11-02` | One card; the payment clears the first statement |
+| `004-c3-2` | Both statements list installments | Only the later ones count |
+| `004-c3-3` | Both statements close within 15 days | Two cards |
+| `004-c3-4` | A statement marked as paid | Its unpaid balance is `0` from the payment date, and a later statement adds only its own charges |
+| `004-c3-5` | A house in dollars with a UVA mortgage | Debt summary and Net Worth show the same total debt |
