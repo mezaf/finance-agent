@@ -34,7 +34,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
-from data_analysis.card_debt import get_card_balances, load_card_history
+from data_analysis.card_debt import card_aliases, get_card_balances, load_card_history
 from data_load.embeddings import (
     encode_text,
     encode_transaction,
@@ -1464,6 +1464,18 @@ def get_active_installment_ledger(
         """
     ).fetchall()
 
+    # A card also loaded without its network keeps only the plans of its latest statement
+    aliases = card_aliases(conn)
+    latest_by_card: dict[tuple, str] = {}
+    keyed_rows = []
+    for r in rows:
+        own_key = (r["bank"], r["account_id"] or 0, r["card_network"] or "")
+        card_key = aliases.get(own_key, own_key)
+        cycle = str(r["close_date"] or r["date"] or "")
+        latest_by_card[card_key] = max(latest_by_card.get(card_key, ""), cycle)
+        keyed_rows.append((card_key, cycle, r))
+    rows = [r for card_key, cycle, r in keyed_rows if cycle == latest_by_card[card_key]]
+
     plans: list[dict[str, Any]] = []
     freed_by_curr: dict[str, float] = {}
     monthly_by_curr: dict[str, float] = {}
@@ -1869,28 +1881,20 @@ def _unpaid_by_currency(cards: list[dict[str, Any]]) -> dict[str, float]:
     return totals
 
 
-def _upcoming_installments_as_of(conn, as_of_date: str | None = None) -> dict[str, float]:
+def _upcoming_installments_as_of(
+    conn, as_of_date: str | None = None, *, aliases: dict[tuple, tuple] | None = None
+) -> dict[str, float]:
     """Future installments from each card's latest statement on or before a date (INV-07)."""
     try:
         rows = conn.execute(
             """
-            WITH known AS (
-                SELECT bank,
-                       COALESCE(account_id, 0) AS account_key,
-                       COALESCE(statement_close_date, '') AS close_date,
-                       UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
-                       amount
-                FROM upcoming_installments
-                WHERE :as_of IS NULL OR COALESCE(statement_close_date, '') <= :as_of
-            )
-            SELECT k.currency, ROUND(SUM(ABS(k.amount)), 2) AS total
-            FROM known k
-            JOIN (SELECT bank, account_key, MAX(close_date) AS close_date
-                  FROM known GROUP BY bank, account_key) latest
-              ON k.bank = latest.bank
-             AND k.account_key = latest.account_key
-             AND k.close_date = latest.close_date
-            GROUP BY k.currency
+            SELECT bank,
+                   COALESCE(account_id, 0) AS account_key,
+                   COALESCE(statement_close_date, '') AS close_date,
+                   UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) AS currency,
+                   amount
+            FROM upcoming_installments
+            WHERE :as_of IS NULL OR COALESCE(statement_close_date, '') <= :as_of
             """,
             {"as_of": as_of_date},
         ).fetchall()
@@ -1898,7 +1902,19 @@ def _upcoming_installments_as_of(conn, as_of_date: str | None = None) -> dict[st
         if "no such table" in str(exc).lower():
             return {}
         raise
-    return {r["currency"]: float(r["total"]) for r in rows if float(r["total"] or 0.0) > 0.0}
+    if aliases is None:
+        aliases = card_aliases(conn)
+    by_card: dict[tuple, list] = {}
+    for r in rows:
+        account = (r["bank"], r["account_key"])
+        by_card.setdefault(aliases.get((*account, ""), account)[:2], []).append(r)
+    totals: dict[str, float] = {}
+    for snapshots in by_card.values():
+        latest = max(r["close_date"] for r in snapshots)
+        for r in snapshots:
+            if r["close_date"] == latest:
+                totals[r["currency"]] = totals.get(r["currency"], 0.0) + abs(float(r["amount"] or 0.0))
+    return {curr: round(val, 2) for curr, val in sorted(totals.items()) if round(val, 2) > 0.0}
 
 
 def get_debt_summary(
@@ -1934,7 +1950,20 @@ def get_debt_summary(
     )
 
     active_debts = _safe_list_debts(conn, active_only=True)
+    houses = _linked_houses(conn, _safe_list_investments(conn, active_only=True))
+    mortgage_converted = False
     manual_by_curr: dict[str, float] = {}
+
+    def add_loan(debt_id: int, amount: float, curr: str) -> None:
+        """As in Net Worth, a mortgage counts in the currency of its house (INT-005 c3)."""
+        nonlocal mortgage_converted
+        house = houses.get(debt_id)
+        if fx_ctx["mode"] == "native" and house and latest_mep and curr != house["currency"]:
+            amount = round(convert_amount(amount, curr, house["currency"], latest_mep), 2)
+            curr = house["currency"]
+            mortgage_converted = True
+        manual_by_curr[curr] = manual_by_curr.get(curr, 0.0) + amount
+
     enriched_debts: list[dict[str, Any]] = []
     has_active_uva = False
 
@@ -1949,17 +1978,17 @@ def get_debt_summary(
             has_active_uva = True
             if latest_uva_val is not None:
                 current_ars_value = round(principal * latest_uva_val, 2)
-                manual_by_curr["ARS"] = manual_by_curr.get("ARS", 0.0) + current_ars_value
+                add_loan(int(debt["id"]), current_ars_value, "ARS")
                 if latest_mep is not None and latest_mep > 0:
                     current_usd_value = round(current_ars_value / latest_mep, 2)
         elif unit == "ARS":
             current_ars_value = round(principal, 2)
-            manual_by_curr["ARS"] = manual_by_curr.get("ARS", 0.0) + current_ars_value
+            add_loan(int(debt["id"]), current_ars_value, "ARS")
             if latest_mep is not None and latest_mep > 0:
                 current_usd_value = round(current_ars_value / latest_mep, 2)
         elif unit == "USD":
             current_usd_value = round(principal, 2)
-            manual_by_curr["USD"] = manual_by_curr.get("USD", 0.0) + current_usd_value
+            add_loan(int(debt["id"]), current_usd_value, "USD")
             if latest_mep is not None and latest_mep > 0:
                 current_ars_value = round(current_usd_value * latest_mep, 2)
 
@@ -1990,6 +2019,10 @@ def get_debt_summary(
         "fx_applied": fx_ctx["fx_applied"],
         "fx_missing": fx_ctx["fx_missing"],
         "uva_missing": uva_missing,
+        "mortgage_fx": (
+            {"rate": latest_mep, "as_of_date": latest_fx_row["as_of_date"]}
+            if mortgage_converted else None
+        ),
         "latest_uva": latest_uva,
         "total_debt": total_debt,
         "components": {
@@ -2454,10 +2487,16 @@ def get_net_worth(
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
 
     active_investments = _safe_list_investments(conn, active_only=True)
+    # The balance of a broker account is its holdings, but money in a bank account is not
+    broker_ids = {
+        int(a["id"])
+        for a in _safe_list_accounts(conn, active_only=False)
+        if a.get("asset_class") == "investment"
+    }
     linked_account_ids = {
         int(h["account_id"])
         for h in active_investments
-        if h.get("account_id") is not None
+        if h.get("account_id") is not None and int(h["account_id"]) in broker_ids
     }
     houses = _linked_houses(conn, active_investments)
 
@@ -2554,6 +2593,7 @@ def get_net_worth(
     scoped_debts = other_debts if clean_scope == "liquid" else active_debts
     loan_payments = _load_loan_payments(conn)
     card_history = load_card_history(conn)
+    aliases = card_aliases(conn)
     fallback_uva_row = _safe_get_latest_uva_rate(conn)
 
     # In native mode a mortgage is shown in the currency of its house, so both can be netted
@@ -2591,7 +2631,7 @@ def get_net_worth(
                 totals[curr] = totals.get(curr, 0.0) + val
         for source in (
             _unpaid_by_currency(get_card_balances(conn, date, history=card_history)["cards"]),
-            _upcoming_installments_as_of(conn, date),
+            _upcoming_installments_as_of(conn, date, aliases=aliases),
         ):
             for curr, val in source.items():
                 totals[curr] = totals.get(curr, 0.0) + val
