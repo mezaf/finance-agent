@@ -128,7 +128,9 @@ function renderDebtKpiStrip() {
     if (debtSummaryData.mode === 'converted' && debtSummaryData.fx_applied) {
       totalSubEl.textContent = `Unified ${debtSummaryData.currency} at MEP $${formatRateNumber(debtSummaryData.fx_applied.rate)} (${debtSummaryData.fx_applied.as_of_date})`;
     } else {
-      totalSubEl.textContent = 'Cards + future cuotas + manual loans (native)';
+      const fx = debtSummaryData.mortgage_fx;
+      totalSubEl.textContent = 'Cards + future cuotas + manual loans'
+        + (fx ? ` · Mortgage in the house's currency at MEP $${formatRateNumber(fx.rate)} (${fx.as_of_date})` : '');
     }
   }
 
@@ -178,10 +180,10 @@ function renderCardBalances() {
           ${renderSourceFileLinks(card.source_files)}
           ${card.missing_statement_after ? note(`Statement missing after ${card.missing_statement_after}; earlier balance not included`) : ''}
         </td>
-        <td>${money(card.carried_balance)}${card.carried_balance > 0 ? note('No payment found for this part before closing') : ''}</td>
+        <td>${money(card.carried_balance)}${card.carried_balance > 0 && !card.marked_paid ? note('No payment found for this part before closing') : ''}</td>
         <td>${money(card.statement_charges)}</td>
-        <td>${payments || '—'}</td>
-        <td><b>${money(card.unpaid)}</b>${card.credit > 0 ? note(`${formatCurrencyScalar(card.credit, card.currency)} in your favor`) : ''}</td>
+        <td>${payments || (card.marked_paid ? '' : '—')}${card.marked_paid ? note('Marked as paid in Overview') : ''}</td>
+        <td><b>${money(card.unpaid)}</b>${card.unpaid > 0 ? note('Already paid? Mark it as paid in Overview') : ''}${card.credit > 0 ? note(`${formatCurrencyScalar(card.credit, card.currency)} in your favor`) : ''}</td>
       </tr>`;
   }).join('') : '<tr><td colspan="5">No card statements loaded yet.</td></tr>';
 
@@ -240,6 +242,10 @@ function renderUvaAndManualLoans() {
         ? `TNA interest: ${formatCurrencyScalar(loan.monthly_tna_interest_ars, 'ARS')}/mo`
         : `TNA ${Number(loan.interest_rate_tna || 0).toFixed(2)}%`;
 
+      const interestUva = loan.principal_remaining_uva * Number(loan.interest_rate_tna || 0) / 1200;
+      const paymentWarning = loan.monthly_payment_units != null && loan.monthly_payment_units < interestUva
+        ? `<div class="uva-metric-sub" style="color: var(--color-danger, #b23a2e);">A payment of ${escapeHtml(formatRateNumber(loan.monthly_payment_units))} UVA does not cover the interest. Edit the loan and enter the monthly payment in UVA.</div>`
+        : '';
       const instBadge = loan.remaining_installments != null
         ? `<span class="rule-pill">${escapeHtml(loan.remaining_installments)} cuotas left</span>`
         : '';
@@ -310,6 +316,7 @@ function renderUvaAndManualLoans() {
               <div class="uva-metric-label">Est. Next Payment &amp; Monthly Interest</div>
               <div class="uva-metric-val">${escapeHtml(nextPayText)}</div>
               <div class="uva-metric-sub">${escapeHtml(monthlyIntText)}</div>
+              ${paymentWarning}
             </div>
           </div>
 
