@@ -240,3 +240,29 @@ The user has no statement for the house loan, so its line was missing from the m
 |---|---|---|
 | `003-c8-1` | Salary `1,000` and a reimbursement of `250` | Income is `1,250`, of which `250` is reimbursed |
 | `003-c8-2` | A database with income from before | Nothing is lost and reimbursements can be added |
+
+## Cycle 9 — Base Expenses
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-003 c6`, `INT-003 c7`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`
+- **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+The user wants to see what the month costs at its base: mortgage, utilities, supermarket, and retirement plans.
+
+### Contract
+1. The Overview shows these four lines and their total for the month, and the total of each past month.
+2. **Mortgage** is the house loan line of the month.
+3. **Utilities** and **Supermarket** are those categories in the card bills due in the month, plus the bank payments dated in it.
+4. **Retirement plans** are the `Retirement & Life Insurance` category, counted the same way. Without a charge in the month, contributions entered by hand to a retirement holding count.
+5. Dollars use the month's rate. Internal transfers and excluded movements never count.
+6. Income, **To pay**, **Left over**, and closing do not change.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c9-1` | Card utilities and supermarket, a utility bank debit, and the loan | Each line adds its sources; **To pay** does not change |
+| `003-c9-2` | A retirement charge on the card and the same contribution typed in Investments | It counts once |
+| `003-c9-3` | Only a contribution typed in Investments | It counts, converted at the month's rate |
+| `003-c9-4` | A transfer or an excluded movement in one of the categories | It does not count |
