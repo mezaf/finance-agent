@@ -69,6 +69,29 @@ class TestExpenses(unittest.TestCase):
             month = get_month_overview(conn, "2026-11")["selected"]
         self.assertEqual((month["projects"]["total"], month["to_pay"], month["base"]["total"]), (2_100, 0, 0))
 
+    def test_c2_paid_and_not_paid(self):
+        entry = self.add().get_json()["projects"][0]["expenses"][0]
+        url = f"/api/projects/expenses/{entry['id']}"
+        self.assertIsNone(entry["paid_date"])
+        (project,) = self.client.patch(url, json={"paid_date": "2026-12-05"}).get_json()["projects"]
+        self.assertEqual((project["expenses"][0]["paid_date"], project["unpaid"]), ("2026-12-05", {}))
+        self.assertEqual(project["months"], [{"month": "2026-11", "total": {"ARS": 100}}])
+        (project,) = self.client.patch(url, json={"paid_date": None}).get_json()["projects"]
+        self.assertEqual((project["expenses"][0]["paid_date"], project["unpaid"]), (None, {"ARS": 100}))
+        for body in ({}, {"paid_date": "05/12/2026"}):
+            self.assertEqual(self.client.patch(url, json=body).status_code, 400, body)
+        self.assertEqual(self.client.patch("/api/projects/expenses/999", json={"paid_date": None}).status_code, 404)
+
+    def test_c2_4_expenses_from_before_are_kept_as_not_paid(self):
+        with db.fresh_connection(self.path) as conn:
+            db.init_db(conn)
+            db.create_project_expense(conn, "Terrace", "2026-11-03", 100, "ARS")
+            conn.execute("ALTER TABLE project_expenses DROP COLUMN paid_date")
+            conn.execute("PRAGMA user_version = 18")
+            conn.commit()
+            db.init_db(conn)
+            self.assertEqual([e["paid_date"] for e in db.list_project_expenses(conn)], [None])
+
     def test_invalid_values_and_removal(self):
         for fields in ({"amount": 0}, {"project": " "}, {"currency": "EUR"}, {"file": "../x"}):
             self.assertEqual(self.add(**fields).status_code, 400, fields)
