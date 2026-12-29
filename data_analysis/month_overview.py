@@ -22,6 +22,14 @@ UNCATEGORIZED = "Other/Uncategorized"
 USUAL_DUE_DAYS = 10  # until the user enters the payment date of a statement
 LOAN_ESTIMATE_MONTHS = 3
 LOAN_PAID = "house_loan_paid"
+# Base expenses: the categories behind each line, besides the house loan (INT-003 c9)
+RETIREMENT = "Retirement plans"
+BASE_LINES = {
+    "Utilities": "Utilities",
+    "Supermarket": "Supermarket",
+    RETIREMENT: "Retirement & Life Insurance",
+    "Toyota Plan": "Car Plan",
+}
 CHECKS = {
     "statements_loaded": "All my card statements are loaded",
     "amounts_match": "Each amount matches its statement",
@@ -172,6 +180,49 @@ def _house_loans(conn, rates: _Rates) -> dict[str, dict]:
     return loans
 
 
+def _base_paid_outside_cards(conn, rates: _Rates) -> tuple[dict, set[str]]:
+    """
+    Base expenses that no card bill carries: bank payments of each month, and retirement
+    contributions entered by hand in Investments. Returns {(month, line): {...}} and the
+    months with dollars that have no rate.
+    """
+    lines = {category: line for line, category in BASE_LINES.items()}
+    paid: dict[tuple, dict] = {}
+    no_rate: set[str] = set()
+
+    def add(month: str, line: str, value: float, currency: str, source: str, file_name=None):
+        if (currency or "ARS").strip().upper() == "USD":
+            fx = rates.for_month(month)
+            if fx is None:
+                no_rate.add(month)
+                return
+            value *= fx["rate"]
+        entry = paid.setdefault((month, line), {"amount": 0.0, "source": source, "files": set()})
+        entry["amount"] += value
+        if file_name:
+            entry["files"].add(file_name)
+
+    for r in conn.execute(
+        "SELECT date, amount, currency, category, file_name FROM transactions "
+        "WHERE lower(trim(account_type)) != 'tdc' AND excluded_from_budget = 0 "
+        "AND flow_type IN ('expense', 'refund', 'investment_move')"
+    ):
+        if r["category"] in lines and _day(r["date"]) is not None:
+            add(r["date"][:7], lines[r["category"]], -float(r["amount"]), r["currency"], "bank",
+                r["file_name"])
+
+    for r in conn.execute(
+        "SELECT e.event_date, e.amount, e.currency FROM investment_events e "
+        "JOIN investments i ON i.id = e.investment_id WHERE i.vehicle_type = 'retirement' "
+        "AND e.event_type = 'contribution' AND e.linked_transaction_id IS NULL"
+    ):
+        month = str(r["event_date"])[:7]
+        known = paid.get((month, RETIREMENT))
+        if known is None or known["source"] == "investments":
+            add(month, RETIREMENT, float(r["amount"]), r["currency"], "investments")
+    return paid, no_rate
+
+
 def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict:
     """Return one month to review and close, and the latest months that have data."""
     if month is not None:
@@ -182,6 +233,29 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
     income = db.list_month_income(conn)
     checks = db.list_month_checks(conn)
     closings = db.list_month_closings(conn)
+    outside, outside_no_rate = _base_paid_outside_cards(conn, rates)
+
+    def base_expenses(key: str, loan: dict | None, categories: dict[str, float]) -> dict:
+        items = [{
+            "name": "Mortgage",
+            "amount": loan["amount"] if loan else 0.0,
+            "estimated": bool(loan and loan["estimated_from"]),
+            "from": ["loan"] if loan and loan["amount"] else [],
+        }]
+        for line, category in BASE_LINES.items():
+            on_cards = categories.get(category, 0.0)
+            other = outside.get((key, line))
+            # A contribution typed in Investments may repeat the card charge
+            if other and other["source"] == "investments" and category in categories:
+                other = None
+            items.append({
+                "name": line,
+                "amount": round(on_cards + (other["amount"] if other else 0.0), 2),
+                "estimated": False,
+                "from": (["cards"] if category in categories else [])
+                + ([other["source"]] if other else []),
+            })
+        return {"items": items, "total": round(sum(i["amount"] for i in items), 2)}
 
     def summary(key: str) -> dict:
         due = [b for b in bills if b["month"] == key]
@@ -218,7 +292,9 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
             notes["bills_paid"] = f"Not marked as paid: {', '.join(unpaid)}"
 
         closing = closings.get(key)
+        base = base_expenses(key, loan, categories)
         files = {f for b in due for f in b["files"]}
+        files |= {f for (m, _), entry in outside.items() if m == key for f in entry["files"]}
         if loan and not loan["estimated_from"]:
             files |= loans[key]["files"]
         return {
@@ -237,6 +313,7 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
             "income": entered,
             "bills": [{k: v for k, v in b.items() if k != "categories"} for b in due],
             "house_loan": loan,
+            "base": base,
             "categories": [
                 {"name": n, "amount": round(v, 2)}
                 for n, v in sorted(categories.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -247,7 +324,8 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
                 for item, label in CHECKS.items()
             ],
             "fx": rates.for_month(key) if any(b["usd"] for b in due) else None,
-            "fx_missing": any(b["usd"] for b in due) and rates.for_month(key) is None,
+            "fx_missing": key in outside_no_rate
+            or (any(b["usd"] for b in due) and rates.for_month(key) is None),
             "sources": sorted(f for f in files if f),
         }
 
@@ -260,7 +338,8 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
         "currency": "ARS",
         "selected": summary(month),
         "history": [
-            {k: s[k] for k in ("month", "closed_at", "received", "to_pay", "left_over")}
+            {**{k: s[k] for k in ("month", "closed_at", "received", "to_pay", "left_over")},
+             "base": s["base"]["total"]}
             for s in map(summary, months[-history:])
         ],
     }
