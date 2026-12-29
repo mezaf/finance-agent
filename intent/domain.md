@@ -66,7 +66,8 @@ Two categories are outside the budget: `Transfer` always has `flow_type = 'trans
 | **Investment Holding (`INT-008`)** | Tracked wealth holding across `vehicle_type` in `stock`, `bond`, `retirement`, `real_estate`, or `fund_deposit`, tagged by `liquidity_tier` (`market_liquid`, `long_term_locked`, `illiquid_equity`) and `jurisdiction` (`onshore` / `offshore`). Separates Net Contributed `cost_basis` from `current_value` and realized yield (`dividend_coupon`). |
 | **Home Equity Bridge** | A `real_estate` holding linked via `linked_debt_id` to an active loan in `debts` (including UVA-indexed mortgages), computing `Net Home Equity = Property Value − Linked Mortgage` and `LTV %`. |
 | **Balance Snapshot** | A point-in-time `stock` reading (`account_id`, `as_of_date`, `balance`, `currency`, `source: 'statement' | 'manual'`). |
-| **Total Debt** | Sum of: (1) unpaid credit card balances as of the requested date (carried balance + statement net charges − payments, each payment counted once), (2) remaining unbilled credit card installment principal (`upcoming_installments`, latest snapshot per card), and (3) manually aggregated non-card loans (`debts`). |
+| **Total Debt** | Sum of: (1) unpaid credit card balances as of the requested date (carried balance + statement net charges − payments, each payment counted once), (2) remaining unbilled credit card installment principal (`upcoming_installments`, latest snapshot per card), and (3) manually aggregated non-card loans (`debts`). A statement marked as paid in the Overview has no unpaid balance from its payment date, or from today if that is earlier. A statement loaded without its card network belongs to the bank's only named card (`INT-004 c3`). |
+| **Mortgage Valuation** | Net Worth values a mortgage linked to a house in the house's currency at the MEP rate, and counts it from the date of the house (`INT-005 c3`). |
 | **Active Installment Plan** | A recurring credit card purchase tagged `C.xx/yy`, tracking current installment, remaining installments (`yy - xx`), monthly cuota, payoff month, and cash flow freed once paid off. |
 | **UVA-Indexed Loan** | A manually tracked loan whose remaining principal is denominated in **UVAs** (`principal_remaining` in `UVA`) with a fixed annual interest rate (`interest_rate_tna`). Its ARS balance equals `principal_remaining_uva × latest_ars_per_uva`, and its **effective cost** combines `interest + UVA indexation`. |
 | **UVA Leakage Signal** | Tracks month-over-month ARS principal/payment expansion from UVA indexation + interest, and compares UVA growth against USD MEP movement to flag when a UVA loan is getting more expensive in real USD terms. |
@@ -79,3 +80,19 @@ Two categories are outside the budget: `Transfer` always has `flow_type = 'trans
 |---|---|
 | **Money Leakage** | Avoidable, unintended, or silently growing drains on wealth: (1) UVA loan indexation + interest drag, (2) forgotten active recurring subscriptions, (3) recurring price creep, (4) duplicate charges within 48h, (5) bank/card maintenance fees, financing interest, and USD-on-ARS FX tax perceptions, (6) `Other/Uncategorized` blind spots, and (7) high-frequency small discretionary spend (*gastos hormiga*) ranked by annualized cost. |
 | **Semantic Vector Document** | A 384-dim local `all-MiniLM-L6-v2` embedding stored in `transaction_vectors` (`sqlite-vec`), constructed from normalized merchant, raw description, category, and user notes — excluding raw numeric amounts and dates so similarity reflects meaning rather than magnitudes. |
+
+---
+
+## 7. Month Closing, Base Expenses & Projects
+
+| Concept | Definition |
+|---|---|
+| **To Pay** | The card statements whose **payment date** is in the month, with their full amount, and the house loan. The payment date is estimated as 10 days after closing until the user enters it. |
+| **Paid Mark** | The user's own confirmation that a card statement or the house loan was paid. Bank movements never set it. |
+| **Month Income** | Income the user enters by hand for a month, in pesos: `salary`, `bonus`, `bond_coupon`, `dividend`, or `reimbursement`. |
+| **Reimbursement** | Money returned by someone the user paid for. It counts as month income, because the full card statement is in the total to pay (`INT-003 c8`). |
+| **Left Over** | Month Income − card statements − house loan. |
+| **Month Closing** | The month's checklist and totals, confirmed by the user. A closed month cannot be edited until reopened. |
+| **Base Expenses** | Mortgage, Utilities, Supermarket, Retirement plans (`Retirement & Life Insurance`), and Toyota Plan (`Car Plan`). It does not change To Pay or Left Over (`INT-003 c9`). |
+| **Project Expense** | A cost registered by hand under a named project, with its registration date, amount, currency, and optional PDF. It counts in the month of its registration date, paid or not, and is not added to To Pay, Left Over, or Base Expenses (`INT-009`). |
+| **Project Payment Date** | Set by **Mark as paid**; empty means not paid. |

@@ -3,11 +3,32 @@
 A local-first, free-first personal finance system for Argentina built with **Intent-Driven Development (IDD)** and strict **Segregation of Duties**.
 
 It is designed around five outcomes:
-1. **Load Financial Data** — ingest Argentine bank statements (BBVA, Galicia, BNA, Santander), wallets (Cencopay), and the Balanz account statement via PDF upload, local folder, or Google Drive, plus manual income/debt/balance entries.
+1. **Load Financial Data** — ingest Argentine bank statements (BBVA, Galicia, BNA, Santander), wallets (Cencopay), and the Balanz account statement via PDF upload, local folder, or Google Drive, plus manual income/debt/balance entries. See [where statements are read](#where-statements-are-read).
 2. **Establish a 20/70/10 Budget** — track Needs/Fixed Pays (70%), Savings & Invest (20%), and Leisure & Others (10%) against real monthly income across checking/savings accounts and credit cards.
 3. **Understand Net Worth** — track **Liquid Assets + Investments − Total Debt** in native `ARS` / `USD` with an on-the-fly UI FX conversion toggle powered by manual `fx_rates`.
 4. **Understand Debt** — combine credit card balances, active installment plans (`cuotas`), and manually aggregated loans, including **UVA-indexed loan** (`interest + UVA indexation`) monitoring.
 5. **Reduce Money Leakage** — proactively detect UVA drag, active subscriptions, price creep, bank/FX fees, duplicates, uncategorized spend, and *gastos hormiga*, backed by free local semantic search (`sqlite-vec` + `all-MiniLM-L6-v2`).
+
+## What the Dashboard Does
+
+| Tab | Use it to |
+|---|---|
+| **Overview** | Close a month by hand: card statements due, house loan, the income you enter, what is paid, base expenses, and project costs. |
+| **Budget** | Follow 20/70/10 against real movements. |
+| **Money Leakage** | Review subscriptions, price creep, fees, and duplicates. |
+| **Investments** | Track holdings, the house and its mortgage, and retirement plans. |
+| **Debt & Net Worth** | See card balances, installments, loans, and Net Worth over time. |
+| **Projects** | Register what a project costs, from its PDFs, and mark each expense as paid. |
+| **Transactions & Triage** | Search movements, classify them, and resolve duplicates. |
+
+## Where Statements Are Read
+
+| File | Where it is read |
+|---|---|
+| BBVA and Galicia **account** statements, the Balanz account statement, project PDFs | On your computer. |
+| Credit card statements, BNA, Santander, Cencopay, and any account layout the local readers do not recognize | **The whole PDF is sent to Google Gemini** to extract its movements. |
+
+Sending needs `GEMINI_API_KEY`; Google's terms and pricing for that key apply. Totals and calculations are always computed locally, and so are search and chat.
 
 ---
 
@@ -19,7 +40,7 @@ All product definitions, domain laws, and role boundaries live under one source 
 - **Domain Glossary**: [`intent/domain.md`](intent/domain.md)
 - **Hard Invariants (`INV-01` – `INV-11`)**: [`intent/invariants.md`](intent/invariants.md)
 - **Role Definitions**: [`intent/roles/`](intent/roles/) (`project-manager`, `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`, `qa-verifier`)
-- **Capability Intents**: [`intent/intents/`](intent/intents/) (`INT-001` – `INT-008`)
+- **Capability Intents**: [`intent/intents/`](intent/intents/) (`INT-001` – `INT-009`)
 
 ---
 
@@ -30,10 +51,10 @@ All product definitions, domain laws, and role boundaries live under one source 
 | `intent/`, `INTENT.md`, `AGENTS.md` | `project-manager` | Single source of truth for goals, definitions, invariants, role boundaries, and intent status. |
 | `db/` | `db-architect` | SQLite + `sqlite-vec` schema, versioned migrations, atomic persistence, and CRUD helpers. |
 | `data_load/`, `main.py` | `intake-engineer` | Strictly sequential 5-step PDF intake (`Task 0 → 4`), bank specs, transfer detection, categorization, and local embeddings. |
-| `data_analysis/` | `analytics-specialist` | Read-only deterministic SQL aggregations, FX/UVA calculations, budgeting, debt/net worth, money leakage signals, and local semantic search/chat. |
+| `data_analysis/` | `analytics-specialist` | Read-only deterministic SQL aggregations, FX/UVA calculations, budgeting, month closing, debt/net worth, project costs, money leakage signals, and local semantic search/chat. |
 | `web_app/*.py` | `backend-api-engineer` | Flask REST API, upload & intake job lifecycle, validation, and secure server defaults. |
 | `web_app/frontend_static/` | `ui-ux-expert` | Interactive Plotly.js dashboard UI, Financial Trust design system, FX toggle, and assistant panel. |
-| `tests/` | `qa-verifier` | Independent unit tests and `tests/intent_evals/` verifying `INV-01..11` and `INT-001..007`. |
+| `tests/` | `qa-verifier` | Independent unit tests and `tests/intent_evals/` verifying `INV-01..11` and `INT-001..009`. |
 
 ---
 
