@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import threading
 import uuid
@@ -37,7 +38,7 @@ from data_load.categorize import (
     resolve_category_flow_type,
 )
 from data_load.duplicates import clean_duplicates, find_duplicates
-from data_load.embeddings import encode_transaction
+from data_load.embeddings import encode_transaction, sync_transaction_vectors
 from data_load.transfers import reconcile_transfers, triage_group
 from data_load.project_invoices import read_project_pdf
 from data_analysis.projects import get_projects_overview
@@ -2052,6 +2053,15 @@ def remove_balance_snapshot(
         }
 
 
+def _refresh_search_vectors(conn) -> None:
+    """Bring vectors up to date before they are compared (INT-006 c2)."""
+    try:
+        sync_transaction_vectors(conn)
+    except sqlite3.OperationalError as exc:
+        # Another write holds the database. Analytics skips outdated vectors, so go on.
+        logger.warning(f"Search vectors were not refreshed: {exc}")
+
+
 def get_leakage_data(
     convert_to: str | None = None,
     include_acknowledged: bool = False,
@@ -2062,6 +2072,7 @@ def get_leakage_data(
 
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
+        _refresh_search_vectors(conn)
         return get_money_leakage(
             conn,
             convert_to=convert_to,
@@ -2146,6 +2157,7 @@ def search_transactions_semantic(
 
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
+        _refresh_search_vectors(conn)
         return semantic_search_transactions(
             conn,
             query=clean_query,
@@ -2168,6 +2180,7 @@ def suggest_transaction_category(
         db.init_db(conn)
         if db.get_transaction_by_id(conn, txn_id) is None:
             raise LookupError(f"Transaction {txn_id} not found")
+        _refresh_search_vectors(conn)
         return suggest_category_for_transaction(conn, txn_id)
 
 
