@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2` to `c8`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c9`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`

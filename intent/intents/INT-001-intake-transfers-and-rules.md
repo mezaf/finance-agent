@@ -30,7 +30,7 @@ Load Argentine bank and wallet PDF statements reliably without losing legitimate
   - Owned-account transfers and credit card payments → `transfer` (`excluded_from_budget = 1`).
   - **Same-Bank TDC Payment Rule**: Bank-side card-payment debits (`pago tarjeta`, `debito tarjeta`, `pago visa`, `pago master`, etc.) in `account` and card-side `"su pago"` credits in `tdc` at the **same bank** both receive `flow_type = 'transfer'`.
 - Evaluate `category_rules` from DB (preserving the Food Delivery → `10% Leisure & Others` invariant) and never overwrite `manual_override = 1` rows on re-evaluation.
-- Generate local 384-dim `all-MiniLM-L6-v2` embeddings in Task 3 over `normalized_merchant + description + category + notes` (excluding numeric amounts/dates).
+- Generate 384-dim embeddings in Task 3 with the local encoder in use (`INT-006 c2`), over `normalized_merchant + description + category + macro_group + notes` (excluding numeric amounts/dates).
 
 ### 3. API & Triage UI (`backend-api-engineer`, `ui-ux-expert`)
 - Expose `PATCH /api/transactions/<id>` to override `category`, `macro_group`, `flow_type`, or `notes` (`manual_override = 1`), and re-embed the updated transaction locally.

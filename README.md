@@ -5,9 +5,9 @@ A local-first, free-first personal finance system for Argentina built with **Int
 It is designed around five outcomes:
 1. **Load Financial Data** — ingest Argentine bank statements (BBVA, Galicia, BNA, Santander), wallets (Cencopay), and the Balanz account statement via PDF upload, local folder, or Google Drive, plus manual income/debt/balance entries. See [where statements are read](#where-statements-are-read).
 2. **Establish a 20/70/10 Budget** — track Needs/Fixed Pays (70%), Savings & Invest (20%), and Leisure & Others (10%) against real monthly income across checking/savings accounts and credit cards.
-3. **Understand Net Worth** — track **Liquid Assets + Investments − Total Debt** in native `ARS` / `USD` with an on-the-fly UI FX conversion toggle powered by manual `fx_rates`.
+3. **Understand Net Worth** — see it in two scopes: **Total** (cash, marketable investments, retirement, and real estate, minus all debt) and **Liquid** (cash and marketable investments, minus debt not linked to a house). The exact definition is in [`intent/domain.md`](intent/domain.md). Values are in native `ARS` / `USD` with an on-the-fly UI FX conversion toggle powered by manual `fx_rates`.
 4. **Understand Debt** — combine credit card balances, active installment plans (`cuotas`), and manually aggregated loans, including **UVA-indexed loan** (`interest + UVA indexation`) monitoring.
-5. **Reduce Money Leakage** — proactively detect UVA drag, active subscriptions, price creep, bank/FX fees, duplicates, uncategorized spend, and *gastos hormiga*, backed by free local semantic search (`sqlite-vec` + `all-MiniLM-L6-v2`).
+5. **Reduce Money Leakage** — proactively detect UVA drag, active subscriptions, price creep, bank/FX fees, duplicates, uncategorized spend, and *gastos hormiga*, backed by free [local semantic search](#local-search).
 
 ## What the Dashboard Does
 
@@ -29,6 +29,27 @@ It is designed around five outcomes:
 | Credit card statements, BNA, Santander, Cencopay, and any account layout the local readers do not recognize | **The whole PDF is sent to Google Gemini** to extract its movements. |
 
 Sending needs `GEMINI_API_KEY`; Google's terms and pricing for that key apply. Totals and calculations are always computed locally, and so are search and chat.
+
+## Local Search
+
+Search and category suggestions compare the meaning of texts on your computer, with one of two encoders:
+
+| Encoder | When it is used |
+|---|---|
+| Built-in word lists (`local_semantic_hash`) | When MiniLM is not on this computer, or with `FINANCE_EMBEDDING_BACKEND=local_hash`. Nothing to install. |
+| `all-MiniLM-L6-v2` | When it is already on this computer. The app never downloads it by itself. |
+
+To download MiniLM once (free) and use it, stop the web app, run this, and start the app again:
+
+```bash
+python main.py download-model
+```
+
+The built-in encoder knows Spanish and Argentine merchants, and MiniLM is trained mostly on English, so MiniLM is not always better. Search shows which one is in use. After a change of encoder, stored vectors are rebuilt the next time they are needed. To do it beforehand:
+
+```bash
+python main.py refresh-search
+```
 
 ---
 

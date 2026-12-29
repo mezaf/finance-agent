@@ -1,6 +1,6 @@
 # INT-006: Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`)
 
-- **Status**: `verified`
+- **Status**: `in_progress` (reopened for `c2`; cycle 1 remains `verified`)
 - **Phase**: Phase 4 — Proactive Money Leakage & Semantic Search
 - **Depends On**: `INT-001`, `INT-002`, `INT-004`
 - **Invariants**: `INV-01`, `INV-04`, `INV-05`, `INV-09`, `INV-10`
@@ -21,7 +21,7 @@ Automatically uncover hidden or growing money leaks across accounts, cards, and 
 - Maintain `transaction_vectors` (`vec0`, `FLOAT[384]`) with upsert/delete helpers synced to `transactions`.
 
 ### 2. Local Semantic Search (`intake-engineer`, `analytics-specialist`)
-- Embed rich non-numeric transaction context locally with `all-MiniLM-L6-v2` (`normalized_merchant`, `description`, `category`, `macro_group`, `notes`, excluding amounts and dates).
+- Embed rich non-numeric transaction context with the local encoder in use (see cycle 2) (`normalized_merchant`, `description`, `category`, `macro_group`, `notes`, excluding amounts and dates).
 - Implement **Hybrid Vector + SQL Search** in `data_analysis/`:
   - Encode query locally → KNN search over `transaction_vectors` (`sqlite-vec`) → filter/aggregate via SQL (`month`, `currency`, `account_type`, `category`) → return exact deterministic totals and source statement citations.
 - Use local nearest-neighbor vector similarity to suggest categories for `Other/Uncategorized` merchants based on previously labeled transactions (`INV-09`).
@@ -52,3 +52,36 @@ Compute deterministic leakage signals (each carrying `signal_type`, `fingerprint
 2. Two identical charges for the same merchant within 24 hours emit a `duplicate_charge` alert citing the source statement (`INV-05`).
 3. A subscription present for 3 consecutive months whose 3rd bill jumps +30% emits both an `active_subscription` summary and a `price_creep` alert.
 4. Dismissing a leakage fingerprint persists in `leakage_acknowledgments` and hides it from active alerts.
+
+---
+
+## Cycle 2 — One Encoder at a Time
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Depends On**: `INT-001` (Task 3)
+- **Invariants**: `INV-04`, `INV-06`, `INV-09`
+- **Owner Roles**: `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
+
+### Problem
+Search uses MiniLM when it is on the computer and a built-in encoder otherwise. Their vectors cannot be compared, but nothing recorded which one made each vector. After a change of encoder, search found nothing and no action rebuilt the vectors. The documents only described MiniLM.
+
+### Contract
+1. **Encoders**: `all-MiniLM-L6-v2` when a copy is on the computer; otherwise `local_semantic_hash`. `FINANCE_EMBEDDING_BACKEND=local_hash` forces the second.
+2. **Record**: each stored vector keeps the encoder and a hash of the text it comes from. A change in the built-in word lists counts as another encoder.
+3. **Rebuild**: before search, category suggestions, or leakage signals, vectors that are missing or outdated are rebuilt, and those without a movement are deleted, in one transaction. Vectors that are up to date are not touched.
+4. **Comparison**: a query is compared only with vectors of its own encoder. If a rebuild cannot run, outdated vectors are never used.
+5. **Failure**: if MiniLM fails while encoding, the app stays on the built-in encoder until it restarts.
+6. **Network**: loading MiniLM never uses the network. Only `python main.py download-model` downloads it. `python main.py refresh-search` rebuilds vectors on demand.
+7. **Similarity**: MiniLM needs a higher minimum similarity, because it scores unrelated short texts higher.
+8. The search view shows the encoder in use.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `006-c2-1` | The encoder changes, in either direction | The search still finds the movements that match; how many weaker matches follow depends on the encoder |
+| `006-c2-2` | A movement's text changes, or nothing does | Only that vector is rebuilt, or none |
+| `006-c2-3` | A database from before this change | Its vectors are rebuilt once |
+| `006-c2-4` | Stored vectors of another encoder and no rebuild | They are never compared with the query |
+| `006-c2-5` | MiniLM fails while encoding | Search still works and all vectors have one encoder |
+| `006-c2-6` | A rebuild fails, or a vector has no movement | Nothing changes, or the vector is deleted |
+| `006-c2-7` | The app loads the model, or the user downloads it | Only the download uses the network |

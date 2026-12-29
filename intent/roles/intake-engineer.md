@@ -22,5 +22,5 @@ Own the strictly sequential statement ingestion pipeline (`Task 0 → Task 1 →
    - Enforce `flow_type` (`expense`, `income`, `refund`, `transfer`, `investment_move`).
    - Implement owned-account transfer detection and the **same-bank TDC payment rule** (`INV-03`).
    - Keep food delivery permanently mapped to `Food Delivery` (`10% Leisure & Others`).
-5. **Task 3 — Local Embeddings (`embeddings.py`)**: Generate local, free 384-dim `all-MiniLM-L6-v2` embeddings over description + normalized merchant + contextual metadata (category/notes, excluding raw amounts/dates) (`INV-09`).
+5. **Task 3 — Local Embeddings (`embeddings.py`)**: Generate free 384-dim embeddings on the user's computer, with `all-MiniLM-L6-v2` when it is there and `local_semantic_hash` otherwise, and keep stored vectors in step with the encoder and the text (`INT-006 c2`). They cover description + normalized merchant + contextual metadata (category/macro group/notes, excluding raw amounts/dates) (`INV-09`).
 6. **Batch Sources**: Maintain `local_client.py`, `drive_client.py`, and `main.py`.
