@@ -28,6 +28,7 @@ BASE_LINES = {
     "Utilities": "Utilities",
     "Supermarket": "Supermarket",
     RETIREMENT: "Retirement & Life Insurance",
+    "Toyota Plan": "Car Plan",
 }
 CHECKS = {
     "statements_loaded": "All my card statements are loaded",
