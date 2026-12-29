@@ -2555,6 +2555,18 @@ def add_project_expense(payload: dict, *, db_path: str | None = None) -> dict:
         return get_projects_overview(conn)
 
 
+def pay_project_expense(expense_id: int, payload: dict, *, db_path: str | None = None) -> dict | None:
+    """Record the payment date of an expense, or clear it with null."""
+    if "paid_date" not in payload:
+        raise ValueError("paid_date is required")
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        if not db.set_project_expense_paid(conn, expense_id, payload["paid_date"]):
+            return None
+        conn.commit()
+        return get_projects_overview(conn)
+
+
 def remove_project_expense(expense_id: int, *, db_path: str | None = None) -> dict | None:
     with db.fresh_connection(db_path) as conn:
         db.init_db(conn)
