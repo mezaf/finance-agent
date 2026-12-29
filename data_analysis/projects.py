@@ -17,12 +17,16 @@ def get_projects_overview(conn) -> dict:
         own = [e for e in expenses if e["project_id"] == project["id"]]
         total: dict[str, float] = {}
         months: dict[str, dict[str, float]] = {}
+        unpaid: dict[str, float] = {}
         for e in own:
+            if not e["paid_date"]:
+                _add(unpaid, e["currency"], e["amount"])
             _add(total, e["currency"], e["amount"])
             _add(months.setdefault(e["expense_date"][:7], {}), e["currency"], e["amount"])
         projects.append({
             **project,
             "total": total,
+            "unpaid": unpaid,
             "months": [{"month": m, "total": months[m]} for m in sorted(months, reverse=True)],
             "expenses": sorted(own, key=lambda e: (e["expense_date"], e["id"]), reverse=True),
         })
