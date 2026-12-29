@@ -33,6 +33,7 @@ No code change is valid unless it maps to an approved intent in `intent/intents/
 | [`INT-006`](intent/intents/INT-006-money-leakage-and-semantic-search.md) | Proactive Money Leakage Detection & Local Semantic Search (`sqlite-vec`) | Phase 4 | `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `verified` |
 | [`INT-007`](intent/intents/INT-007-dashboard-ux-and-workspace-hygiene.md) | Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene | Phase 4 | `backend-api-engineer`, `ui-ux-expert`, `qa-verifier` | `in_progress` (`c2`) |
 | [`INT-008`](intent/intents/INT-008-investments-and-wealth-portfolio.md) | Investments & Two-Tier Wealth Portfolio (House, Bonds, Stocks, Offshore Retirement) | Phase 5 | `db-architect`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` (`c3`) |
+| [`INT-009`](intent/intents/INT-009-project-costs.md) | Project Costs from PDFs | Phase 3 | `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert` | `in_progress` |
 
 > Status lifecycle: `proposed` → `approved` → `in_progress` → `verified` (only `qa-verifier` evidence can promote an intent to `verified`).
 
