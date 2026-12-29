@@ -151,6 +151,15 @@ function homeBase(m, name) {
     </section>`;
 }
 
+function homeProjects(m, name) {
+  if (!m.projects.items.length && !m.projects.fx_missing) return '';
+  return `<section class="home-card">
+      <h2>Project costs in ${name}</h2>
+      ${m.projects.items.map(p => `<div class="home-row"><div>${escapeHtml(p.name)}</div><span>${homeAmount(p.amount)}</span></div>`).join('')}
+      <p class="home-muted">${m.projects.fx_missing ? 'Dollar expenses are missing: add a MEP rate. ' : ''}Shown apart: not added to To pay or Base expenses.</p>
+    </section>`;
+}
+
 function renderHome(data) {
   homeData = data;
   const m = data.selected;
@@ -186,6 +195,7 @@ function renderHome(data) {
       <div class="${short ? 'home-short' : ''}"><small>${short ? 'Short' : 'Left over'}</small><b>${homeAmount(Math.abs(m.left_over))}</b></div>
     </section>
     ${homeBase(m, name)}
+    ${homeProjects(m, name)}
     <div class="home-columns">
       <section class="home-card">
         <h2>To pay in ${name}</h2>
@@ -212,4 +222,101 @@ function homeHistory(data) {
       <table><thead><tr><th>Month</th><th>Income</th><th>Base expenses</th><th>To pay</th><th>Left over</th><th>Status</th></tr></thead>
       <tbody>${[...data.history].reverse().map(h => `<tr><td><button type="button" onclick="fetchAndRenderHome('${h.month}')">${homeMonthName(h.month)}</button></td><td>${homeAmount(h.received)}</td><td>${homeAmount(h.base)}</td><td>${homeAmount(h.to_pay)}</td><td>${homeAmount(h.left_over)}</td><td>${h.closed_at ? 'Closed' : 'Open'}</td></tr>`).join('')}</tbody></table>
     </section>`;
+}
+
+// Projects: costs loaded from PDFs, confirmed by the user (INT-009)
+
+let projectsData = null;
+let projectFile = null; // { file, fileName } of the PDF being confirmed
+
+function projectMoney(total) {
+  return ['ARS', 'USD'].filter(c => total[c]).map(c => formatCurrencyScalar(total[c], c)).join(' + ') || '—';
+}
+
+function projectsNote(text, failed) {
+  const note = document.getElementById('projectNote');
+  note.textContent = text;
+  note.classList.toggle('home-short', Boolean(failed));
+}
+
+async function fetchAndRenderProjects() {
+  try {
+    renderProjects(await homeRequest('/api/projects'));
+  } catch (err) {
+    projectsNote(err.message, true);
+  }
+}
+
+function renderProjects(data) {
+  projectsData = data;
+  document.getElementById('projectNames').innerHTML = data.projects.map(p => `<option value="${escapeHtml(p.name)}"></option>`).join('');
+  const nameInput = document.getElementById('projectNameInput');
+  if (!nameInput.value && data.projects.length === 1) nameInput.value = data.projects[0].name;
+  document.getElementById('projectList').innerHTML = data.projects.map(p => `
+    <section class="home-card">
+      <h2>${escapeHtml(p.name)}</h2>
+      <div class="home-row home-total"><div>Total cost</div><span>${escapeHtml(projectMoney(p.total))}</span></div>
+      ${p.months.map(m => `<div class="home-row"><div>${homeMonthName(m.month)}</div><span>${escapeHtml(projectMoney(m.total))}</span></div>`).join('')}
+      ${p.expenses.length ? '<h2>Expenses</h2>' : '<p class="home-muted">No expenses yet.</p>'}
+      ${p.expenses.map(e => `<div class="home-row">
+          <div>${escapeHtml(e.description || e.file_name || 'Expense')}<small>${escapeHtml(e.expense_date)}${e.file_hash ? ` · <a class="triage-pdf-link" href="/api/projects/file/${escapeHtml(e.file_hash)}" target="_blank" rel="noopener">${escapeHtml(e.file_name || 'PDF')}</a>` : ''}</small></div>
+          <div class="home-pay"><span>${escapeHtml(formatCurrencyScalar(e.amount, e.currency))}</span><button type="button" class="home-remove" onclick="removeProjectExpense(${Number(e.id)})">Remove</button></div>
+        </div>`).join('')}
+    </section>`).join('');
+}
+
+async function readProjectPdf(input) {
+  projectFile = null;
+  if (!input.files.length) return projectsNote('', false);
+  const body = new FormData();
+  body.append('file', input.files[0]);
+  projectsNote('Reading the PDF...', false);
+  try {
+    const read = await homeRequest('/api/projects/read', { method: 'POST', body });
+    projectFile = { file: read.file, fileName: read.file_name };
+    const form = input.form.elements;
+    form.date.value = read.date || '';
+    form.amount.value = read.amount || '';
+    form.currency.value = read.currency;
+    form.description.value = '';
+    projectsNote(read.date && read.amount
+      ? 'Read from the PDF. Check the date and amount before saving.'
+      : 'Some values could not be read. Type them and save.', false);
+  } catch (err) {
+    input.value = '';
+    projectsNote(err.message, true);
+  }
+}
+
+async function saveProjectExpense(event) {
+  event.preventDefault();
+  const form = event.target;
+  const { project, date, amount, currency, description } = form.elements;
+  try {
+    renderProjects(await homeRequest('/api/projects/expenses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        project: project.value, date: date.value, amount: amount.value, currency: currency.value,
+        description: description.value, file: projectFile && projectFile.file,
+        file_name: projectFile && projectFile.fileName
+      })
+    }));
+    const keep = project.value;
+    form.reset();
+    project.value = keep;
+    projectFile = null;
+    projectsNote('Saved.', false);
+  } catch (err) {
+    projectsNote(err.message, true);
+  }
+}
+
+async function removeProjectExpense(id) {
+  if (!window.confirm('Remove this expense?')) return;
+  try {
+    renderProjects(await homeRequest(`/api/projects/expenses/${id}`, { method: 'DELETE' }));
+  } catch (err) {
+    projectsNote(err.message, true);
+  }
 }

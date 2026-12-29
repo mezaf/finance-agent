@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import re
@@ -38,6 +39,8 @@ from data_load.categorize import (
 from data_load.duplicates import clean_duplicates, find_duplicates
 from data_load.embeddings import encode_transaction
 from data_load.transfers import reconcile_transfers, triage_group
+from data_load.project_invoices import read_project_pdf
+from data_analysis.projects import get_projects_overview
 from db import db
 
 DEFAULT_UPLOAD_FOLDER = ROOT_DIR / "uploaded_pdfs"
@@ -2507,3 +2510,55 @@ def get_analysis_data(
         )
 
 
+# Project expenses (INT-009). Their PDFs are kept apart from bank statements.
+def _project_pdf_path(file_hash: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{64}", str(file_hash or "")):
+        raise ValueError("Invalid file.")
+    return UPLOAD_FOLDER / "projects" / f"{file_hash}.pdf"
+
+
+def read_project_upload(file_storage) -> dict:
+    """Keep the PDF and return what could be read from it, for the user to confirm."""
+    validate_pdf_upload(file_storage)
+    content = file_storage.stream.read()
+    file_hash = hashlib.sha256(content).hexdigest()
+    path = _project_pdf_path(file_hash)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    name = secure_filename(file_storage.filename) or "expense.pdf"
+    return {"file": file_hash, "file_name": name, **read_project_pdf(str(path))}
+
+
+def get_project_pdf_path(file_hash: str) -> Path | None:
+    path = _project_pdf_path(file_hash)
+    return path if path.is_file() else None
+
+
+def get_projects(*, db_path: str | None = None) -> dict:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        return get_projects_overview(conn)
+
+
+def add_project_expense(payload: dict, *, db_path: str | None = None) -> dict:
+    file_hash = payload.get("file") or None
+    if file_hash and get_project_pdf_path(file_hash) is None:
+        raise ValueError("The PDF is no longer available. Choose it again.")
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        db.create_project_expense(
+            conn, payload.get("project"), payload.get("date"), payload.get("amount"),
+            payload.get("currency"), payload.get("description"), file_hash,
+            secure_filename(str(payload.get("file_name") or "")) or None,
+        )
+        conn.commit()
+        return get_projects_overview(conn)
+
+
+def remove_project_expense(expense_id: int, *, db_path: str | None = None) -> dict | None:
+    with db.fresh_connection(db_path) as conn:
+        db.init_db(conn)
+        if not db.delete_project_expense(conn, expense_id):
+            return None
+        conn.commit()
+        return get_projects_overview(conn)

@@ -57,6 +57,11 @@ if __package__:
     update_month_check,
     update_month_loan,
     set_month_closed,
+    read_project_upload,
+    get_project_pdf_path,
+    get_projects,
+    add_project_expense,
+    remove_project_expense,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -143,6 +148,11 @@ else:
     update_month_check,
     update_month_loan,
     set_month_closed,
+    read_project_upload,
+    get_project_pdf_path,
+    get_projects,
+    add_project_expense,
+    remove_project_expense,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -787,6 +797,37 @@ def update_month_loan_route():
 @app.route("/api/month_closings/<month>", methods=["PUT", "DELETE"])
 def month_closing_route(month):
     return _month_change(set_month_closed, month, request.method == "PUT")
+
+
+@app.route("/api/projects", methods=["GET"])
+def projects_route():
+    return _month_change(get_projects)
+
+
+@app.route("/api/projects/read", methods=["POST"])
+def read_project_pdf_route():
+    return _month_change(read_project_upload, request.files.get("file"))
+
+
+@app.route("/api/projects/expenses", methods=["POST"])
+def add_project_expense_route():
+    return _month_change(add_project_expense, _json_object())
+
+
+@app.route("/api/projects/expenses/<int:expense_id>", methods=["DELETE"])
+def remove_project_expense_route(expense_id):
+    return _month_change(remove_project_expense, expense_id)
+
+
+@app.route("/api/projects/file/<file_hash>", methods=["GET"])
+def project_file_route(file_hash):
+    try:
+        path = get_project_pdf_path(file_hash)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if path is None:
+        return jsonify({"error": "PDF not found."}), 404
+    return send_file(path, mimetype="application/pdf")
 
 
 @app.route("/api/budget", methods=["GET"])

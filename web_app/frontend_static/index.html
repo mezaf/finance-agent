@@ -51,6 +51,9 @@
         <button id="navDebtBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('debt')">
           Debt &amp; Net Worth
         </button>
+        <button id="navProjectsBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('projects')">
+          Projects
+        </button>
         <button id="navTriageBtn" class="nav-tab" role="tab" aria-selected="false" onclick="switchView('triage')">
           Transactions &amp; Triage
           <span id="triageCountBadge" class="nav-badge zero" title="Uncategorized transactions">0</span>
@@ -87,6 +90,25 @@
     <!-- Month at a glance (INT-003 c3) -->
     <main id="homeView" class="home-view" aria-live="polite">
       <div class="budget-empty-note">Loading your month...</div>
+    </main>
+
+    <!-- Project costs from PDFs (INT-009) -->
+    <main id="projectsView" class="home-view" style="display: none;">
+      <section class="home-card">
+        <h2>Add a project expense</h2>
+        <form class="home-form" onsubmit="saveProjectExpense(event)">
+          <label>Project<input id="projectNameInput" name="project" class="form-input" list="projectNames" maxlength="80" placeholder="e.g. Terrace" required /></label>
+          <label>PDF (optional)<input name="pdf" class="form-input" type="file" accept=".pdf,application/pdf" onchange="readProjectPdf(this)" /></label>
+          <label>Date<input name="date" class="form-input" type="date" required /></label>
+          <label>Amount<input name="amount" class="form-input" type="number" min="0.01" step="0.01" required /></label>
+          <label>Currency<select name="currency" class="form-select"><option>ARS</option><option>USD</option></select></label>
+          <label>Description (optional)<input name="description" class="form-input" type="text" maxlength="200" /></label>
+          <button type="submit" class="btn-primary">Save expense</button>
+        </form>
+        <datalist id="projectNames"></datalist>
+        <p id="projectNote" class="home-muted" role="status"></p>
+      </section>
+      <div id="projectList" style="display: contents;"></div>
     </main>
 
     <!-- Chart Grid Area (Budget View) -->

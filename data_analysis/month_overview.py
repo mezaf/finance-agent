@@ -235,6 +235,24 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
     closings = db.list_month_closings(conn)
     outside, outside_no_rate = _base_paid_outside_cards(conn, rates)
 
+    expenses = db.list_project_expenses(conn)
+    project_names = {p["id"]: p["name"] for p in db.list_projects(conn)}
+
+    def project_costs(key: str) -> dict:
+        """Projects are shown beside the month, not added to what is paid (INT-009)."""
+        fx = rates.for_month(key)
+        totals: dict[str, float] = defaultdict(float)
+        missing = False
+        for e in expenses:
+            if e["expense_date"][:7] != key:
+                continue
+            if e["currency"] == "USD" and fx is None:
+                missing = True
+                continue
+            totals[project_names[e["project_id"]]] += e["amount"] * (fx["rate"] if e["currency"] == "USD" else 1)
+        items = [{"name": n, "amount": round(v, 2)} for n, v in sorted(totals.items())]
+        return {"items": items, "total": round(sum(i["amount"] for i in items), 2), "fx_missing": missing}
+
     def base_expenses(key: str, loan: dict | None, categories: dict[str, float]) -> dict:
         items = [{
             "name": "Mortgage",
@@ -314,6 +332,7 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
             "bills": [{k: v for k, v in b.items() if k != "categories"} for b in due],
             "house_loan": loan,
             "base": base,
+            "projects": project_costs(key),
             "categories": [
                 {"name": n, "amount": round(v, 2)}
                 for n, v in sorted(categories.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -329,7 +348,8 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
             "sources": sorted(f for f in files if f),
         }
 
-    months = sorted({b["month"] for b in bills} | {i["month"] for i in income} | set(closings))
+    months = sorted({b["month"] for b in bills} | {i["month"] for i in income} | set(closings)
+                    | {e["expense_date"][:7] for e in expenses})
     if month is None:
         month = max((b["month"] for b in bills), default=None) or (
             months[-1] if months else datetime.date.today().isoformat()[:7]

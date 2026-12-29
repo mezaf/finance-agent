@@ -927,9 +927,9 @@ class TestInvestmentsUiContract(unittest.TestCase, _IsolatedFlaskMixin):
             self.assertEqual(res.status_code, 200, route)
             res.close()
 
-        # 6 primary tabs
+        # 7 primary tabs (Projects added by INT-009)
         nav_tabs = re.findall(r'<button[^>]*class="nav-tab[^"]*"[^>]*onclick="switchView\(\'(\w+)\'\)"', html)
-        self.assertEqual(len(nav_tabs), 6, nav_tabs)
+        self.assertEqual(len(nav_tabs), 7, nav_tabs)
         self.assertIn("investments", nav_tabs)
         self.assertIn("Investments", html)
 

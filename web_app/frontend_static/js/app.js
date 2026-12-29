@@ -1,7 +1,7 @@
 // js/app.js — Primary 5-tab view router, global modal Escape bindings & page bootstrap (INT-007 & INT-008)
 
 function switchView(view) {
-  if (view === 'home' || view === 'triage' || view === 'debt' || view === 'leakage' || view === 'investments') {
+  if (view === 'home' || view === 'triage' || view === 'debt' || view === 'leakage' || view === 'investments' || view === 'projects') {
     activeView = view;
   } else {
     activeView = 'dashboard';
@@ -20,7 +20,7 @@ function switchView(view) {
 
   // The month overview is always in pesos, at each month's own rate
   const currencyToggle = document.querySelector('.currency-controls .currency-toggle');
-  if (currencyToggle) currencyToggle.style.display = activeView === 'home' ? 'none' : '';
+  if (currencyToggle) currencyToggle.style.display = activeView === 'home' || activeView === 'projects' ? 'none' : '';
 
   const panels = [
     [document.getElementById('homeView'), document.getElementById('navHomeBtn'), activeView === 'home', 'flex'],
@@ -28,6 +28,7 @@ function switchView(view) {
     [leakageEl, leakageBtn, activeView === 'leakage', 'flex'],
     [investmentsEl, investmentsBtn, activeView === 'investments', 'flex'],
     [debtEl, debtBtn, activeView === 'debt', 'flex'],
+    [document.getElementById('projectsView'), document.getElementById('navProjectsBtn'), activeView === 'projects', 'flex'],
     [triageEl, triageBtn, activeView === 'triage', 'flex']
   ];
 
@@ -48,6 +49,8 @@ function switchView(view) {
     fetchAndRenderLeakage();
   } else if (activeView === 'investments') {
     fetchAndRenderInvestments();
+  } else if (activeView === 'projects') {
+    fetchAndRenderProjects();
   } else if (activeView === 'debt') {
     fetchAndRenderNetWorth();
     fetchAndRenderDebt({ silent: true });
