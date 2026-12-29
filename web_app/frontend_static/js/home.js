@@ -233,6 +233,16 @@ function projectMoney(total) {
   return ['ARS', 'USD'].filter(c => total[c]).map(c => formatCurrencyScalar(total[c], c)).join(' + ') || '—';
 }
 
+// The user's own day, not the UTC one
+function projectToday() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function resetProjectDate(form) {
+  if (!form.elements.date.value) form.elements.date.value = projectToday();
+}
+
 function projectsNote(text, failed) {
   const note = document.getElementById('projectNote');
   note.textContent = text;
@@ -240,6 +250,7 @@ function projectsNote(text, failed) {
 }
 
 async function fetchAndRenderProjects() {
+  resetProjectDate(document.getElementById('projectNameInput').form);
   try {
     renderProjects(await homeRequest('/api/projects'));
   } catch (err) {
@@ -256,11 +267,12 @@ function renderProjects(data) {
     <section class="home-card">
       <h2>${escapeHtml(p.name)}</h2>
       <div class="home-row home-total"><div>Total cost</div><span>${escapeHtml(projectMoney(p.total))}</span></div>
+      <div class="home-row"><div>Not paid yet</div><span>${escapeHtml(Object.keys(p.unpaid).length ? projectMoney(p.unpaid) : 'All paid')}</span></div>
       ${p.months.map(m => `<div class="home-row"><div>${homeMonthName(m.month)}</div><span>${escapeHtml(projectMoney(m.total))}</span></div>`).join('')}
       ${p.expenses.length ? '<h2>Expenses</h2>' : '<p class="home-muted">No expenses yet.</p>'}
       ${p.expenses.map(e => `<div class="home-row">
-          <div>${escapeHtml(e.description || e.file_name || 'Expense')}<small>${escapeHtml(e.expense_date)}${e.file_hash ? ` · <a class="triage-pdf-link" href="/api/projects/file/${escapeHtml(e.file_hash)}" target="_blank" rel="noopener">${escapeHtml(e.file_name || 'PDF')}</a>` : ''}</small></div>
-          <div class="home-pay"><span>${escapeHtml(formatCurrencyScalar(e.amount, e.currency))}</span><button type="button" class="home-remove" onclick="removeProjectExpense(${Number(e.id)})">Remove</button></div>
+          <div>${escapeHtml(e.description || e.file_name || 'Expense')}<small>Registered ${escapeHtml(e.expense_date)}${e.paid_date ? ` · Paid ${escapeHtml(e.paid_date)}` : ''}${e.file_hash ? ` · <a class="triage-pdf-link" href="/api/projects/file/${escapeHtml(e.file_hash)}" target="_blank" rel="noopener">${escapeHtml(e.file_name || 'PDF')}</a>` : ''}</small></div>
+          <div class="home-pay"><span>${escapeHtml(formatCurrencyScalar(e.amount, e.currency))}</span><button type="button" class="home-paid${e.paid_date ? ' done' : ''}" aria-pressed="${Boolean(e.paid_date)}" onclick="setProjectPaid(${Number(e.id)}, ${!e.paid_date})">${e.paid_date ? '&#10003; Paid' : 'Mark as paid'}</button><button type="button" class="home-remove" onclick="removeProjectExpense(${Number(e.id)})">Remove</button></div>
         </div>`).join('')}
     </section>`).join('');
 }
@@ -275,13 +287,13 @@ async function readProjectPdf(input) {
     const read = await homeRequest('/api/projects/read', { method: 'POST', body });
     projectFile = { file: read.file, fileName: read.file_name };
     const form = input.form.elements;
-    form.date.value = read.date || '';
     form.amount.value = read.amount || '';
     form.currency.value = read.currency;
     form.description.value = '';
-    projectsNote(read.date && read.amount
-      ? 'Read from the PDF. Check the date and amount before saving.'
-      : 'Some values could not be read. Type them and save.', false);
+    resetProjectDate(input.form);
+    projectsNote(read.amount
+      ? 'Amount read from the PDF. Check it before saving.'
+      : 'The amount could not be read. Type it and save.', false);
   } catch (err) {
     input.value = '';
     projectsNote(err.message, true);
@@ -305,8 +317,23 @@ async function saveProjectExpense(event) {
     const keep = project.value;
     form.reset();
     project.value = keep;
+    resetProjectDate(form);
     projectFile = null;
     projectsNote('Saved.', false);
+  } catch (err) {
+    projectsNote(err.message, true);
+  }
+}
+
+async function setProjectPaid(id, paid) {
+  if (!paid && !window.confirm('Mark this expense as not paid? Its payment date is removed.')) return;
+  try {
+    renderProjects(await homeRequest(`/api/projects/expenses/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paid_date: paid ? projectToday() : null })
+    }));
+    projectsNote(paid ? 'Payment recorded.' : 'Marked as not paid.', false);
   } catch (err) {
     projectsNote(err.message, true);
   }

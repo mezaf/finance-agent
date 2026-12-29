@@ -99,7 +99,7 @@
         <form class="home-form" onsubmit="saveProjectExpense(event)">
           <label>Project<input id="projectNameInput" name="project" class="form-input" list="projectNames" maxlength="80" placeholder="e.g. Terrace" required /></label>
           <label>PDF (optional)<input name="pdf" class="form-input" type="file" accept=".pdf,application/pdf" onchange="readProjectPdf(this)" /></label>
-          <label>Date<input name="date" class="form-input" type="date" required /></label>
+          <label>Registration date<input name="date" class="form-input" type="date" required /></label>
           <label>Amount<input name="amount" class="form-input" type="number" min="0.01" step="0.01" required /></label>
           <label>Currency<select name="currency" class="form-select"><option>ARS</option><option>USD</option></select></label>
           <label>Description (optional)<input name="description" class="form-input" type="text" maxlength="200" /></label>

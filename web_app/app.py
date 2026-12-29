@@ -62,6 +62,7 @@ if __package__:
     get_projects,
     add_project_expense,
     remove_project_expense,
+    pay_project_expense,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -153,6 +154,7 @@ else:
     get_projects,
     add_project_expense,
     remove_project_expense,
+    pay_project_expense,
         get_budget_targets,
         get_category_rules,
         get_dashboard_summary,
@@ -812,6 +814,11 @@ def read_project_pdf_route():
 @app.route("/api/projects/expenses", methods=["POST"])
 def add_project_expense_route():
     return _month_change(add_project_expense, _json_object())
+
+
+@app.route("/api/projects/expenses/<int:expense_id>", methods=["PATCH"])
+def pay_project_expense_route(expense_id):
+    return _month_change(pay_project_expense, expense_id, _json_object())
 
 
 @app.route("/api/projects/expenses/<int:expense_id>", methods=["DELETE"])
