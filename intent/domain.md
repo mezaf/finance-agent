@@ -79,7 +79,9 @@ Two categories are outside the budget: `Transfer` always has `flow_type = 'trans
 | Concept | Definition |
 |---|---|
 | **Money Leakage** | Avoidable, unintended, or silently growing drains on wealth: (1) UVA loan indexation + interest drag, (2) forgotten active recurring subscriptions, (3) recurring price creep, (4) duplicate charges within 48h, (5) bank/card maintenance fees, financing interest, and USD-on-ARS FX tax perceptions, (6) `Other/Uncategorized` blind spots, and (7) high-frequency small discretionary spend (*gastos hormiga*) ranked by annualized cost. |
-| **Semantic Vector Document** | A 384-dim local `all-MiniLM-L6-v2` embedding stored in `transaction_vectors` (`sqlite-vec`), constructed from normalized merchant, raw description, category, and user notes — excluding raw numeric amounts and dates so similarity reflects meaning rather than magnitudes. |
+| **Embedding Encoder** | What turns a text into a 384-number vector, always on the user's computer. **Primary**: `all-MiniLM-L6-v2`, used when a copy is already on the computer. **Fallback**: `local_semantic_hash`, deterministic word lists built into the app. Vectors of different encoders have the same size but cannot be compared. |
+| **Vector Record** | The encoder and text each stored vector comes from (`transaction_vector_state`). A vector is rebuilt when its encoder is not the one in use or its movement's text changed (`INT-006 c2`). |
+| **Semantic Vector Document** | A vector made by the encoder in use and stored in `transaction_vectors` (`sqlite-vec`), constructed from normalized merchant, raw description, category, macro group, and user notes — excluding raw numeric amounts and dates so similarity reflects meaning rather than magnitudes. |
 
 ---
 

@@ -44,7 +44,8 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 - Manual user overrides (`manual_override = 1`) must always take precedence over automated keyword or rule re-evaluation.
 
 ### `INV-09` — Free-First, Local-First Execution
-- Keep the entire application as free as possible: local SQLite, local `sqlite-vec` + `sentence-transformers` (`all-MiniLM-L6-v2`) embeddings, manual `fx_rates` & `uva_rates`, and deterministic local analytics/search/chat.
+- Keep the entire application as free as possible: local SQLite, local `sqlite-vec` + local embeddings (`all-MiniLM-L6-v2`, or the built-in `local_semantic_hash` without it), manual `fx_rates` & `uva_rates`, and deterministic local analytics/search/chat.
+- The search model is downloaded only when the user asks for it. Vectors of different encoders are never compared.
 - Zero paid API calls are required for browsing dashboards, running semantic search, detecting money leakage, or chatting over financial data.
 
 ### `INV-10` — Strict Segregation of Duties

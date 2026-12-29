@@ -22,6 +22,6 @@ Own the read-only financial computation, budgeting, debt/UVA monitoring, net wor
    - Build the Active Installment Ledger (remaining cuotas, payoff month, cash flow freed next month).
    - Aggregate card balances + remaining cuotas + manual loans.
    - Calculate **UVA loan dynamics**: ARS value (`principal_uva × latest_uva`), monthly UVA indexation growth + TNA interest, and real-terms USD comparison to surface UVA leakage.
-4. **Net Worth (`INT-005`)**: Compute `Liquid Assets + Investments − Total Debt` over time using latest balance snapshots + debt totals.
+4. **Two-Tier Net Worth (`INT-005`, `INT-008`)**: Compute the `total` and `liquid` scopes defined in [`domain.md`](../domain.md) over time, using latest balance snapshots, investment valuations, and debt as of each date.
 5. **Money Leakage Engine (`INT-006`)**: Detect active recurring subscriptions (annualized burn), price creep vs. 3-month baseline, duplicate charges (48h window), bank/card fees & financing interest, USD-on-ARS FX tax perceptions, UVA loan drag, uncategorized blind spots, and annualized *gastos hormiga*.
 6. **Local Semantic Search & Chat (`INT-006`, `INT-007`)**: Wire `sqlite-vec` KNN queries (`transaction_vectors`) + SQL metadata filters for free, local semantic search, merchant clustering, category suggestions for uncategorized items, and source-cited multi-turn chat (`INV-05`, `INV-09`).

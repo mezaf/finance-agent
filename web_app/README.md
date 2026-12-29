@@ -25,7 +25,7 @@ The frontend uses vanilla HTML/CSS/JS and pinned Plotly.js (`2.35.2`) served dir
 - `js/charts.js` — `Plotly.react` dashboard charts with single-bound click listeners, FX/UVA rates modal, Cash Flow KPIs, 20/70/10 budget progress, targets, and manual entries.
 - `js/leakage.js` — Proactive Money Leakage Radar KPIs, signal filters, alert cards, acknowledgments, and stopped subscriptions.
 - `js/debt_networth.js` — Net Worth equation strip, `Plotly.react` timeline, asset accounts registry, 2-minute monthly Balance Check-In, UVA loan monitor, active installment ledger, and cost of debt breakdown.
-- `js/triage.js` — Uncategorized transaction triage queue, category rules manager, and local `sqlite-vec` semantic search.
+- `js/triage.js` — Uncategorized transaction triage queue, category rules manager, and local `sqlite-vec` semantic search, showing the encoder in use.
 - `js/assistant.js` — Multi-turn session-persisted chat (`history`), drag-and-drop PDF upload, async intake job polling (`/api/jobs/<job_id>`), and clickable source PDF citations.
 - `js/investments.js` — Investments tab (INT-008): portfolio KPIs, allocation/jurisdiction bars, recurring plans, stock/bond/retirement/house views, events ledger, holding/event/60s check-in modals, and the Two-Tier net worth scope toggle (`setNetWorthScope`, `total|liquid`).
 - `js/app.js` — 7-tab view router, global modal `Escape` handlers, and `DOMContentLoaded` bootstrap.

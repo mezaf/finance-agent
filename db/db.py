@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1175,6 +1175,22 @@ def _migrate_v18_to_v19(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 19")
 
 
+def _migrate_v19_to_v20(conn: sqlite3.Connection) -> None:
+    """
+    Record what made each vector: the encoder and the text (INT-006 c2). Vectors stored
+    before this have no record, so they are rebuilt the first time they are needed.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS transaction_vector_state (
+            id        INTEGER PRIMARY KEY,
+            backend   TEXT NOT NULL,
+            text_hash TEXT NOT NULL
+        )
+    """)
+
+    conn.execute("PRAGMA user_version = 20")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1224,6 +1240,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v17_to_v18(conn)
     if current_version < 19:
         _migrate_v18_to_v19(conn)
+    if current_version < 20:
+        _migrate_v19_to_v20(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -2838,6 +2856,9 @@ def upsert_transaction_vector(
 
     Uses DELETE + INSERT so both sqlite-vec vec0 virtual tables and plain-table
     fallbacks behave cleanly. Participates in caller's transaction if open.
+
+    An embedding from data_load.embeddings says which encoder and text it comes from.
+    One that does not is stored without a record, and is rebuilt when next needed.
     """
     if not embedding:
         return
@@ -2860,14 +2881,51 @@ def upsert_transaction_vector(
         "INSERT INTO transaction_vectors (id, embedding) VALUES (?, ?)",
         (txn_id, payload),
     )
+    conn.execute("DELETE FROM transaction_vector_state WHERE id = ?", (txn_id,))
+    backend = getattr(embedding, "backend", None)
+    text_hash = getattr(embedding, "text_hash", None)
+    if backend and text_hash:
+        conn.execute(
+            "INSERT INTO transaction_vector_state (id, backend, text_hash) VALUES (?, ?, ?)",
+            (txn_id, backend, text_hash),
+        )
     if not already_in_tx:
         conn.commit()
+
+
+def list_vector_ids(conn: sqlite3.Connection, backend: str | None = None) -> set[int]:
+    """Transactions with a stored vector; with a backend, only those it encoded."""
+    if backend is None:
+        return {int(r[0]) for r in conn.execute("SELECT id FROM transaction_vectors")}
+    return {
+        int(r[0])
+        for r in conn.execute(
+            "SELECT id FROM transaction_vector_state WHERE backend = ?", (backend,)
+        )
+    }
+
+
+def list_vector_sources(conn: sqlite3.Connection) -> list[dict]:
+    """Every transaction's searchable text fields, with the record of its stored vector."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT t.id, t.normalized_merchant, t.description, t.category, t.macro_group,
+                   t.notes, s.backend AS vector_backend, s.text_hash AS vector_text_hash
+            FROM transactions t
+            LEFT JOIN transaction_vector_state s ON s.id = t.id
+            ORDER BY t.id
+            """
+        )
+    ]
 
 
 def delete_transaction_vector(conn: sqlite3.Connection, txn_id: int) -> bool:
     """Delete a transaction embedding by transaction ID. Participates in open tx."""
     already_in_tx = conn.in_transaction
     cur = conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (txn_id,))
+    conn.execute("DELETE FROM transaction_vector_state WHERE id = ?", (txn_id,))
     if not already_in_tx:
         conn.commit()
     return cur.rowcount > 0
@@ -2889,9 +2947,13 @@ def search_transaction_vectors(
     conn: sqlite3.Connection,
     query_embedding: list[float],
     top_k: int = 50,
+    backend: str | None = None,
 ) -> list[dict]:
     """
     KNN semantic search over transaction_vectors.
+
+    Vectors of different encoders cannot be compared: pass the query's backend to
+    search only the vectors it encoded.
 
     Uses native sqlite-vec MATCH/k query when vec0 is active; otherwise computes
     exact cosine similarity and L2 distance in pure Python over stored vectors.
@@ -2920,14 +2982,18 @@ def search_transaction_vectors(
         import sqlite_vec
 
         q_blob = sqlite_vec.serialize_float32(q_floats)
+        same_backend = (
+            "AND id IN (SELECT id FROM transaction_vector_state WHERE backend = ?)"
+            if backend is not None else ""
+        )
         rows = conn.execute(
-            """
+            f"""
             SELECT id, distance
             FROM transaction_vectors
-            WHERE embedding MATCH ? AND k = ?
+            WHERE embedding MATCH ? AND k = ? {same_backend}
             ORDER BY distance ASC
             """,
-            (q_blob, top_k),
+            (q_blob, top_k) if backend is None else (q_blob, top_k, backend),
         ).fetchall()
 
         is_unit_query = abs(norm_q - 1.0) < 1e-3
@@ -2949,8 +3015,11 @@ def search_transaction_vectors(
 
     # Plain-table pure-Python fallback
     rows = conn.execute("SELECT id, embedding FROM transaction_vectors").fetchall()
+    allowed = None if backend is None else list_vector_ids(conn, backend)
     scored: list[dict] = []
     for row in rows:
+        if allowed is not None and int(row["id"]) not in allowed:
+            continue
         vec = _decode_embedding(row["embedding"])
         if vec is None or len(vec) != EMBEDDING_DIM:
             continue
@@ -3871,7 +3940,7 @@ def delete_manual_transaction(conn: sqlite3.Connection, txn_id: int) -> bool:
         )
         deleted = cur.rowcount > 0
         if deleted:
-            conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (txn_id,))
+            delete_transaction_vector(conn, txn_id)
         if not already_in_tx:
             conn.commit()
         return deleted
@@ -3945,7 +4014,7 @@ def remove_duplicate_transaction(
         "UPDATE removed_duplicates SET kept_transaction_id = ? WHERE kept_transaction_id = ?",
         (kept_id, removed_id),
     )
-    conn.execute("DELETE FROM transaction_vectors WHERE id = ?", (removed_id,))
+    delete_transaction_vector(conn, removed_id)
     conn.execute("DELETE FROM transactions WHERE id = ?", (removed_id,))
 
 

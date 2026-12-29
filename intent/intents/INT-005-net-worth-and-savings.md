@@ -1,4 +1,4 @@
-# INT-005: Liquid + Investments − Debt Net Worth & Savings Rate
+# INT-005: Net Worth & Savings Rate
 
 - **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
@@ -8,6 +8,8 @@
 - **Verifier**: `qa-verifier`
 
 ---
+
+> **Extended by [`INT-008`](INT-008-investments-and-wealth-portfolio.md)**: Net Worth now has a `total` scope, which adds retirement and real estate, and a `liquid` scope. The current definition is in [`domain.md`](../domain.md). The contract below is the original one, for accounts and debt only.
 
 ## User Outcome
 Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time via fast monthly balance snapshots (bank accounts, wallets, USD cash, FCI, Plazo Fijo, brokers/CEDEARs, crypto minus all debt), without illiquid asset clutter.
@@ -36,7 +38,7 @@ Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time 
 ---
 
 ## Non-Goals
-- No illiquid real-estate or vehicle valuation tracking.
+- No illiquid real-estate or vehicle valuation tracking (real estate was added later by `INT-008`).
 - No live brokerage/crypto market price scraping (manual snapshots keep the app free and deterministic).
 
 ---
@@ -47,7 +49,7 @@ Track true **Net Worth = Liquid Assets + Investments − Total Debt** over time 
 
 ---
 
-> **Phase 5 Evolution ([`INT-008`](INT-008-investments-and-wealth-portfolio.md))**: `accounts.asset_class` stays strictly `('liquid', 'investment', 'liability')`, while `INT-008` extends `get_net_worth` with `scope='total'|'liquid'` and dedicated `investments` holdings (`stock`, `bond`, `retirement`, `real_estate`, `fund_deposit`) so **Total Net Worth** includes House (linked to `debts`) & Offshore Retirement while **Liquid & Marketable Net Worth** preserves the accessible runway view.
+> **Storage note**: `accounts.asset_class` stays strictly `('liquid', 'investment', 'liability')`. Retirement and real estate are holdings of `INT-008`.
 
 ---
 
