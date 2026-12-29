@@ -51,7 +51,7 @@ class TestBaseExpenses(unittest.TestCase):
         self.load("savings", [("2026-11-10", "AYSA", -10, "Utilities", "expense", False),
                               ("2026-11-12", "DEBITO CUOTA", -200, "House Loan", "expense", False)])
         self.assertEqual(self.lines(), {"Mortgage": 200, "Utilities": 50, "Supermarket": 300,
-                                        "Retirement plans": 0})
+                                        "Retirement plans": 0, "Toyota Plan": 0})
         self.assertEqual((self.overview()["base"]["total"], self.overview()["to_pay"]), (550, 540))
 
     def test_c9_2_a_charge_and_its_typed_contribution_count_once(self):
@@ -62,6 +62,11 @@ class TestBaseExpenses(unittest.TestCase):
     def test_c9_3_a_typed_contribution_counts_at_the_month_rate(self):
         self.contribution()
         self.assertEqual(self.lines()["Retirement plans"], 2_000)
+
+    def test_c9_5_the_toyota_plan_has_its_own_line(self):
+        self.load("tdc", [("2026-10-05", "TOYOTA PLAN", -700, "Car Plan", "expense", False)])
+        self.assertEqual(self.lines()["Toyota Plan"], 700)
+        self.assertEqual(self.overview()["base"]["total"], 700)
 
     def test_c9_4_transfers_and_excluded_movements_do_not_count(self):
         self.load("savings", [("2026-11-10", "OWN", -10, "Utilities", "transfer", False),
