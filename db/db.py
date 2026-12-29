@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1166,6 +1166,15 @@ def _migrate_v17_to_v18(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 18")
 
 
+def _migrate_v18_to_v19(conn: sqlite3.Connection) -> None:
+    """Record when a project expense was paid; empty means not paid (INT-009 c2)."""
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(project_expenses)")}
+    if "paid_date" not in columns:
+        conn.execute("ALTER TABLE project_expenses ADD COLUMN paid_date TEXT")
+
+    conn.execute("PRAGMA user_version = 19")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1213,6 +1222,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v16_to_v17(conn)
     if current_version < 18:
         _migrate_v17_to_v18(conn)
+    if current_version < 19:
+        _migrate_v18_to_v19(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -4910,6 +4921,14 @@ def create_project_expense(
         (project_id, day, value, currency, str(description or "").strip()[:200] or None,
          file_hash, file_name if file_hash else None),
     )
+
+
+def set_project_expense_paid(conn: sqlite3.Connection, expense_id: int, paid_date: str | None) -> bool:
+    """Store the payment date of an expense; None marks it as not paid. The caller commits."""
+    day = None if paid_date is None else _validate_iso_date(paid_date)
+    return conn.execute(
+        "UPDATE project_expenses SET paid_date = ? WHERE id = ?", (day, expense_id)
+    ).rowcount > 0
 
 
 def delete_project_expense(conn: sqlite3.Connection, expense_id: int) -> bool:
