@@ -249,15 +249,16 @@ The user has no statement for the house loan, so its line was missing from the m
 - **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
 
 ### Problem
-The user wants to see what the month costs at its base: mortgage, utilities, supermarket, and retirement plans.
+The user wants to see what the month costs at its base: mortgage, utilities, supermarket, retirement plans, and the Toyota Plan.
 
 ### Contract
-1. The Overview shows these four lines and their total for the month, and the total of each past month.
+1. The Overview shows these five lines and their total for the month, and the total of each past month.
 2. **Mortgage** is the house loan line of the month.
 3. **Utilities** and **Supermarket** are those categories in the card bills due in the month, plus the bank payments dated in it.
 4. **Retirement plans** are the `Retirement & Life Insurance` category, counted the same way. Without a charge in the month, contributions entered by hand to a retirement holding count.
-5. Dollars use the month's rate. Internal transfers and excluded movements never count.
-6. Income, **To pay**, **Left over**, and closing do not change.
+5. **Toyota Plan** is the `Car Plan` category, counted the same way. The user treats it as an investment that belongs in the base.
+6. Dollars use the month's rate. Internal transfers and excluded movements never count.
+7. Income, **To pay**, **Left over**, and closing do not change.
 
 ### Acceptance Criteria
 | ID | Given | Then |
@@ -266,3 +267,4 @@ The user wants to see what the month costs at its base: mortgage, utilities, sup
 | `003-c9-2` | A retirement charge on the card and the same contribution typed in Investments | It counts once |
 | `003-c9-3` | Only a contribution typed in Investments | It counts, converted at the month's rate |
 | `003-c9-4` | A transfer or an excluded movement in one of the categories | It does not count |
+| `003-c9-5` | A Toyota Plan charge on a card | It has its own line and is in the base total |
