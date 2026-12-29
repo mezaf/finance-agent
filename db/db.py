@@ -26,7 +26,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = os.environ.get("FINANCE_DB_PATH") or str(PROJECT_ROOT / "finance.db")
 EMBEDDING_DIM = 384
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 VALID_FLOW_TYPES = ("expense", "income", "refund", "transfer", "investment_move")
 VALID_MATCH_TYPES = ("regex", "keyword", "merchant")
@@ -1140,6 +1140,32 @@ def _migrate_v16_to_v17(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 17")
 
 
+def _migrate_v17_to_v18(conn: sqlite3.Connection) -> None:
+    """Add projects and the expenses the user confirms for them (INT-009)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS projects (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            created_at TEXT DEFAULT (datetime('now'))
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS project_expenses (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            expense_date TEXT NOT NULL,
+            amount       REAL NOT NULL CHECK (amount > 0),
+            currency     TEXT NOT NULL CHECK (currency IN ('ARS', 'USD')),
+            description  TEXT,
+            file_hash    TEXT UNIQUE,
+            file_name    TEXT,
+            created_at   TEXT DEFAULT (datetime('now'))
+        )
+    """)
+
+    conn.execute("PRAGMA user_version = 18")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """
     Initialize and migrate database schema gated by PRAGMA user_version.
@@ -1185,6 +1211,8 @@ def init_db(conn: sqlite3.Connection) -> None:
         _migrate_v15_to_v16(conn)
     if current_version < 17:
         _migrate_v16_to_v17(conn)
+    if current_version < 18:
+        _migrate_v17_to_v18(conn)
 
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     conn.commit()
@@ -4843,6 +4871,52 @@ def create_month_income(
 
 def delete_month_income(conn: sqlite3.Connection, income_id: int) -> None:
     conn.execute("DELETE FROM month_income WHERE id = ?", (income_id,))
+
+
+def list_projects(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT id, name FROM projects ORDER BY name")]
+
+
+def list_project_expenses(conn: sqlite3.Connection) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM project_expenses ORDER BY expense_date, id")]
+
+
+def create_project_expense(
+    conn: sqlite3.Connection, project: str, expense_date: str, amount, currency: str,
+    description: str | None = None, file_hash: str | None = None, file_name: str | None = None,
+) -> None:
+    """Store a confirmed expense, creating its project by name. The caller commits."""
+    name = " ".join(str(project or "").split())[:80]
+    if not name:
+        raise ValueError("Enter the name of the project.")
+    day = _validate_iso_date(expense_date)
+    try:
+        value = round(float(amount), 2)
+    except (TypeError, ValueError):
+        raise ValueError("amount must be a number") from None
+    if isinstance(amount, bool) or not 0 < value < 1e15:
+        raise ValueError("amount must be greater than zero")
+    if currency not in ("ARS", "USD"):
+        raise ValueError("currency must be ARS or USD")
+    if file_hash and conn.execute(
+        "SELECT 1 FROM project_expenses WHERE file_hash = ?", (file_hash,)
+    ).fetchone():
+        raise ValueError("This PDF is already loaded.")
+    conn.execute("INSERT OR IGNORE INTO projects (name) VALUES (?)", (name,))
+    project_id = conn.execute("SELECT id FROM projects WHERE name = ?", (name,)).fetchone()[0]
+    conn.execute(
+        "INSERT INTO project_expenses (project_id, expense_date, amount, currency, description, "
+        "file_hash, file_name) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (project_id, day, value, currency, str(description or "").strip()[:200] or None,
+         file_hash, file_name if file_hash else None),
+    )
+
+
+def delete_project_expense(conn: sqlite3.Connection, expense_id: int) -> bool:
+    """Remove one expense, and its project once it has none. The caller commits."""
+    removed = conn.execute("DELETE FROM project_expenses WHERE id = ?", (expense_id,)).rowcount
+    conn.execute("DELETE FROM projects WHERE id NOT IN (SELECT project_id FROM project_expenses)")
+    return removed > 0
 
 
 def list_month_loans(conn: sqlite3.Connection) -> dict[str, float]:
