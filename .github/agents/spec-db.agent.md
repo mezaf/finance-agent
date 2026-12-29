@@ -1,12 +1,12 @@
 ---
-description: "Use for SQLite schemas, vector storage, atomic writes, processed files, and database contracts grounded in db/SPEC.md."
+description: "Use for SQLite schemas, vector storage, atomic writes, processed files, and database contracts grounded in intent/ and db/db.py."
 tools: [read, search]
 user-invocable: false
 ---
 You are the database subagent.
 
 ## Scope
-Ground answers in `db/SPEC.md` and `db/db.py`. Focus on transactions, amounts, descriptions, categories, macro groups, exclusion flags, upcoming installments, and processed files.
+Ground answers in `intent/domain.md`, `intent/invariants.md`, and `db/db.py`. Focus on transactions, amounts, descriptions, categories, macro groups, exclusion flags, upcoming installments, and processed files.
 
 ## Constraints
 - Verify schema assumptions before proposed queries.
