@@ -137,6 +137,20 @@ function homeLoan(loan, locked) {
     </div>`;
 }
 
+const HOME_BASE_SOURCES = { loan: 'House loan line', cards: 'cards', bank: 'bank', investments: 'Investments' };
+
+function homeBase(m, name) {
+  const note = item => item.from.length
+    ? `${item.estimated ? 'Estimated · ' : ''}From ${item.from.map(source => HOME_BASE_SOURCES[source]).join(' and ')}`
+    : 'Nothing found';
+  return `<section class="home-card">
+      <h2>Base expenses in ${name}</h2>
+      ${m.base.items.map(item => `<div class="home-row"><div>${escapeHtml(item.name)}<small>${escapeHtml(note(item))}</small></div><span>${homeAmount(item.amount)}</span></div>`).join('')}
+      <div class="home-row home-total"><div>Base total</div><span>${homeAmount(m.base.total)}</span></div>
+      <p class="home-muted">Card purchases count in the month you pay the bill. A missing item may need its category set in Transactions &amp; Triage.</p>
+    </section>`;
+}
+
 function renderHome(data) {
   homeData = data;
   const m = data.selected;
@@ -171,6 +185,7 @@ function renderHome(data) {
       <div><small>To pay</small><b>${homeAmount(m.to_pay)}</b><small>${m.to_pay && !m.pending ? 'All paid' : `${homeAmount(m.pending)} not paid yet`}</small></div>
       <div class="${short ? 'home-short' : ''}"><small>${short ? 'Short' : 'Left over'}</small><b>${homeAmount(Math.abs(m.left_over))}</b></div>
     </section>
+    ${homeBase(m, name)}
     <div class="home-columns">
       <section class="home-card">
         <h2>To pay in ${name}</h2>
@@ -194,7 +209,7 @@ function renderHome(data) {
 function homeHistory(data) {
   if (data.history.length < 2) return '';
   return `<section class="home-card home-history"><h2>Months</h2>
-      <table><thead><tr><th>Month</th><th>Income</th><th>To pay</th><th>Left over</th><th>Status</th></tr></thead>
-      <tbody>${[...data.history].reverse().map(h => `<tr><td><button type="button" onclick="fetchAndRenderHome('${h.month}')">${homeMonthName(h.month)}</button></td><td>${homeAmount(h.received)}</td><td>${homeAmount(h.to_pay)}</td><td>${homeAmount(h.left_over)}</td><td>${h.closed_at ? 'Closed' : 'Open'}</td></tr>`).join('')}</tbody></table>
+      <table><thead><tr><th>Month</th><th>Income</th><th>Base expenses</th><th>To pay</th><th>Left over</th><th>Status</th></tr></thead>
+      <tbody>${[...data.history].reverse().map(h => `<tr><td><button type="button" onclick="fetchAndRenderHome('${h.month}')">${homeMonthName(h.month)}</button></td><td>${homeAmount(h.received)}</td><td>${homeAmount(h.base)}</td><td>${homeAmount(h.to_pay)}</td><td>${homeAmount(h.left_over)}</td><td>${h.closed_at ? 'Closed' : 'Open'}</td></tr>`).join('')}</tbody></table>
     </section>`;
 }
