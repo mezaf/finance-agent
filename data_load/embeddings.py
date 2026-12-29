@@ -7,6 +7,10 @@ Fallback backend: deterministic zero-dependency 384-dim bilingual EN/ES + Argent
 finance semantic concept & blake2b n-gram encoder (`local_semantic_hash`) so local
 semantic search works offline and without paid APIs (INV-09).
 
+Vectors of the two backends have the same size but cannot be compared. Each one carries the
+encoder and text it comes from (`Embedding`), and `sync_transaction_vectors` rebuilds those
+that no longer match (INT-006 c2). MiniLM is only downloaded by `download_model`.
+
 What gets embedded: normalized_merchant, description (deduplicated), category,
 macro_group, and notes — normalized (lowercase, collapsed whitespace).
 What does NOT get embedded: raw numeric amount, date, close_date (INV-09 / domain.md).
@@ -15,10 +19,17 @@ What does NOT get embedded: raw numeric amount, date, close_date (INV-09 / domai
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import os
 import re
+import sqlite3
+import threading
 import unicodedata
+
+from db import db
+
+logger = logging.getLogger(__name__)
 
 _MODEL_NAME = "all-MiniLM-L6-v2"  # 384-dim, fast on CPU
 EMBEDDING_DIM = 384
@@ -29,6 +40,16 @@ _HASH_DIMS = EMBEDDING_DIM - _HASH_OFFSET
 _CONCEPT_WEIGHT = 2.5
 
 _model = None
+_sync_lock = threading.Lock()
+
+
+class Embedding(list):
+    """A vector that knows which encoder and which text it comes from."""
+
+    def __init__(self, values, backend: str, text_hash: str):
+        super().__init__(values)
+        self.backend = backend
+        self.text_hash = text_hash
 
 
 def _compile_concept_patterns(
@@ -342,6 +363,12 @@ _CONCEPT_BUCKETS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 _COMPILED_CONCEPTS = _compile_concept_patterns(_CONCEPT_BUCKETS)
 
+# Changing the word lists changes the vectors, so they are part of the encoder's identity
+_LOCAL_BACKEND_ID = "local_semantic_hash:" + hashlib.blake2b(
+    repr((_CONCEPT_BUCKETS, _CONCEPT_WEIGHT, _CONCEPT_SLOTS, EMBEDDING_DIM)).encode("utf-8"),
+    digest_size=6,
+).hexdigest()
+
 
 def get_model():
     """
@@ -349,8 +376,8 @@ def get_model():
 
     Respects FINANCE_EMBEDDING_BACKEND:
       - 'local_hash' (or 'local_semantic_hash'): force zero-dependency local fallback.
-      - 'auto' (default): try local SentenceTransformer without network access,
-        falling back cleanly on ImportError, OSError, or any offline load error.
+      - 'auto' (default): use the MiniLM copy already on this computer, never the network.
+        Without one, use the local fallback.
     """
     global _model
     backend_pref = os.environ.get("FINANCE_EMBEDDING_BACKEND", "auto").strip().lower()
@@ -358,21 +385,44 @@ def get_model():
         return None
 
     if _model is None:
+        # local_files_only alone still lets the Hugging Face library call home
+        os.environ["HF_HUB_OFFLINE"] = "1"
         try:
             from sentence_transformers import SentenceTransformer
 
-            try:
-                _model = SentenceTransformer(_MODEL_NAME, local_files_only=True)
-            except TypeError:
-                _model = SentenceTransformer(_MODEL_NAME)
-        except Exception:
+            _model = SentenceTransformer(_MODEL_NAME, local_files_only=True)
+        except Exception as exc:
+            logger.info(
+                "%s is not available on this computer (%s); search uses the built-in encoder.",
+                _MODEL_NAME, type(exc).__name__,
+            )
             _model = False
     return _model if _model is not False else None
+
+
+def download_model() -> None:
+    """
+    Download MiniLM once, on the user's request, and use it from now on.
+
+    Call it before anything is encoded: the Hugging Face library reads its offline setting
+    only when it is first imported.
+    """
+    global _model
+    os.environ["HF_HUB_OFFLINE"] = "0"
+    from sentence_transformers import SentenceTransformer
+
+    _model = SentenceTransformer(_MODEL_NAME)
 
 
 def get_embedding_backend() -> str:
     """Return active embedding backend: 'sentence_transformers' or 'local_semantic_hash'."""
     return "sentence_transformers" if get_model() is not None else "local_semantic_hash"
+
+
+def get_embedding_backend_of(vector: list[float]) -> str:
+    """Return which backend made a vector, as get_embedding_backend names it."""
+    backend = getattr(vector, "backend", _LOCAL_BACKEND_ID)
+    return "sentence_transformers" if backend == _MODEL_NAME else "local_semantic_hash"
 
 
 def normalize_description(description: str) -> str:
@@ -499,28 +549,48 @@ def build_embedding_text(txn: dict) -> str:
     return normalize_description(" ".join(parts))
 
 
-def encode_text(text: str) -> list[float]:
-    """Generates a 384-float L2-normalized semantic vector from text."""
-    normalized = normalize_description(text)
-    if not normalized:
-        normalized = "unknown"
+def _text_hash(text: str) -> str:
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=16).hexdigest()
 
+
+def current_backend_id() -> str:
+    """Identity of the encoder in use. Only vectors with the same one can be compared."""
+    return _MODEL_NAME if get_model() is not None else _LOCAL_BACKEND_ID
+
+
+def _encode_texts(texts: list[str]) -> list[Embedding]:
+    """Encode texts with one single backend."""
+    global _model
+    clean = [normalize_description(text) or "unknown" for text in texts]
     model = get_model()
     if model is not None:
         try:
-            try:
-                raw = model.encode(normalized, normalize_embeddings=True)
-            except TypeError:
-                raw = model.encode(normalized)
-            vector = [float(x) for x in (raw.tolist() if hasattr(raw, "tolist") else raw)]
-            return _l2_normalize(vector)
+            vectors = [
+                [float(x) for x in raw]
+                for raw in model.encode(clean, normalize_embeddings=True, show_progress_bar=False)
+            ]
+            if any(len(vector) != EMBEDDING_DIM for vector in vectors):
+                raise ValueError(f"{_MODEL_NAME} did not return {EMBEDDING_DIM} numbers")
+            return [
+                Embedding(_l2_normalize(vector), _MODEL_NAME, _text_hash(text))
+                for vector, text in zip(vectors, clean)
+            ]
         except Exception:
-            pass
+            # Stay on the fallback, so this process never mixes both
+            logger.exception("%s failed; search uses the built-in encoder.", _MODEL_NAME)
+            _model = False
+    return [
+        Embedding(_encode_local_semantic(text), _LOCAL_BACKEND_ID, _text_hash(text))
+        for text in clean
+    ]
 
-    return _encode_local_semantic(normalized)
+
+def encode_text(text: str) -> Embedding:
+    """Generates a 384-float L2-normalized semantic vector from text."""
+    return _encode_texts([text])[0]
 
 
-def encode_transaction(txn: dict) -> list[float]:
+def encode_transaction(txn: dict) -> Embedding:
     """Generates a 384-float semantic vector for a transaction dictionary."""
     return encode_text(build_embedding_text(txn))
 
@@ -532,9 +602,54 @@ def generate_embeddings_for_transactions(transactions: list[dict]) -> list[dict]
     Generates enriched local embedding vectors ONLY after Task 2 categorization completes.
     Attaches vector as 'embedding' key on each transaction dictionary.
     """
-    processed = []
-    for txn in transactions:
-        updated_txn = dict(txn)
-        updated_txn["embedding"] = encode_transaction(updated_txn)
-        processed.append(updated_txn)
-    return processed
+    vectors = _encode_texts([build_embedding_text(txn) for txn in transactions])
+    return [{**txn, "embedding": vector} for txn, vector in zip(transactions, vectors)]
+
+
+def sync_transaction_vectors(conn: sqlite3.Connection) -> dict:
+    """
+    Make every stored vector match its movement and the encoder in use (INT-006 c2).
+
+    Rebuilds vectors that are missing, come from another encoder, or whose text changed, and
+    deletes those without a movement. All in one transaction; does nothing when up to date.
+    """
+    with _sync_lock:
+        # A model that fails while encoding changes the backend: compare again with the new one
+        while True:
+            backend = current_backend_id()
+            stored_ids = db.list_vector_ids(conn)
+            sources = db.list_vector_sources(conn)
+            stale: dict[int, str] = {}
+            for row in sources:
+                text = build_embedding_text(row) or "unknown"
+                if (
+                    row["id"] not in stored_ids
+                    or row["vector_backend"] != backend
+                    or row["vector_text_hash"] != _text_hash(text)
+                ):
+                    stale[row["id"]] = text
+            texts = list(dict.fromkeys(stale.values()))
+            vectors = dict(zip(texts, _encode_texts(texts))) if texts else {}
+            if backend == current_backend_id():
+                break
+
+        orphans = stored_ids - {row["id"] for row in sources}
+        if stale or orphans:
+            owns_transaction = not conn.in_transaction
+            if owns_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            try:
+                # Encoding takes time: a movement may have been deleted meanwhile
+                existing = {r[0] for r in conn.execute("SELECT id FROM transactions")}
+                for txn_id, text in stale.items():
+                    if txn_id in existing:
+                        db.upsert_transaction_vector(conn, txn_id, vectors[text])
+                for txn_id in orphans - existing:
+                    db.delete_transaction_vector(conn, txn_id)
+                if owns_transaction:
+                    conn.commit()
+            except Exception:
+                if owns_transaction:
+                    conn.rollback()
+                raise
+        return {"backend": get_embedding_backend(), "updated": len(stale), "removed": len(orphans)}

@@ -12,7 +12,7 @@ import tempfile
 
 from dotenv import load_dotenv
 
-from data_load import local_client, run_intake
+from data_load import download_model, local_client, run_intake, sync_transaction_vectors
 try:
     from data_load import drive_client
 except ImportError:  # pragma: no cover - optional when running local-only mode
@@ -145,6 +145,21 @@ def reprocess_local_files() -> None:
             print(f"[ERROR] Reprocess failed for {name}: {e}")
 
 
+def refresh_search(download: bool) -> None:
+    """Bring the search vectors up to date, downloading the MiniLM model first if asked."""
+    if download:
+        print("Downloading the search model (once, free)...")
+        try:
+            download_model()
+        except Exception as e:
+            print(f"[ERROR] The model could not be downloaded; search keeps working without it: {e}")
+            return
+    with db.fresh_connection() as conn:
+        result = sync_transaction_vectors(conn)
+    encoder = "MiniLM" if result["backend"] == "sentence_transformers" else "the built-in encoder"
+    print(f"[OK] Search uses {encoder}: {result['updated']} movements updated.")
+
+
 def load_files(service) -> None:
     ensure_local_dirs()
     files = source.list_input_files(service)
@@ -163,8 +178,9 @@ def main() -> None:
         "mode",
         nargs="?",
         default="load",
-        choices=["load", "all", "reprocess"],
-        help="load: load new statements; reprocess: re-read local_processed/ and add missing movements",
+        choices=["load", "all", "reprocess", "refresh-search", "download-model"],
+        help="load: load new statements; reprocess: re-read local_processed/ and add missing movements; "
+        "refresh-search: bring search up to date; download-model: download MiniLM and use it in search",
     )
     args = parser.parse_args()
 
@@ -174,6 +190,10 @@ def main() -> None:
 
     if args.mode == "reprocess":
         reprocess_local_files()
+        return
+
+    if args.mode in ("refresh-search", "download-model"):
+        refresh_search(download=args.mode == "download-model")
         return
 
     service = source.get_drive_service() if DATA_SOURCE == "drive" else None
