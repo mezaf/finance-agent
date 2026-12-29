@@ -873,6 +873,11 @@ function renderSemanticSearchResults(data) {
   const incomeMap = totals.total_income_by_currency || {};
   const engine = data.engine || {};
   const storeLabel = engine.vector_store === 'sqlite_vec_vec0' ? 'local sqlite-vec' : 'local vector index';
+  const usesModel = engine.embedding_backend === 'sentence_transformers';
+  const encoderLabel = usesModel ? 'MiniLM model' : 'built-in encoder';
+  const encoderTitle = usesModel
+    ? 'Texts are compared with the MiniLM model stored on this computer.'
+    : 'Texts are compared with the word lists built into the app.';
   const zeroApiLabel = engine.zero_external_api_calls !== false ? '0 API calls' : 'local';
 
   const netSpendParts = Object.keys(netSpendMap).sort().map(curr => formatCurrencyScalar(netSpendMap[curr], curr));
@@ -884,7 +889,7 @@ function renderSemanticSearchResults(data) {
   const summaryBar = `
     <div class="semantic-summary-bar">
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <span class="semantic-engine-pill">${escapeHtml(storeLabel)} · ${escapeHtml(zeroApiLabel)}</span>
+        <span class="semantic-engine-pill" title="${escapeHtml(encoderTitle)}">${escapeHtml(encoderLabel)} · ${escapeHtml(storeLabel)} · ${escapeHtml(zeroApiLabel)}</span>
         <span class="section-count-pill">${escapeHtml(count)} ${count === 1 ? 'match' : 'matches'}</span>
         <span style="font-weight: 700; color: var(--color-primary); font-variant-numeric: tabular-nums;">${escapeHtml(totalsText)}</span>
       </div>

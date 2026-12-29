@@ -1,4 +1,4 @@
-// js/app.js — Primary 5-tab view router, global modal Escape bindings & page bootstrap (INT-007 & INT-008)
+// js/app.js — Primary 7-tab view router, global modal Escape bindings & page bootstrap (INT-007 & INT-008)
 
 function switchView(view) {
   if (view === 'home' || view === 'triage' || view === 'debt' || view === 'leakage' || view === 'investments' || view === 'projects') {
