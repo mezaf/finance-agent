@@ -38,12 +38,13 @@ from data_analysis.card_debt import card_aliases, get_card_balances, load_card_h
 from data_load.embeddings import (
     encode_text,
     encode_transaction,
-    get_embedding_backend,
+    get_embedding_backend_of,
 )
 from db.db import (
     get_latest_fx_rate,
     get_latest_uva_rate,
     get_transaction_vector,
+    list_vector_ids,
     is_vec0_enabled,
     list_accounts,
     list_budget_targets,
@@ -2043,7 +2044,7 @@ def get_debt_summary(
 
 
 # =====================================================================
-# Liquid + Investments - Debt Net Worth & Timeline (INT-005)
+# Two-Tier Net Worth & Timeline (INT-005, INT-008)
 # =====================================================================
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -3466,13 +3467,21 @@ def _month_diff(m_later: str, m_earlier: str) -> int:
     return (y1 * 12 + mo1) - (y2 * 12 + mo2)
 
 
+def _min_similarity(query_vec: list[float], built_in: float, model: float) -> float:
+    """MiniLM scores unrelated short texts higher than the built-in encoder does (INT-006 c2)."""
+    return model if get_embedding_backend_of(query_vec) == "sentence_transformers" else built_in
+
+
 def _safe_search_vectors(
     conn,
     query_vec: list[float],
     top_k: int = 50,
 ) -> list[dict]:
+    """Search only the vectors made by the encoder of the query: others cannot be compared."""
     try:
-        return search_transaction_vectors(conn, query_vec, top_k=top_k)
+        return search_transaction_vectors(
+            conn, query_vec, top_k=top_k, backend=getattr(query_vec, "backend", None)
+        )
     except sqlite3.OperationalError as exc:
         if "no such table" in str(exc).lower():
             return []
@@ -3511,7 +3520,7 @@ def semantic_search_transactions(
     account_type: str | None = None,
     category: str | None = None,
     limit: int = 50,
-    min_similarity: float = 0.15,
+    min_similarity: float | None = None,
 ) -> dict:
     """
     Hybrid local vector KNN (sqlite-vec) + SQL metadata semantic search over transactions
@@ -3553,6 +3562,8 @@ def semantic_search_transactions(
         raise ValueError("limit must be an integer between 1 and 500")
 
     query_vec = encode_text(clean_query)
+    if min_similarity is None:
+        min_similarity = _min_similarity(query_vec, built_in=0.15, model=0.20)
     knn_hits = _safe_search_vectors(conn, query_vec, top_k=max(limit * 6, 200))
     score_by_id: dict[int, tuple[float, float]] = {
         int(hit["id"]): (float(hit["similarity"]), float(hit["distance"]))
@@ -3561,9 +3572,7 @@ def semantic_search_transactions(
 
     existing_vec_ids: set[int] = set()
     try:
-        existing_vec_ids = {
-            int(r[0]) for r in conn.execute("SELECT id FROM transaction_vectors").fetchall()
-        }
+        existing_vec_ids = list_vector_ids(conn, getattr(query_vec, "backend", None))
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
             raise
@@ -3624,7 +3633,7 @@ def semantic_search_transactions(
         if txn_id in score_by_id:
             sim, dist = score_by_id[txn_id]
         elif txn_id not in existing_vec_ids:
-            # Read-only fallback for legacy rows missing from transaction_vectors
+            # Read-only fallback for rows without a vector from the encoder in use
             row_vec = encode_transaction(dict(r))
             sim, dist = _cosine_similarity_and_distance(query_vec, row_vec)
         elif is_exact_substring:
@@ -3714,7 +3723,7 @@ def semantic_search_transactions(
         },
         "engine": {
             "vector_store": "sqlite_vec_vec0" if is_vec0_enabled(conn) else "sqlite_table_fallback",
-            "embedding_backend": get_embedding_backend(),
+            "embedding_backend": get_embedding_backend_of(query_vec),
             "zero_external_api_calls": True,
         },
         "count": len(results),
@@ -3732,7 +3741,7 @@ def suggest_category_for_transaction(
     conn,
     txn: dict | int,
     top_k: int = 5,
-    min_similarity: float = 0.20,
+    min_similarity: float | None = None,
 ) -> dict | None:
     """
     Local nearest-neighbor category suggestion from previously labeled transactions
@@ -3764,6 +3773,8 @@ def suggest_category_for_transaction(
         "notes": txn_dict.get("notes"),
     }
     vec = encode_transaction(clean_context)
+    if min_similarity is None:
+        min_similarity = _min_similarity(vec, built_in=0.20, model=0.30)
 
     knn_hits = _safe_search_vectors(conn, vec, top_k=max(top_k * 12, 100))
     candidate_hits = [
