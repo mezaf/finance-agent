@@ -185,7 +185,7 @@ class TestINV09LocalSemanticSearch(unittest.TestCase, _IsolatedFlaskMixin):
 
         try:
             with (
-                mock.patch("google.genai.Client", side_effect=_forbid),
+                mock.patch("data_load.extractor.genai", mock.Mock(Client=_forbid)),
                 mock.patch.object(urllib.request, "urlopen", side_effect=_forbid),
                 mock.patch.object(socket, "create_connection", side_effect=_forbid),
             ):
