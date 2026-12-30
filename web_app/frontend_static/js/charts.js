@@ -1238,7 +1238,7 @@ function renderCashFlowKpis() {
     if (incomeSubEl) incomeSubEl.textContent = `${monthLabel} · Unified ${curr}`;
 
     expensesEl.innerHTML = `<div class="kpi-value">${escapeHtml(formatCurrencyScalar(exp, curr))}</div>`;
-    if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers excluded`;
+    if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers, retirement and car plan excluded`;
 
     savingsEl.innerHTML = `
       <div class="kpi-value${netClass}">${escapeHtml(rateStr)}</div>
@@ -1261,7 +1261,7 @@ function renderCashFlowKpis() {
     incomeEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
     if (incomeSubEl) incomeSubEl.textContent = `${monthLabel} · No recorded income yet`;
     expensesEl.innerHTML = '<div class="kpi-value">ARS 0.00</div>';
-    if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers excluded`;
+    if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers, retirement and car plan excluded`;
     savingsEl.innerHTML = '<div class="kpi-value">—</div>';
     if (savingsSubEl) savingsSubEl.textContent = `${monthLabel} · Add income or statements to track rate`;
     return;
@@ -1277,7 +1277,7 @@ function renderCashFlowKpis() {
     const cls = idx === 0 ? 'kpi-value' : 'kpi-value secondary-line';
     return `<div class="${cls}">${escapeHtml(formatCurrencyScalar(byCurrency[curr].expenses || 0, curr))}</div>`;
   }).join('');
-  if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers excluded`;
+  if (expensesSubEl) expensesSubEl.textContent = `${monthLabel} · Refunds netted · Transfers, retirement and car plan excluded`;
 
   savingsEl.innerHTML = currencies.map((curr, idx) => {
     const entry = byCurrency[curr] || {};

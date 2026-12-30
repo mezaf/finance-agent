@@ -9,6 +9,9 @@ const CATEGORY_COLORS = {
   "Utilities": "var(--chart-blue)",
   "Insurance": "var(--chart-sky)",
   "House Loan": "var(--chart-navy-active)",
+  "Housing/Rent": "var(--chart-periwinkle)",
+  "Health": "var(--chart-cyan)",
+  "Taxes/Fees": "var(--chart-ice)",
   
   // 20% Savings & Invest (Green Family)
   "Savings": "var(--chart-green)",
@@ -105,6 +108,9 @@ let categoryToMacroMap = {
   "Supermarket": "70% Needs/Fixed Pays",
   "Utilities": "70% Needs/Fixed Pays",
   "Insurance": "70% Needs/Fixed Pays",
+  "Housing/Rent": "70% Needs/Fixed Pays",
+  "Health": "70% Needs/Fixed Pays",
+  "Taxes/Fees": "70% Needs/Fixed Pays",
   "Savings": "20% Savings & Invest",
   "Investment": "20% Savings & Invest",
   "House Loan": "70% Needs/Fixed Pays",

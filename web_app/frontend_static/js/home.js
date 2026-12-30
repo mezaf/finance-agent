@@ -174,7 +174,7 @@ function renderHome(data) {
   document.getElementById('homeView').innerHTML = `
     <div class="home-top">
       <div class="home-month">${nav(-1, 'Previous month', '&lsaquo;')}<h1>${homeMonthName(m.month)}</h1>${nav(1, 'Next month', '&rsaquo;')}<span class="home-badge${locked ? '' : ' open'}">${locked ? 'Closed' : 'Open'}</span></div>
-      <div class="home-muted">All amounts in ARS${m.fx ? ` · Dollars at ${homeAmount(m.fx.rate)} (${m.fx.source === 'balanz' ? 'your Balanz average' : 'MEP'}, ${m.fx.as_of_date})` : ''}</div>
+      <div class="home-muted">What you have to pay this month, all in ARS${m.fx ? ` · Dollars at ${homeAmount(m.fx.rate)} (${m.fx.source === 'balanz' ? 'your Balanz average' : 'MEP'}, ${m.fx.as_of_date})` : ''}</div>
     </div>
     <div class="home-card home-error" role="alert" hidden></div>
     ${m.closed_with ? `<div class="home-card home-line"><span><b>Something changed after you closed ${name}.</b> You closed it with ${homeAmount(m.closed_with.received)} of income and ${homeAmount(m.closed_with.to_pay)} to pay. Reopen it to review.</span></div>` : ''}
