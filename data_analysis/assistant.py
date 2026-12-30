@@ -18,14 +18,15 @@ from datetime import datetime
 from typing import Any
 
 from data_analysis.analysis import (
+    NOT_A_SAVINGS_PLAN,
     BUDGET_MONTH_EXPR,
     CANONICAL_MACRO_GROUPS,
-    DEFAULT_CATEGORY_MACRO_MAP,
     get_budget_status,
     get_cash_flow_summary,
     get_debt_summary,
     get_net_worth,
 )
+from data_load.categorize import CATEGORY_TO_MACRO_GROUP, SAVINGS_PLAN_CATEGORIES
 
 NEEDS, SAVINGS_GROUP, LEISURE_GROUP = (name for name, _ in CANONICAL_MACRO_GROUPS)
 UNCATEGORIZED = "Other/Uncategorized"
@@ -81,6 +82,14 @@ _VOCABULARY: tuple[tuple[str, Any, str], ...] = (
     ("category", "Utilities", "utility|utilities||servicio|servicios|servicios publicos"),
     ("category", "Insurance", "insurance||seguro|seguros"),
     ("category", "Housing/Rent", "housing|rent|housing rent||vivienda|alquiler|vivienda y alquiler"),
+    ("category", "House Loan",
+     "house loan|home loan|mortgage|mortgages||hipoteca|hipotecario|credito hipotecario|"
+     "prestamo hipotecario|prestamo de la casa|cuota de la casa"),
+    ("category", "Retirement & Life Insurance",
+     "retirement life insurance|retirement and life insurance|retirement|retirement plan|retirement plans|"
+     "life insurance|zurich||plan de retiro|planes de retiro|jubilacion|seguro de vida|seguros de vida|retiro y seguro de vida"),
+    ("category", "Car Plan",
+     "car plan|toyota|toyota plan||plan toyota|plan de ahorro|plan del auto|cuota del auto"),
     ("category", "Health", "health|healthcare||salud"),
     ("category", "Taxes/Fees",
      "tax|taxes|fee|fees|taxes fees|taxes and fees||impuesto|impuestos|comision|comisiones|"
@@ -143,7 +152,8 @@ _INHERITING_TOPICS = {"spending", "review", "budget"}
 
 _CATEGORY_ES = {
     "Supermarket": "Supermercado", "Utilities": "Servicios", "Insurance": "Seguros",
-    "Housing/Rent": "Vivienda/Alquiler", "Health": "Salud", "Taxes/Fees": "Impuestos/Comisiones",
+    "House Loan": "Crédito hipotecario", "Retirement & Life Insurance": "Retiro y seguro de vida",
+    "Car Plan": "Plan de ahorro del auto", "Housing/Rent": "Vivienda/Alquiler", "Health": "Salud", "Taxes/Fees": "Impuestos/Comisiones",
     "Savings": "Ahorro", "Investment": "Inversión", "Leisure": "Ocio", "Streaming": "Streaming",
     "Food Delivery": "Delivery de comida", UNCATEGORIZED: "Otros/Sin categoría",
 }
@@ -223,7 +233,7 @@ def _known_names(conn) -> dict[tuple[str, ...], tuple[str, str]]:
             if "no such table" not in str(exc).lower():
                 raise
     for row in conn.execute(f"SELECT DISTINCT {CATEGORY_EXPR} AS name FROM transactions WHERE {SPEND_WHERE}"):
-        if row["name"] not in DEFAULT_CATEGORY_MACRO_MAP:
+        if row["name"] not in CATEGORY_TO_MACRO_GROUP:
             add("category", row["name"])
     return names
 
@@ -521,8 +531,31 @@ def _unspecified_accounts_note(conn, question: _Question) -> str:
     )
 
 
+def _savings_plans_note(conn, question: _Question, where: str, params: list[Any]) -> str:
+    """What a general total leaves out because it is savings (INT-003 c10)."""
+    rows = conn.execute(
+        f"""SELECT {CURRENCY_EXPR} AS currency, ROUND(-SUM(amount), 2) AS total
+            FROM transactions WHERE {where} AND NOT {NOT_A_SAVINGS_PLAN}
+            GROUP BY 1 HAVING ROUND(-SUM(amount), 2) > 0""",
+        params,
+    ).fetchall()
+    if not rows:
+        return ""
+    amounts = _amounts({row["currency"]: row["total"] for row in rows})
+    names = [_category_label(question, name) for name in SAVINGS_PLAN_CATEGORIES]
+    return _t(
+        question,
+        f" No incluye {amounts} de {names[0]} o {names[1]}, que cuentan como ahorro.",
+        f" This leaves out {amounts} of {names[0]} or {names[1]}, which count as savings.",
+    )
+
+
 def _answer_spending(conn, question: _Question) -> dict[str, Any]:
     where, params = _spend_filter(question)
+    plans_note = ""
+    if not question.categories and not question.macros:
+        plans_note = _savings_plans_note(conn, question, where, params)
+        where += f" AND {NOT_A_SAVINGS_PLAN}"
     totals = conn.execute(
         f"""SELECT {CURRENCY_EXPR} AS currency, ROUND(-SUM(amount), 2) AS total, COUNT(*) AS count
             FROM transactions WHERE {where} GROUP BY 1 ORDER BY 1""",
@@ -534,7 +567,7 @@ def _answer_spending(conn, question: _Question) -> dict[str, Any]:
     )
     period = _period_label(question, question.periods[0] if question.periods else None)
     scope = _scope_label(question)
-    note = _unspecified_accounts_note(conn, question)
+    note = _unspecified_accounts_note(conn, question) + plans_note
     positive = [row for row in totals if row["total"] > 0]
     if not positive:
         of_subject = _t(question, f" de {subject}", f" for {subject}") if subject else ""
