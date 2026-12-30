@@ -375,6 +375,17 @@ class TestModularFrontendAssetsAndPlotlyReact(unittest.TestCase, _IsolatedWebMix
     def tearDown(self):
         self._teardown_isolated_web()
 
+    def test_every_view_makes_room_for_the_open_assistant_panel(self):
+        html = (REPO_ROOT / "web_app/frontend_static/index.html").read_text(encoding="utf-8")
+        css = (REPO_ROOT / "web_app/frontend_static/styles.css").read_text(encoding="utf-8")
+        views = re.findall(r'id="(\w+View)"', html)
+        self.assertEqual(len(views), 7)
+        for view in views:
+            self.assertIn(f'<main id="{view}"', html)
+        self.assertIn(
+            ".app-container.panel-expanded > main {\n  margin-right: var(--panel-width);", css
+        )
+
     def test_modular_assets_served_valid_js_plotly_react_and_dom_integrity(self):
         bundle, js_checked = assert_frontend_js_valid(self, REPO_ROOT)
         html = bundle["html"]
