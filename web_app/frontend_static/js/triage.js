@@ -464,7 +464,7 @@ function renderRulesTable() {
   tbody.innerHTML = categoryRules.map(rule => {
     const ruleId = Number(rule.id);
     const matchType = (rule.match_type || 'regex').toLowerCase();
-    const catColor = CATEGORY_COLORS[rule.category] || '#8C8378';
+    const catColor = CATEGORY_COLORS[rule.category] || 'var(--chart-stone)';
     const flowLabel = formatFlowTypeLabel(rule.flow_type);
     const flowClass = rule.flow_type
       ? (rule.flow_type === 'transfer' ? 'rule-pill flow-transfer' : 'rule-pill')
@@ -597,7 +597,7 @@ function openRuleConflictModal(context) {
   pendingRuleConflict = context;
   const p = context.payload || {};
   const conflicts = Array.isArray(context.conflicts) ? context.conflicts : [];
-  const pCatColor = CATEGORY_COLORS[p.category] || '#8C8378';
+  const pCatColor = CATEGORY_COLORS[p.category] || 'var(--chart-stone)';
   const pMatchType = (p.match_type || 'regex').toLowerCase();
 
   proposedBox.innerHTML = `
@@ -618,7 +618,7 @@ function openRuleConflictModal(context) {
     listEl.innerHTML = '<div class="budget-empty-note">Conflicting existing rule details unavailable.</div>';
   } else {
     listEl.innerHTML = conflicts.map(rule => {
-      const rCatColor = CATEGORY_COLORS[rule.category] || '#8C8378';
+      const rCatColor = CATEGORY_COLORS[rule.category] || 'var(--chart-stone)';
       const rMatchType = (rule.match_type || 'regex').toLowerCase();
       const reasonKey = rule.conflict_reason || 'pattern_overlap';
       const reasonLabel = formatConflictReasonLabel(reasonKey);

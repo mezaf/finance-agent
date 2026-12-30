@@ -129,4 +129,9 @@ document.addEventListener('DOMContentLoaded', () => {
   loadTriageAndRules({ silent: true });
   loadRatesData({ silent: true });
   setupDragAndDrop();
+
+  // In Auto, change at the right hour even if the page stays open or the computer was asleep
+  updateThemeUI();
+  setInterval(refreshTheme, 60 * 1000);
+  document.addEventListener('visibilitychange', refreshTheme);
 });

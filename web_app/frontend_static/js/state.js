@@ -5,33 +5,43 @@
 // ==========================================================================
 const CATEGORY_COLORS = {
   // 70% Needs / Fixed Pays (Blue Family)
-  "Supermarket": "#1B3A5C",
-  "Utilities": "#3D6A94",
-  "Insurance": "#7FA6C9",
-  "House Loan": "#26527E",
+  "Supermarket": "var(--chart-navy)",
+  "Utilities": "var(--chart-blue)",
+  "Insurance": "var(--chart-sky)",
+  "House Loan": "var(--chart-navy-active)",
   
   // 20% Savings & Invest (Green Family)
-  "Savings": "#2F6B4F",
-  "Investment": "#6FA985",
-  "Retirement & Life Insurance": "#4C8B6A",
-  "Car Plan": "#8DBF9F",
+  "Savings": "var(--chart-green)",
+  "Investment": "var(--chart-sage)",
+  "Retirement & Life Insurance": "var(--chart-jade)",
+  "Car Plan": "var(--chart-mint)",
 
   // 10% Leisure & Others (Warm Neutral Family)
-  "Leisure": "#C58B2E",
-  "Streaming": "#D9A857",
-  "Food Delivery": "#B8895F",
-  "Other/Uncategorized": "#8C8378",
+  "Leisure": "var(--chart-amber)",
+  "Streaming": "var(--chart-gold)",
+  "Food Delivery": "var(--chart-tan)",
+  "Other/Uncategorized": "var(--chart-stone)",
 
   // Outside Budget
-  "Salary": "#2F6B4F",
-  "Transfer": "#5B6B7A"
+  "Salary": "var(--chart-green)",
+  "Transfer": "var(--chart-slate)"
 };
 
 const MACRO_GROUP_COLORS = {
-  "70% Needs/Fixed Pays": "#1B3A5C",
-  "20% Savings & Invest": "#2F6B4F",
-  "10% Leisure & Others": "#C58B2E"
+  "70% Needs/Fixed Pays": "var(--chart-navy)",
+  "20% Savings & Invest": "var(--chart-green)",
+  "10% Leisure & Others": "var(--chart-amber)"
 };
+
+// Plotly cannot read CSS variables, so give it the color each one has in the current theme.
+function themedColors(value) {
+  if (Array.isArray(value)) return value.map(themedColors);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, themedColors(item)]));
+  }
+  const name = typeof value === 'string' && /^var\((--[a-z-]+)\)$/.exec(value);
+  return name ? getComputedStyle(document.documentElement).getPropertyValue(name[1]).trim() : value;
+}
 
 // State Variables
 let rawDataset = {};

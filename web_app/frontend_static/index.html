@@ -4,6 +4,30 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Personal Finance Dashboard</title>
+  <script>
+    // Runs before the page is painted, so it never flashes white at night
+    const THEME_STORAGE_KEY = 'finance_agent_theme';
+    const NIGHT_STARTS = 19;
+    const NIGHT_ENDS = 7;
+    let themeMode = 'auto'; // 'auto' | 'light' | 'dark'
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'light' || saved === 'dark') themeMode = saved;
+    } catch (_) {
+      // Storage is blocked: stay in Auto
+    }
+
+    // Returns true when the colors changed
+    function applyTheme() {
+      const hour = new Date().getHours();
+      const isNight = hour >= NIGHT_STARTS || hour < NIGHT_ENDS;
+      const theme = themeMode === 'auto' ? (isNight ? 'dark' : 'light') : themeMode;
+      const changed = document.documentElement.dataset.theme !== theme;
+      document.documentElement.dataset.theme = theme;
+      return changed;
+    }
+    applyTheme();
+  </script>
   <!-- Google Fonts: Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -72,6 +96,11 @@
           <span class="rates-trigger-dot"></span>
           <span id="ratesIndicatorText">FX / UVA Rates</span>
         </button>
+      </div>
+      <div class="currency-toggle" role="group" aria-label="Color Theme">
+        <button type="button" class="currency-btn" data-theme-mode="auto" aria-pressed="true" title="Dark from 19:00 to 07:00" onclick="setThemeMode('auto')">Auto</button>
+        <button type="button" class="currency-btn" data-theme-mode="light" aria-pressed="false" aria-label="Light mode" title="Light mode" onclick="setThemeMode('light')">☀</button>
+        <button type="button" class="currency-btn" data-theme-mode="dark" aria-pressed="false" aria-label="Dark mode" title="Dark mode" onclick="setThemeMode('dark')">☾</button>
       </div>
       <div id="globalStatus" class="global-status idle">
         <span class="status-dot"></span>

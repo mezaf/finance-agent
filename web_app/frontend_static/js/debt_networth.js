@@ -244,7 +244,7 @@ function renderUvaAndManualLoans() {
 
       const interestUva = loan.principal_remaining_uva * Number(loan.interest_rate_tna || 0) / 1200;
       const paymentWarning = loan.monthly_payment_units != null && loan.monthly_payment_units < interestUva
-        ? `<div class="uva-metric-sub" style="color: var(--color-danger, #b23a2e);">A payment of ${escapeHtml(formatRateNumber(loan.monthly_payment_units))} UVA does not cover the interest. Edit the loan and enter the monthly payment in UVA.</div>`
+        ? `<div class="uva-metric-sub" style="color: var(--color-danger);">A payment of ${escapeHtml(formatRateNumber(loan.monthly_payment_units))} UVA does not cover the interest. Edit the loan and enter the monthly payment in UVA.</div>`
         : '';
       const instBadge = loan.remaining_installments != null
         ? `<span class="rule-pill">${escapeHtml(loan.remaining_installments)} cuotas left</span>`
@@ -1065,7 +1065,7 @@ function renderNetWorthTimelineChart() {
         customdata: srLabels,
         name: 'Liquid Assets',
         type: 'bar',
-        marker: { color: '#3E7C74', cornerradius: 3 },
+        marker: { color: 'var(--chart-teal)', cornerradius: 3 },
         hovertemplate: `<b>%{x} · Liquid Assets</b><br>${targetCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
       },
       {
@@ -1074,7 +1074,7 @@ function renderNetWorthTimelineChart() {
         customdata: srLabels,
         name: 'Investments',
         type: 'bar',
-        marker: { color: '#6FA985', cornerradius: 3 },
+        marker: { color: 'var(--chart-sage)', cornerradius: 3 },
         hovertemplate: `<b>%{x} · Investments</b><br>${targetCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
       },
       {
@@ -1084,8 +1084,8 @@ function renderNetWorthTimelineChart() {
         name: 'Total Debt',
         type: 'scatter',
         mode: 'lines+markers',
-        line: { color: '#B54B3F', width: 2, dash: 'dot' },
-        marker: { size: 6, color: '#B54B3F' },
+        line: { color: 'var(--color-danger)', width: 2, dash: 'dot' },
+        marker: { size: 6, color: 'var(--color-danger)' },
         hovertemplate: `<b>%{x} · Total Debt</b><br>${targetCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
       },
       {
@@ -1095,8 +1095,8 @@ function renderNetWorthTimelineChart() {
         name: 'Net Worth',
         type: 'scatter',
         mode: 'lines+markers',
-        line: { color: '#1B3A5C', width: 3 },
-        marker: { size: 7, color: '#1B3A5C' },
+        line: { color: 'var(--chart-navy)', width: 3 },
+        marker: { size: 7, color: 'var(--chart-navy)' },
         hovertemplate: `<b>%{x} · Net Worth</b><br>${targetCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
       }
     ];
@@ -1106,9 +1106,9 @@ function renderNetWorthTimelineChart() {
       margin: { l: 72, r: 20, t: 24, b: 36 },
       paper_bgcolor: 'rgba(0,0,0,0)',
       plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { family: 'Inter', size: 11, color: '#1A2530' },
-      xaxis: { type: 'category', gridcolor: '#E2E5E9' },
-      yaxis: { gridcolor: '#E2E5E9', tickprefix: `${targetCurr} ` },
+      font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+      xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
+      yaxis: { gridcolor: 'var(--color-border)', tickprefix: `${targetCurr} ` },
       legend: { orientation: 'h', x: 0, y: 1.15 }
     };
   } else {
@@ -1139,8 +1139,8 @@ function renderNetWorthTimelineChart() {
           type: 'scatter',
           mode: 'lines+markers',
           yaxis: 'y',
-          line: { color: '#1B3A5C', width: 3 },
-          marker: { size: 7, color: '#1B3A5C' },
+          line: { color: 'var(--chart-navy)', width: 3 },
+          marker: { size: 7, color: 'var(--chart-navy)' },
           hovertemplate: '<b>%{x} (ARS)</b><br>ARS %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>'
         },
         {
@@ -1151,8 +1151,8 @@ function renderNetWorthTimelineChart() {
           type: 'scatter',
           mode: 'lines+markers',
           yaxis: 'y2',
-          line: { color: '#3E7C74', width: 3 },
-          marker: { size: 7, color: '#3E7C74' },
+          line: { color: 'var(--chart-teal)', width: 3 },
+          marker: { size: 7, color: 'var(--chart-teal)' },
           hovertemplate: '<b>%{x} (USD)</b><br>USD %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>'
         }
       ];
@@ -1161,15 +1161,15 @@ function renderNetWorthTimelineChart() {
         margin: { l: 74, r: 74, t: 24, b: 36 },
         paper_bgcolor: 'rgba(0,0,0,0)',
         plot_bgcolor: 'rgba(0,0,0,0)',
-        font: { family: 'Inter', size: 11, color: '#1A2530' },
-        xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+        font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+        xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
         yaxis: {
-          title: { text: 'ARS', font: { color: '#1B3A5C', size: 11 } },
-          gridcolor: '#E2E5E9',
+          title: { text: 'ARS', font: { color: 'var(--chart-navy)', size: 11 } },
+          gridcolor: 'var(--color-border)',
           tickprefix: 'ARS '
         },
         yaxis2: {
-          title: { text: 'USD', font: { color: '#3E7C74', size: 11 } },
+          title: { text: 'USD', font: { color: 'var(--chart-teal)', size: 11 } },
           overlaying: 'y',
           side: 'right',
           showgrid: false,
@@ -1191,7 +1191,7 @@ function renderNetWorthTimelineChart() {
           customdata: srLabels,
           name: `Liquid (${singleCurr})`,
           type: 'bar',
-          marker: { color: '#3E7C74', cornerradius: 3 },
+          marker: { color: 'var(--chart-teal)', cornerradius: 3 },
           hovertemplate: `<b>%{x} · Liquid</b><br>${singleCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
         },
         {
@@ -1200,7 +1200,7 @@ function renderNetWorthTimelineChart() {
           customdata: srLabels,
           name: `Investments (${singleCurr})`,
           type: 'bar',
-          marker: { color: '#6FA985', cornerradius: 3 },
+          marker: { color: 'var(--chart-sage)', cornerradius: 3 },
           hovertemplate: `<b>%{x} · Investments</b><br>${singleCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
         },
         {
@@ -1210,8 +1210,8 @@ function renderNetWorthTimelineChart() {
           name: `Total Debt (${singleCurr})`,
           type: 'scatter',
           mode: 'lines+markers',
-          line: { color: '#B54B3F', width: 2, dash: 'dot' },
-          marker: { size: 6, color: '#B54B3F' },
+          line: { color: 'var(--color-danger)', width: 2, dash: 'dot' },
+          marker: { size: 6, color: 'var(--color-danger)' },
           hovertemplate: `<b>%{x} · Debt</b><br>${singleCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
         },
         {
@@ -1221,8 +1221,8 @@ function renderNetWorthTimelineChart() {
           name: `Net Worth (${singleCurr})`,
           type: 'scatter',
           mode: 'lines+markers',
-          line: { color: '#1B3A5C', width: 3 },
-          marker: { size: 7, color: '#1B3A5C' },
+          line: { color: 'var(--chart-navy)', width: 3 },
+          marker: { size: 7, color: 'var(--chart-navy)' },
           hovertemplate: `<b>%{x} · Net Worth</b><br>${singleCurr} %{y:,.2f}<br>Savings Rate: %{customdata}<extra></extra>`
         }
       ];
@@ -1232,15 +1232,15 @@ function renderNetWorthTimelineChart() {
         margin: { l: 74, r: 20, t: 24, b: 36 },
         paper_bgcolor: 'rgba(0,0,0,0)',
         plot_bgcolor: 'rgba(0,0,0,0)',
-        font: { family: 'Inter', size: 11, color: '#1A2530' },
-        xaxis: { type: 'category', gridcolor: '#E2E5E9' },
-        yaxis: { gridcolor: '#E2E5E9', tickprefix: `${singleCurr} ` },
+        font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+        xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
+        yaxis: { gridcolor: 'var(--color-border)', tickprefix: `${singleCurr} ` },
         legend: { orientation: 'h', x: 0, y: 1.15 }
       };
     }
   }
 
-  Plotly.react('netWorthTimelineChart', traces, layout, { displayModeBar: false, responsive: true });
+  Plotly.react('netWorthTimelineChart', themedColors(traces), themedColors(layout), { displayModeBar: false, responsive: true });
 }
 
 function renderNetWorthAccountsList() {

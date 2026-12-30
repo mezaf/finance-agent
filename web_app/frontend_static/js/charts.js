@@ -93,11 +93,21 @@ function getOrderedCurrenciesFromMap(byCurrency) {
   });
 }
 
+// Slices are light in dark mode, so their labels must be dark (Plotly's own choice is hard to read).
+function sliceStyle(type) {
+  if (document.documentElement.dataset.theme !== 'dark') return {};
+  const font = { color: 'var(--color-bg)' };
+  // In a sunburst, a slice that fills the whole circle takes the outside font
+  return type === 'sunburst'
+    ? { insidetextfont: font, outsidetextfont: font, leaf: { opacity: 1 } }
+    : { insidetextfont: font };
+}
+
 function buildSunburstColors(ids, parents) {
   return ids.map((id, index) => {
     const parent = parents[index];
     const catName = (parent === "") ? id : parent;
-    return CATEGORY_COLORS[catName] || CATEGORY_COLORS[id] || "#8C8378";
+    return CATEGORY_COLORS[catName] || CATEGORY_COLORS[id] || "var(--chart-stone)";
   });
 }
 
@@ -123,8 +133,8 @@ function renderMonthlyExpensesChart() {
     const arsMap = Object.fromEntries(arsRows.map(d => [d.month, d.total]));
     const usdMap = Object.fromEntries(usdRows.map(d => [d.month, d.total]));
 
-    const arsColors = allMonths.map(m => (m === activeMonthFilter ? '#26527E' : '#1B3A5C'));
-    const usdColors = allMonths.map(m => (m === activeMonthFilter ? '#2B5B55' : '#3E7C74'));
+    const arsColors = allMonths.map(m => (m === activeMonthFilter ? 'var(--chart-navy-active)' : 'var(--chart-navy)'));
+    const usdColors = allMonths.map(m => (m === activeMonthFilter ? 'var(--chart-teal-active)' : 'var(--chart-teal)'));
 
     traces = [
       {
@@ -154,15 +164,15 @@ function renderMonthlyExpensesChart() {
       margin: { l: 72, r: 72, t: 24, b: 35 },
       paper_bgcolor: 'rgba(0,0,0,0)',
       plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { family: 'Inter', size: 11, color: '#1A2530' },
-      xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+      font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+      xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
       yaxis: {
-        title: { text: 'ARS', font: { color: '#1B3A5C', size: 11 } },
-        gridcolor: '#E2E5E9',
+        title: { text: 'ARS', font: { color: 'var(--chart-navy)', size: 11 } },
+        gridcolor: 'var(--color-border)',
         tickprefix: 'ARS '
       },
       yaxis2: {
-        title: { text: 'USD', font: { color: '#3E7C74', size: 11 } },
+        title: { text: 'USD', font: { color: 'var(--chart-teal)', size: 11 } },
         overlaying: 'y',
         side: 'right',
         showgrid: false,
@@ -175,8 +185,8 @@ function renderMonthlyExpensesChart() {
     const xMonths = expensesData.map(d => d.month);
     const yTotals = expensesData.map(d => d.total);
     const curr = chartObj.currency || activeCurrencies[0] || (expensesData[0] && expensesData[0].currency) || 'ARS';
-    const barBaseColor = (curr === 'USD' && mode === 'native') ? '#3E7C74' : '#1B3A5C';
-    const barActiveColor = (curr === 'USD' && mode === 'native') ? '#2B5B55' : '#26527E';
+    const barBaseColor = (curr === 'USD' && mode === 'native') ? 'var(--chart-teal)' : 'var(--chart-navy)';
+    const barActiveColor = (curr === 'USD' && mode === 'native') ? 'var(--chart-teal-active)' : 'var(--chart-navy-active)';
     const colors = xMonths.map(m => (m === activeMonthFilter ? barActiveColor : barBaseColor));
 
     traces = [
@@ -194,13 +204,13 @@ function renderMonthlyExpensesChart() {
       margin: { l: 72, r: 15, t: 12, b: 35 },
       paper_bgcolor: 'rgba(0,0,0,0)',
       plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { family: 'Inter', size: 11, color: '#1A2530' },
-      xaxis: { type: 'category', gridcolor: '#E2E5E9' },
-      yaxis: { gridcolor: '#E2E5E9', tickprefix: `${curr} ` }
+      font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+      xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
+      yaxis: { gridcolor: 'var(--color-border)', tickprefix: `${curr} ` }
     };
   }
 
-  Plotly.react('monthlyExpensesChart', traces, layout, { displayModeBar: false, responsive: true });
+  Plotly.react('monthlyExpensesChart', themedColors(traces), themedColors(layout), { displayModeBar: false, responsive: true });
 
   const monthlyChartEl = document.getElementById('monthlyExpensesChart');
   if (monthlyChartEl && !monthlyChartEl.dataset.plotlyClickBound) {
@@ -236,9 +246,10 @@ function renderMacroGroupsChart() {
         labels: arsRows.map(d => d.macro_group),
         values: arsRows.map(d => d.total),
         type: 'pie',
+        ...sliceStyle('pie'),
         hole: 0.48,
         domain: { x: [0, 0.46] },
-        marker: { colors: arsRows.map(d => MACRO_GROUP_COLORS[d.macro_group] || '#8C8378') },
+        marker: { colors: arsRows.map(d => MACRO_GROUP_COLORS[d.macro_group] || 'var(--chart-stone)') },
         textinfo: 'percent',
         hovertemplate: '<b>%{label} (ARS)</b><br>ARS %{value:,.2f} (%{percent})<extra></extra>'
       },
@@ -247,9 +258,10 @@ function renderMacroGroupsChart() {
         labels: usdRows.map(d => d.macro_group),
         values: usdRows.map(d => d.total),
         type: 'pie',
+        ...sliceStyle('pie'),
         hole: 0.48,
         domain: { x: [0.54, 1.0] },
-        marker: { colors: usdRows.map(d => MACRO_GROUP_COLORS[d.macro_group] || '#8C8378') },
+        marker: { colors: usdRows.map(d => MACRO_GROUP_COLORS[d.macro_group] || 'var(--chart-stone)') },
         textinfo: 'percent',
         hovertemplate: '<b>%{label} (USD)</b><br>USD %{value:,.2f} (%{percent})<extra></extra>'
       }
@@ -263,7 +275,7 @@ function renderMacroGroupsChart() {
         xanchor: 'center',
         yanchor: 'middle',
         showarrow: false,
-        font: { size: 12, color: '#1B3A5C', family: 'Inter' }
+        font: { size: 12, color: 'var(--chart-navy)', family: 'Inter' }
       },
       {
         text: '<b>USD</b>',
@@ -272,7 +284,7 @@ function renderMacroGroupsChart() {
         xanchor: 'center',
         yanchor: 'middle',
         showarrow: false,
-        font: { size: 12, color: '#3E7C74', family: 'Inter' }
+        font: { size: 12, color: 'var(--chart-teal)', family: 'Inter' }
       }
     ];
   } else {
@@ -281,7 +293,7 @@ function renderMacroGroupsChart() {
     const curr = chartObj.currency || activeCurrencies[0] || (macroData[0] && macroData[0].currency) || 'ARS';
     const labels = macroData.map(d => d.macro_group);
     const values = macroData.map(d => d.total);
-    const colors = labels.map(l => MACRO_GROUP_COLORS[l] || '#8C8378');
+    const colors = labels.map(l => MACRO_GROUP_COLORS[l] || 'var(--chart-stone)');
 
     traces = [
       {
@@ -289,6 +301,7 @@ function renderMacroGroupsChart() {
         labels: labels,
         values: values,
         type: 'pie',
+        ...sliceStyle('pie'),
         hole: 0.48,
         marker: { colors: colors },
         textinfo: 'percent',
@@ -305,7 +318,7 @@ function renderMacroGroupsChart() {
           xanchor: 'center',
           yanchor: 'middle',
           showarrow: false,
-          font: { size: 12, color: '#1B3A5C', family: 'Inter' }
+          font: { size: 12, color: 'var(--chart-navy)', family: 'Inter' }
         }
       ];
     }
@@ -315,13 +328,13 @@ function renderMacroGroupsChart() {
     margin: { l: 15, r: 15, t: 10, b: 14 },
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { family: 'Inter', size: 11, color: '#1A2530' },
+    font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
     showlegend: true,
     legend: { orientation: 'h', y: -0.1 },
     annotations: annotations
   };
 
-  Plotly.react('macroGroupsChart', traces, layout, { displayModeBar: false, responsive: true });
+  Plotly.react('macroGroupsChart', themedColors(traces), themedColors(layout), { displayModeBar: false, responsive: true });
 
   const macroChartEl = document.getElementById('macroGroupsChart');
   if (macroChartEl && !macroChartEl.dataset.plotlyClickBound) {
@@ -355,6 +368,7 @@ function renderCategorySunburstChart() {
     traces = [
       {
         type: 'sunburst',
+        ...sliceStyle('sunburst'),
         name: 'ARS',
         domain: { x: [0, 0.48], y: [0, 0.9] },
         ids: [...arsSun.ids],
@@ -367,6 +381,7 @@ function renderCategorySunburstChart() {
       },
       {
         type: 'sunburst',
+        ...sliceStyle('sunburst'),
         name: 'USD',
         domain: { x: [0.52, 1.0], y: [0, 0.9] },
         ids: [...usdSun.ids],
@@ -387,7 +402,7 @@ function renderCategorySunburstChart() {
         xanchor: 'center',
         yanchor: 'top',
         showarrow: false,
-        font: { size: 11, color: '#1B3A5C', family: 'Inter' }
+        font: { size: 11, color: 'var(--chart-navy)', family: 'Inter' }
       },
       {
         text: '<b>USD</b>',
@@ -396,7 +411,7 @@ function renderCategorySunburstChart() {
         xanchor: 'center',
         yanchor: 'top',
         showarrow: false,
-        font: { size: 11, color: '#3E7C74', family: 'Inter' }
+        font: { size: 11, color: 'var(--chart-teal)', family: 'Inter' }
       }
     ];
   } else {
@@ -414,6 +429,7 @@ function renderCategorySunburstChart() {
     traces = [
       {
         type: 'sunburst',
+        ...sliceStyle('sunburst'),
         ids: ids,
         labels: labels,
         parents: parents,
@@ -429,11 +445,11 @@ function renderCategorySunburstChart() {
     margin: { l: 10, r: 10, t: hasBothNative ? 22 : 10, b: 10 },
     paper_bgcolor: 'rgba(0,0,0,0)',
     plot_bgcolor: 'rgba(0,0,0,0)',
-    font: { family: 'Inter', size: 11, color: '#1A2530' },
+    font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
     annotations: annotations
   };
 
-  Plotly.react('categorySunburstChart', traces, layout, { displayModeBar: false, responsive: true });
+  Plotly.react('categorySunburstChart', themedColors(traces), themedColors(layout), { displayModeBar: false, responsive: true });
 }
 
 // 4. Installments Over Time Stacked Column Chart (Dual-Currency Native vs. Unified Converted)
@@ -474,7 +490,7 @@ function renderInstallmentsChart() {
         type: 'bar',
         yaxis: 'y',
         offsetgroup: 'ARS',
-        marker: { color: '#1B3A5C', cornerradius: 3 },
+        marker: { color: 'var(--chart-navy)', cornerradius: 3 },
         hovertemplate: '<b>%{x} (ARS Billed)</b><br>ARS %{y:,.2f}<extra></extra>'
       },
       {
@@ -485,7 +501,7 @@ function renderInstallmentsChart() {
         type: 'bar',
         yaxis: 'y',
         offsetgroup: 'ARS',
-        marker: { color: '#C58B2E', cornerradius: 3 },
+        marker: { color: 'var(--chart-amber)', cornerradius: 3 },
         hovertemplate: '<b>%{x} (ARS Upcoming)</b><br>ARS %{y:,.2f}<extra></extra>'
       },
       {
@@ -495,7 +511,7 @@ function renderInstallmentsChart() {
         type: 'bar',
         yaxis: 'y2',
         offsetgroup: 'USD',
-        marker: { color: '#3E7C74', cornerradius: 3 },
+        marker: { color: 'var(--chart-teal)', cornerradius: 3 },
         hovertemplate: '<b>%{x} (USD Billed)</b><br>USD %{y:,.2f}<extra></extra>'
       },
       {
@@ -506,7 +522,7 @@ function renderInstallmentsChart() {
         type: 'bar',
         yaxis: 'y2',
         offsetgroup: 'USD',
-        marker: { color: '#D9A857', cornerradius: 3 },
+        marker: { color: 'var(--chart-gold)', cornerradius: 3 },
         hovertemplate: '<b>%{x} (USD Upcoming)</b><br>USD %{y:,.2f}<extra></extra>'
       }
     ];
@@ -516,15 +532,15 @@ function renderInstallmentsChart() {
       margin: { l: 72, r: 72, t: 24, b: 35 },
       paper_bgcolor: 'rgba(0,0,0,0)',
       plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { family: 'Inter', size: 11, color: '#1A2530' },
-      xaxis: { type: 'category', gridcolor: '#E2E5E9' },
+      font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+      xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
       yaxis: {
-        title: { text: 'ARS', font: { color: '#1B3A5C', size: 11 } },
-        gridcolor: '#E2E5E9',
+        title: { text: 'ARS', font: { color: 'var(--chart-navy)', size: 11 } },
+        gridcolor: 'var(--color-border)',
         tickprefix: 'ARS '
       },
       yaxis2: {
-        title: { text: 'USD', font: { color: '#3E7C74', size: 11 } },
+        title: { text: 'USD', font: { color: 'var(--chart-teal)', size: 11 } },
         overlaying: 'y',
         side: 'right',
         showgrid: false,
@@ -549,7 +565,7 @@ function renderInstallmentsChart() {
         y: billedAmounts,
         name: `Historical Billed (${curr})`,
         type: 'bar',
-        marker: { color: '#1B3A5C', cornerradius: 4 },
+        marker: { color: 'var(--chart-navy)', cornerradius: 4 },
         hovertemplate: `<b>%{x} (Billed)</b><br>${curr} %{y:,.2f}<extra></extra>`
       },
       {
@@ -557,7 +573,7 @@ function renderInstallmentsChart() {
         y: upcomingAmounts,
         name: `Projected Upcoming (${curr})`,
         type: 'bar',
-        marker: { color: '#C58B2E', cornerradius: 4 },
+        marker: { color: 'var(--chart-amber)', cornerradius: 4 },
         hovertemplate: `<b>%{x} (Upcoming)</b><br>${curr} %{y:,.2f}<extra></extra>`
       }
     ];
@@ -567,14 +583,51 @@ function renderInstallmentsChart() {
       margin: { l: 72, r: 15, t: 16, b: 35 },
       paper_bgcolor: 'rgba(0,0,0,0)',
       plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { family: 'Inter', size: 11, color: '#1A2530' },
-      xaxis: { type: 'category', gridcolor: '#E2E5E9' },
-      yaxis: { gridcolor: '#E2E5E9', tickprefix: `${curr} ` },
+      font: { family: 'Inter', size: 11, color: 'var(--color-text-primary)' },
+      xaxis: { type: 'category', gridcolor: 'var(--color-border)' },
+      yaxis: { gridcolor: 'var(--color-border)', tickprefix: `${curr} ` },
       legend: { orientation: 'h', x: 0, y: 1.15 }
     };
   }
 
-  Plotly.react('installmentsChart', traces, layout, { displayModeBar: false, responsive: true });
+  Plotly.react('installmentsChart', themedColors(traces), themedColors(layout), { displayModeBar: false, responsive: true });
+}
+
+function redrawChartsForTheme() {
+  if (typeof Plotly === 'undefined') return;
+  [
+    ['monthlyExpensesChart', renderMonthlyExpensesChart],
+    ['macroGroupsChart', renderMacroGroupsChart],
+    ['categorySunburstChart', renderCategorySunburstChart],
+    ['installmentsChart', renderInstallmentsChart],
+    ['netWorthTimelineChart', renderNetWorthTimelineChart]
+  ].forEach(([id, render]) => {
+    if (document.getElementById(id)?.data) render();
+  });
+  resizeDashboardCharts();
+}
+
+function updateThemeUI() {
+  document.querySelectorAll('[data-theme-mode]').forEach(btn => {
+    const isActive = btn.dataset.themeMode === themeMode;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  });
+}
+
+function refreshTheme() {
+  if (applyTheme()) redrawChartsForTheme();
+}
+
+function setThemeMode(mode) {
+  themeMode = mode;
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, mode);
+  } catch (_) {
+    // Storage is blocked: the choice lasts until the page is closed.
+  }
+  updateThemeUI();
+  refreshTheme();
 }
 
 function resizeDashboardCharts() {
@@ -1288,7 +1341,7 @@ function renderBudgetProgressSection() {
       const cardsMarkup = groupedByCurr[curr].map(item => {
         const status = item.burn_status || 'no_target';
         const statusLabel = formatBurnStatusLabel(status);
-        const dotColor = MACRO_GROUP_COLORS[item.macro_group] || '#8C8378';
+        const dotColor = MACRO_GROUP_COLORS[item.macro_group] || 'var(--chart-stone)';
         const pctUsed = (item.pct_used != null && Number.isFinite(Number(item.pct_used))) ? Number(item.pct_used) : null;
         const fillWidth = pctUsed != null ? Math.max(0, Math.min(100, pctUsed)) : 0;
         const hasTarget = item.target != null && Number.isFinite(Number(item.target));
@@ -1346,7 +1399,7 @@ function renderBudgetProgressSection() {
       const curr = (item.currency || 'ARS').toUpperCase();
       const status = item.burn_status || 'no_target';
       const statusLabel = formatBurnStatusLabel(status);
-      const dotColor = CATEGORY_COLORS[item.category] || '#8C8378';
+      const dotColor = CATEGORY_COLORS[item.category] || 'var(--chart-stone)';
       const hasTarget = item.target != null && Number.isFinite(Number(item.target));
       const pctUsed = (item.pct_used != null && Number.isFinite(Number(item.pct_used))) ? Number(item.pct_used) : null;
       const fillWidth = pctUsed != null ? Math.max(0, Math.min(100, pctUsed)) : (item.actual > 0 ? 100 : 0);
