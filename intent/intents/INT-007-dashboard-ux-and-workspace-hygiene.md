@@ -1,6 +1,6 @@
 # INT-007: Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene
 
-- **Status**: `in_progress` (reopened for `c2`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
 - **Phase**: Phase 4 — UX Polish & Operational Hardening
 - **Depends On**: `INT-001` through `INT-006`
 - **Invariants**: `INV-04`, `INV-05`, `INV-09`, `INV-10`
@@ -75,3 +75,30 @@ The assistant reads credit cards only. When it does not recognize a category or 
 
 ### QA Handoff
 This cycle replaces the card-only scope. `qa-verifier` must update `test_chat_explains_tdc_only_scope_for_bank_account_questions` and `tests/CHAT_ACCURACY_CHECKLIST.md`.
+
+---
+
+## Cycle 3 — Only the App's Own Page Uses It
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-05`, `INV-09`
+- **Owner Roles**: `backend-api-engineer`
+
+### Problem
+While the app runs, any website open in the same browser could send it requests, or read it by pointing its own name at this computer. A source PDF could be downloaded with a wildcard instead of its name.
+
+### Contract
+1. **Host name**: the app answers only to `localhost`, `127.0.0.1`, `FLASK_HOST`, and the names in `ALLOWED_HOSTS`.
+2. **Other websites**: a request to `/api/` that the browser marks as coming from another website is refused before it does anything. Origins allowed by `CORS_ORIGINS` (by default, pages on this same computer) are accepted. Programs that are not browsers are not affected.
+3. **Frames**: no page can show the app inside itself.
+4. **Source PDFs** are found by exact name only.
+5. This is not a login. Anyone who can reach the app on the network can use it, so it must not be published on the internet.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `007-c3-1` | A request with an unknown host name | It is refused; `localhost`, `127.0.0.1`, and names in `ALLOWED_HOSTS` work |
+| `007-c3-2` | An upload or a change sent by another website | It is refused and nothing is stored |
+| `007-c3-3` | The same request from the app's own page | It works |
+| `007-c3-4` | A source PDF asked for as `*.pdf`, `?.pdf`, or `[a-z].pdf` | Not found; its exact name works |
+| `007-c3-5` | Any response | It forbids being shown inside another page |
