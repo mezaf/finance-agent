@@ -1,6 +1,6 @@
 # INT-004: Debt Aggregation, Active Installment Ledger & UVA Loan Monitoring
 
-- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c4`; earlier cycles remain `verified`)
 - **Phase**: Phase 3 — Debt & Net Worth Visibility
 - **Depends On**: `INT-002`
 - **Invariants**: `INV-01`, `INV-04`, `INV-07`, `INV-09`, `INV-10`
@@ -105,3 +105,26 @@ A statement loaded without the network of the card became a second card: its pay
 | `004-c3-3` | Both statements close within 15 days | Two cards |
 | `004-c3-4` | A statement marked as paid | Its unpaid balance is `0` from the payment date, and a later statement adds only its own charges |
 | `004-c3-5` | A house in dollars with a UVA mortgage | Debt summary and Net Worth show the same total debt |
+
+## Cycle 4 — The Same Bill on Every Screen
+
+- **Cycle status**: `in_progress` (decided by the user; implemented; pending independent verification)
+- **Depends On**: `INT-004 c3`, `INT-003 c6`
+- **Invariants**: `INV-03`, `INV-04`, `INV-05`
+- **Owner Roles**: `analytics-specialist`
+
+### Problem
+The Overview treated a statement without its network as another card and warned about a missing statement. Overview and Debt also added up different rows.
+
+### Contract
+1. The Overview recognizes the card of a statement as `c3` does.
+2. Both screens add up every row of the statement that is not a payment or a transfer. A charge kept out of the budget counts, because the bank bills it.
+3. Payment dates and paid marks saved before keep working.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `004-c4-1` | A statement without network and, a month later, a Visa statement | Both are the Visa card, and there is no missing statement warning |
+| `004-c4-2` | The first one is marked as paid | It has no unpaid balance |
+| `004-c4-3` | Both close within 15 days | Two cards |
+| `004-c4-4` | A charge kept out of the budget and a payment row | Both screens count the charge and not the payment |

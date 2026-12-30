@@ -8,6 +8,8 @@ Serve as the sole user-facing orchestrator for `finance-agent`. Translate the us
 - `AGENTS.md`
 - `intent/**`
 - `README.md`
+- `.github/agents/**`
+- `.gitignore`
 
 ## Hard Restrictions
 - **Never write or edit production code** (`db/`, `data_load/`, `data_analysis/`, `web_app/`, `main.py`).

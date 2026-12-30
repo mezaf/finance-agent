@@ -2,20 +2,22 @@
 
 A local-first, free-first personal finance system for Argentina built with **Intent-Driven Development (IDD)** and strict **Segregation of Duties**.
 
-It is designed around five outcomes:
+It is designed around seven outcomes:
 1. **Load Financial Data** — ingest Argentine bank statements (BBVA, Galicia, BNA, Santander), wallets (Cencopay), and the Balanz account statement via PDF upload, local folder, or Google Drive, plus manual income/debt/balance entries. See [where statements are read](#where-statements-are-read).
 2. **Establish a 20/70/10 Budget** — track Needs/Fixed Pays (70%), Savings & Invest (20%), and Leisure & Others (10%) against real monthly income across checking/savings accounts and credit cards.
 3. **Understand Net Worth** — see it in two scopes: **Total** (cash, marketable investments, retirement, and real estate, minus all debt) and **Liquid** (cash and marketable investments, minus debt not linked to a house). The exact definition is in [`intent/domain.md`](intent/domain.md). Values are in native `ARS` / `USD` with an on-the-fly UI FX conversion toggle powered by manual `fx_rates`.
 4. **Understand Debt** — combine credit card balances, active installment plans (`cuotas`), and manually aggregated loans, including **UVA-indexed loan** (`interest + UVA indexation`) monitoring.
-5. **Reduce Money Leakage** — proactively detect UVA drag, active subscriptions, price creep, bank/FX fees, duplicates, uncategorized spend, and *gastos hormiga*, backed by free [local semantic search](#local-search).
+5. **Reduce Money Leakage** — proactively detect UVA drag, active subscriptions, price creep, bank/FX fees, duplicates, uncategorized spend, *gastos hormiga*, and high fund fees, with a reminder of bonds about to mature, backed by free [local semantic search](#local-search).
+6. **Close Each Month** — add up card statements and the house loan, enter the income used to pay them, and confirm what was paid.
+7. **Track Projects** — register what a project costs, from its PDFs, and what is already paid.
 
 ## What the Dashboard Does
 
 | Tab | Use it to |
 |---|---|
 | **Overview** | Close a month by hand: card statements due, house loan, the income you enter, what is paid, base expenses, and project costs. |
-| **Budget** | Follow 20/70/10 against real movements. |
-| **Money Leakage** | Review subscriptions, price creep, fees, and duplicates. |
+| **Budget** | Follow 20/70/10 against real movements. Card purchases count in the month their statement closes. |
+| **Money Leakage** | Review subscriptions, price creep, fees, duplicates, and bonds about to mature. |
 | **Investments** | Track holdings, the house and its mortgage, and retirement plans. |
 | **Debt & Net Worth** | See card balances, installments, loans, and Net Worth over time. |
 | **Projects** | Register what a project costs, from its PDFs, and mark each expense as paid. |

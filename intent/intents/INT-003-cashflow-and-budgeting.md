@@ -1,6 +1,6 @@
 # INT-003: Unified Cash Flow & 20/70/10 Budgeting
 
-- **Status**: `in_progress` (reopened for `c2` to `c9`; `c3` to `c5` are replaced by `c6`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (`c2` and `c6` to `c10` are open; `c6` replaces `c3`, except its clauses 8 and 9, and all of `c4` and `c5`; cycle 1 remains `verified`)
 - **Phase**: Phase 2 — Budget & Cash Flow Control
 - **Depends On**: `INT-001`, `INT-002`
 - **Invariants**: `INV-01`, `INV-02`, `INV-03`, `INV-04`, `INV-09`, `INV-10`
@@ -76,7 +76,7 @@ Broker and fund subscriptions are stored as `expense`, and redemptions as `incom
 
 ## Cycle 3 — One Month at a Glance
 
-- **Cycle status**: `in_progress` (approved by the user; implemented; pending independent verification)
+- **Cycle status**: replaced by `c6`, except clauses 8 (Budget tab) and 9 (rules), which still apply
 - **Depends On**: `INT-001 c4`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`, `INV-08`
 - **Owner Roles**: `db-architect`, `intake-engineer`, `analytics-specialist`, `backend-api-engineer`, `ui-ux-expert`
@@ -111,7 +111,7 @@ The landing page does not answer how much came in and how much was spent. It can
 
 ## Cycle 4 — Pay Cycle
 
-- **Cycle status**: `in_progress` (approved by the user; implemented; pending independent verification)
+- **Cycle status**: replaced by `c6`
 - **Depends On**: `INT-001 c8`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`
 - **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
@@ -142,7 +142,7 @@ The user has the card bills at the start of a month, but the account statements 
 
 ## Cycle 5 — Money by Account and Card
 
-- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Cycle status**: replaced by `c6`
 - **Depends On**: `INT-001 c8`, `INT-003 c4`
 - **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`
 - **Owner Roles**: `analytics-specialist`, `ui-ux-expert`
@@ -268,3 +268,28 @@ The user wants to see what the month costs at its base: mortgage, utilities, sup
 | `003-c9-3` | Only a contribution typed in Investments | It counts, converted at the month's rate |
 | `003-c9-4` | A transfer or an excluded movement in one of the categories | It does not count |
 | `003-c9-5` | A Toyota Plan charge on a card | It has its own line and is in the base total |
+
+---
+
+## Cycle 10 — One Meaning for Savings and for the Month
+
+- **Cycle status**: `in_progress` (decided by the user; implemented; pending independent verification)
+- **Depends On**: `INT-003 c6`, `INT-003 c9`
+- **Invariants**: `INV-01`, `INV-03`, `INV-04`, `INV-05`
+- **Owner Roles**: `intake-engineer`, `analytics-specialist`, `ui-ux-expert`
+
+### Problem
+Retirement and car plans charged to a card counted as savings in 20/70/10 and also as expenses in the savings rate. Overview and Budget count months differently, and nothing said which one to use.
+
+### Contract
+1. `Retirement & Life Insurance` and `Car Plan` are savings. They are not in Net Monthly Expenses, so they do not lower the savings rate.
+2. They stay in **To pay**, because the bank bills them, and in Base Expenses.
+3. The Monthly Expenses chart and a general spending question to the assistant give the same total as Net Monthly Expenses. The assistant says how much it leaves out. Asking for one of these categories gives its amount.
+4. **Overview** decides what has to be paid in a month and what is left. **Budget** shows how money is spent. Each screen says so.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c10-1` | Income `5,000`; supermarket `1,000`, retirement `200`, and car plan `300` on a card | Expenses `1,000`, savings rate `80%`, and `500` in 20% Savings & Invest |
+| `003-c10-2` | The same card bill | **To pay** is `1,500`, and both plans are in Base Expenses |
+| `003-c10-3` | The same month in the chart and the assistant | `1,000` in both |

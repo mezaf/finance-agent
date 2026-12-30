@@ -17,9 +17,9 @@ Design and build a calm, trustworthy, responsive financial dashboard UI (`web_ap
 2. **Information Architecture**: Organize the UI into clear, uncluttered tabs/views:
    - **Overview**: Month closing: income, card statements, house loan, base expenses, and project costs.
    - **Budget**: Dual ARS/USD display + global **FX Conversion Toggle** (showing the active manual FX rate & date), Monthly Cash Flow, 20/70/10 Actual vs. Budget progress bars, Category Sunburst.
-   - **Money Leakage**: Prioritized alerts (UVA loan drag, active subscriptions, price creep, fees/FX taxes, duplicates, *gastos hormiga*) with source PDF links and dismiss/acknowledge actions.
-   - **Debt & Net Worth**: Net Worth timeline with its total/liquid scope toggle, monthly balance check-in form, Active Installment Ledger, manual Loans & UVA monitor, and FX/UVA rate entry panel.
+   - **Money Leakage**: Prioritized alerts (UVA loan drag, active subscriptions, price creep, fees/FX taxes, duplicates, *gastos hormiga*, fund fees, bonds about to mature) with source PDF links and dismiss/acknowledge actions.
    - **Investments**: Holdings by type, the house and its mortgage, and valuation check-ins.
+   - **Debt & Net Worth**: Net Worth timeline with its total/liquid scope toggle, monthly balance check-in form, Active Installment Ledger, manual Loans & UVA monitor, and FX/UVA rate entry panel.
    - **Projects**: Costs of a project, from its PDFs, and whether each was paid.
    - **Transactions & Triage**: Searchable ledger (including semantic search bar), one-click category override for `Other/Uncategorized`, and rule creation.
 3. **Assistant & Upload Ergonomics**: Collapsible right side-panel with drag-and-drop PDF upload + async progress status, persistent multi-turn chat history (sending `history` to `/api/chat` and clearing processed `fileId`), and clickable source PDF citations.

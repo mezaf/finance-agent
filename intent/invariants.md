@@ -46,6 +46,7 @@ These invariants are non-negotiable financial and architectural laws. Every inte
 ### `INV-09` — Free-First, Local-First Execution
 - Keep the entire application as free as possible: local SQLite, local `sqlite-vec` + local embeddings (`all-MiniLM-L6-v2`, or the built-in `local_semantic_hash` without it), manual `fx_rates` & `uva_rates`, and deterministic local analytics/search/chat.
 - The search model is downloaded only when the user asks for it. Vectors of different encoders are never compared.
+- **One exception, by choice**: reading some PDFs (credit card statements, BNA, Santander, Cencopay, and account layouts that the local readers do not recognize) sends the whole file to Google Gemini, and only when the user sets `GEMINI_API_KEY`. Everything else runs on this computer.
 - Zero paid API calls are required for browsing dashboards, running semantic search, detecting money leakage, or chatting over financial data.
 
 ### `INV-10` — Strict Segregation of Duties
