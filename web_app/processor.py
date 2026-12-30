@@ -190,6 +190,26 @@ def get_uploaded_pdf_info(file_id: str) -> dict:
     }
 
 
+def find_source_pdf(name: str) -> Path | None:
+    """Find a stored PDF by its exact name, with or without the upload ID before it."""
+    wanted = Path(name).name
+    if not wanted.lower().endswith(".pdf"):
+        return None
+    with_upload_id = None
+    for root in dict.fromkeys([
+        ROOT_DIR / "local_processed", UPLOAD_FOLDER, ROOT_DIR / "uploaded_pdfs",
+    ]):
+        for path in sorted(root.rglob("*")) if root.is_dir() else ():
+            if not path.is_file():
+                continue
+            if path.name == wanted:
+                return path
+            upload_id, _, original = path.name.partition("_")
+            if original == wanted and _SAFE_FILE_ID_RE.match(upload_id):
+                with_upload_id = with_upload_id or path
+    return with_upload_id
+
+
 def _intake_message(verb: str, filename: str, result: dict) -> str:
     message = f"{verb} {filename}: {result.get('transactions_written', 0)} transactions committed"
     skipped = result.get("transactions_skipped", 0)
