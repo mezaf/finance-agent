@@ -1,6 +1,6 @@
 # INT-007: Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene
 
-- **Status**: `in_progress` (reopened for `c2` to `c4`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c5`; earlier cycles remain `verified`)
 - **Phase**: Phase 4 — UX Polish & Operational Hardening
 - **Depends On**: `INT-001` through `INT-006`
 - **Invariants**: `INV-04`, `INV-05`, `INV-09`, `INV-10`
@@ -129,3 +129,27 @@ The dashboard is always light, which is uncomfortable at night.
 | `007-c4-3` | The page opens at night | It does not flash white |
 | `007-c4-4` | Any text or chart color in dark mode | It meets the contrast above, and no color is left without a dark value |
 | `007-c4-5` | The theme changes with charts on screen | All five charts take the new colors |
+
+---
+
+## Cycle 5 — One List of Categories
+
+- **Cycle status**: `in_progress` (decided by the user; implemented; pending independent verification)
+- **Invariants**: `INV-04`, `INV-09`
+- **Owner Roles**: `intake-engineer`, `analytics-specialist`, `ui-ux-expert`, `qa-verifier`
+
+### Problem
+Four modules kept their own list of categories. Three categories had no color, a target could appear in the wrong group, and the assistant did not recognize three categories without movements.
+
+### Contract
+1. `CATEGORY_TO_MACRO_GROUP` in `data_load/categorize.py` is the only list in Python. The page keeps a copy to start with, and a test checks that it is the same.
+2. Every spending category has its own color, in both themes.
+3. The assistant recognizes every spending category, in Spanish and English, with or without movements. `Salary` and `Transfer` are not spending.
+4. The tests run without the Gemini library installed.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `007-c5-1` | A category is added to the list only | A test fails until the page and the assistant know it |
+| `007-c5-2` | A target for `House Loan` or `Car Plan` without spending | It appears in its own group |
+| `007-c5-3` | "¿Cuánto gasté en hipoteca?" with no movements | The category is recognized |

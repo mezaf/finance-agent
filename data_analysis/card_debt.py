@@ -18,10 +18,10 @@ import sqlite3
 from collections import defaultdict
 from typing import Any
 
-from data_analysis.month_overview import USUAL_DUE_DAYS
 from data_load.transfers import _fold, _network as _bill_network
 from db import db
 
+USUAL_DUE_DAYS = 10  # until the user enters the payment date of a statement
 # Statements of one card close about a month apart; closer than this, they are two cards
 MIN_STATEMENT_GAP_DAYS = 15
 # Monthly closings further apart than this mean that a statement in between is missing
@@ -56,6 +56,14 @@ def _iso(value: object) -> str | None:
         return None
 
 
+def is_billed(row) -> bool:
+    """
+    Whether a card row is part of what the bank bills. A charge kept out of the budget still is,
+    so the Overview and the debt add up the same rows (INT-004 c4).
+    """
+    return row["flow_type"] != "transfer" and row["category"] != "Payment"
+
+
 def _is_payment_credit(row: dict) -> bool:
     return row["amount"] > 0 and (row["flow_type"] == "transfer" or row["category"] == "Payment")
 
@@ -70,8 +78,7 @@ def _load_rows(conn: sqlite3.Connection) -> list[dict]:
                a.name AS account_name,
                UPPER(COALESCE(NULLIF(TRIM(t.currency), ''), 'ARS')) AS currency,
                COALESCE(t.category, '') AS category,
-               COALESCE(t.flow_type, 'expense') AS flow_type,
-               COALESCE(t.excluded_from_budget, 0) AS excluded
+               COALESCE(t.flow_type, 'expense') AS flow_type
         FROM transactions t
         LEFT JOIN accounts a ON a.id = t.account_id
         WHERE t.account_type = 'tdc' OR (t.flow_type = 'transfer' AND t.amount < 0)
@@ -159,11 +166,7 @@ def _build_cards(rows: list[dict], paid_marks: dict[tuple, str]) -> dict[tuple, 
         statement["paid_on"] = statement["paid_on"] or paid_marks.get(bill)
         if row["file_name"]:
             statement["files"].add(row["file_name"])
-        if (
-            not row["excluded"]
-            and row["category"] != "Payment"
-            and row["flow_type"] in ("expense", "refund")
-        ):
+        if is_billed(row):
             statement["charges"][row["currency"]] -= row["amount"]
     return cards
 

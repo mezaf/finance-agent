@@ -58,6 +58,12 @@ Track ongoing investments and long-term wealth across **Stocks/ETFs/CEDEARs**, *
 
 ---
 
+## Cycle 2 — Broker Statement Import
+
+- **Cycle status**: not started. Importing holdings from a broker statement was left out of cycle 1. The Balanz account statement loads its money movements (`INT-001`), not its holdings.
+
+---
+
 ## Cycle 3 — House and Mortgage in One Place
 
 - **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)

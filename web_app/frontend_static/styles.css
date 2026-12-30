@@ -45,6 +45,9 @@
   --chart-navy-active: #26527E;
   --chart-blue: #3D6A94;
   --chart-sky: #7FA6C9;
+  --chart-periwinkle: #5B6FB0;
+  --chart-cyan: #3F8FAE;
+  --chart-ice: #9FB3C8;
   --chart-teal: #3E7C74;
   --chart-teal-active: #2B5B55;
   --chart-green: #2F6B4F;
@@ -107,6 +110,9 @@
   --chart-navy-active: #8FBBE6;
   --chart-blue: #5F86B0;
   --chart-sky: #A9C9E6;
+  --chart-periwinkle: #8F9FE0;
+  --chart-cyan: #5CB3D1;
+  --chart-ice: #C6D3E0;
   --chart-teal: #4FA99D;
   --chart-teal-active: #82D0C5;
   --chart-green: #3F9A6E;
@@ -1890,6 +1896,11 @@ body {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
   gap: 10px;
+}
+
+.budget-hint {
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 
 .budget-empty-note {

@@ -14,12 +14,12 @@ from __future__ import annotations
 import datetime
 from collections import defaultdict
 
+from data_analysis.card_debt import USUAL_DUE_DAYS, card_aliases, is_billed
 from data_load.transfers import _fold, _network
 from db import db
 
 HOUSE_LOAN = "House Loan"
 UNCATEGORIZED = "Other/Uncategorized"
-USUAL_DUE_DAYS = 10  # until the user enters the payment date of a statement
 LOAN_ESTIMATE_MONTHS = 3
 LOAN_PAID = "house_loan_paid"
 # Base expenses: the categories behind each line, besides the house loan (INT-003 c9)
@@ -99,13 +99,17 @@ def shift_month(month: str, count: int) -> str:
 def _load_bills(conn, rates: _Rates) -> list[dict]:
     """One bill per card statement: its purchases, fees, and refunds, without payments."""
     by_file: dict[tuple, list[dict]] = defaultdict(list)
+    aliases = card_aliases(conn)
     for raw in conn.execute(
-        "SELECT * FROM transactions WHERE lower(trim(account_type)) = 'tdc' "
-        "AND flow_type != 'transfer' ORDER BY date, id"
+        "SELECT t.*, COALESCE(t.card_network, a.card_network) AS known_network "
+        "FROM transactions t LEFT JOIN accounts a ON a.id = t.account_id "
+        "WHERE lower(trim(t.account_type)) = 'tdc' ORDER BY t.date, t.id"
     ):
         row = dict(raw)
-        if _day(row["date"]) is None:
+        if _day(row["date"]) is None or not is_billed(row):
             continue
+        card = (row["bank"], row["account_id"] or 0, row["known_network"] or "")
+        row["card"] = _network(_fold(aliases.get(card, card)[2])) or ""
         network = _network(_fold(row["card_network"])) or ""
         by_file[((row["bank"] or "").strip().lower(), network, row["source_file_id"])].append(row)
 
@@ -135,9 +139,10 @@ def _load_bills(conn, rates: _Rates) -> list[dict]:
             categories[(row["category"] or "").strip() or UNCATEGORIZED] += value
         bills.append({
             "id": "|".join(key),
-            "name": _card_name(bank, network),
+            "name": _card_name(bank, rows[0]["card"]),
             "bank": bank,
-            "network": network,
+            "network": network,  # as loaded: identifies what the user saved about this bill
+            "card": rows[0]["card"],
             "close_date": close,
             "due_date": due,
             "due_is_estimate": state["due_date"] is None,
@@ -296,11 +301,11 @@ def get_month_overview(conn, month: str | None = None, history: int = 6) -> dict
             for name, value in bill["categories"].items():
                 categories[name] += value
 
-        cards = {(b["bank"], b["network"]) for b in due}
+        cards = {(b["bank"], b["card"]) for b in due}
         before = shift_month(key, -1)
         absent = sorted({
             b["name"] for b in bills
-            if b["month"] == before and (b["bank"], b["network"]) not in cards
+            if b["month"] == before and (b["bank"], b["card"]) not in cards
         })
         unpaid = [b["name"] for b in to_settle if not b["paid"]]
         notes = {}

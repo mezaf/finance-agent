@@ -5,10 +5,7 @@ Assigns normalized_merchant, category, macro_group, flow_type, and excluded_from
 to every transaction using persisted DB category_rules (INV-08) while preserving
 raw description untouched (INV-05).
 
-Categories → Macro Group mapping (20/70/10 principle):
-  70% Needs/Fixed Pays : Supermarket, Utilities, Insurance, Housing/Rent, Health, Taxes/Fees
-  20% Savings & Invest : Savings, Investment
-  10% Leisure & Others : Leisure, Streaming, Food Delivery, Other/Uncategorized
+CATEGORY_TO_MACRO_GROUP below is the only list of categories (20/70/10 principle).
 
 Fixed Invariants:
   - Food delivery (Rappi, PedidosYa, UberEats) is ALWAYS Food Delivery (10% Leisure & Others).
@@ -53,6 +50,9 @@ CATEGORY_TO_MACRO_GROUP = {
     "Salary": MACRO_GROUP_NONE,
     "Transfer": MACRO_GROUP_NONE,
 }
+
+# Savings even when charged to a card: they are not part of the month's expenses (INT-003 c10)
+SAVINGS_PLAN_CATEGORIES = ("Retirement & Life Insurance", "Car Plan")
 
 # Categories that say what kind of movement a row is (INT-001 c5)
 CATEGORY_FLOW_TYPES = {"Salary": "income", "Transfer": "transfer"}

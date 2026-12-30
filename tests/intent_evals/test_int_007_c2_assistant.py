@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest import mock
 
 from data_analysis.analysis import (
-    DEFAULT_CATEGORY_MACRO_MAP,
     answer_chat_query,
     get_budget_status,
     get_cash_flow_summary,
@@ -20,6 +19,7 @@ from data_analysis.analysis import (
     get_net_worth,
 )
 from data_analysis.assistant import _parse
+from data_load.categorize import CATEGORY_TO_MACRO_GROUP
 from db import db
 
 AMOUNT = re.compile(r"\d[\d,]*\.\d{2}")
@@ -30,7 +30,7 @@ def _txn(date, description, amount, category, account_type="tdc", currency="ARS"
         "account_type": account_type, "card_network": "visa" if account_type == "tdc" else None,
         "close_date": f"{date[:8]}28", "date": date, "description": description, "amount": float(amount),
         "currency": currency, "installment": None, "category": category,
-        "macro_group": DEFAULT_CATEGORY_MACRO_MAP.get(category, "70% Needs/Fixed Pays"),
+        "macro_group": CATEGORY_TO_MACRO_GROUP.get(category, "70% Needs/Fixed Pays"),
         "flow_type": flow or ("expense" if amount < 0 else "refund"),
         "excluded_from_budget": False, "embedding": [0.1] * 384,
     }
@@ -45,7 +45,7 @@ class _Case(unittest.TestCase):
         for patcher in (
             mock.patch.object(db, "DB_PATH", self.db_path),
             mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
-            mock.patch("google.genai.Client", side_effect=AssertionError("Gemini was called")),
+            mock.patch("data_load.extractor.genai", mock.Mock(**{"Client.side_effect": AssertionError("Gemini was called")})),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -205,8 +205,10 @@ class TestAllTopics(_Case):
             "Supermarket": "supermercado", "Utilities": "servicios", "Insurance": "seguros",
             "Housing/Rent": "alquiler", "Health": "salud", "Taxes/Fees": "impuestos", "Leisure": "ocio",
             "Streaming": "streaming", "Food Delivery": "delivery", "Other/Uncategorized": "sin categoría",
+            "House Loan": "hipoteca", "Retirement & Life Insurance": "seguro de vida",
+            "Car Plan": "plan de ahorro",
         }
-        for category in DEFAULT_CATEGORY_MACRO_MAP:
+        for category in set(CATEGORY_TO_MACRO_GROUP) - {"Salary", "Transfer"}:  # not spending
             for name in {category, spanish.get(category, category)}:
                 parsed = _parse(f"How much on {name}", {})
                 self.assertEqual(parsed.unknown, [], name)

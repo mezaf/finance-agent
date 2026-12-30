@@ -35,6 +35,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from data_analysis.card_debt import card_aliases, get_card_balances, load_card_history
+from data_load.categorize import CATEGORY_TO_MACRO_GROUP, SAVINGS_PLAN_CATEGORIES
 from data_load.embeddings import (
     encode_text,
     encode_transaction,
@@ -67,20 +68,10 @@ CANONICAL_MACRO_GROUPS: tuple[tuple[str, float], ...] = (
     ("20% Savings & Invest", 20.0),
     ("10% Leisure & Others", 10.0),
 )
-DEFAULT_CATEGORY_MACRO_MAP: dict[str, str] = {
-    "Supermarket": "70% Needs/Fixed Pays",
-    "Utilities": "70% Needs/Fixed Pays",
-    "Insurance": "70% Needs/Fixed Pays",
-    "Housing/Rent": "70% Needs/Fixed Pays",
-    "Health": "70% Needs/Fixed Pays",
-    "Taxes/Fees": "70% Needs/Fixed Pays",
-    "Savings": "20% Savings & Invest",
-    "Investment": "20% Savings & Invest",
-    "Leisure": "10% Leisure & Others",
-    "Streaming": "10% Leisure & Others",
-    "Food Delivery": "10% Leisure & Others",
-    "Other/Uncategorized": "10% Leisure & Others",
-}
+# Spending without the savings plans charged to a card (INT-003 c10)
+NOT_A_SAVINGS_PLAN = "COALESCE(category, '') NOT IN ({})".format(
+    ", ".join(f"'{name}'" for name in SAVINGS_PLAN_CATEGORIES)
+)
 _ISO_MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 
 
@@ -282,6 +273,8 @@ def get_monthly_expenses(
     if macro_group:
         query += " AND macro_group = ?"
         params.append(macro_group)
+    else:
+        query += f" AND {NOT_A_SAVINGS_PLAN}"  # same total as get_cash_flow_summary
 
     query += " GROUP BY month_key, currency ORDER BY month_key ASC, currency ASC"
 
@@ -768,7 +761,8 @@ def get_cash_flow_summary(
     """
     Aggregate unified monthly cash flow across all accounts (bank accounts, wallets,
     credit cards, and manual entries), strictly excluding internal transfers (INV-03)
-    and netting refunds against expenses (INV-02).
+    and netting refunds against expenses (INV-02). Savings plans charged to a card are
+    savings, not expenses (INT-003 c10).
     """
     clean_month = _validate_month_filter(month)
     fx_ctx = resolve_fx_context(conn, convert_to=convert_to)
@@ -793,6 +787,7 @@ def get_cash_flow_summary(
                            CASE
                                WHEN COALESCE(flow_type, 'expense') IN ('expense', 'refund')
                                     AND COALESCE(category, '') != 'Payment'
+                                    AND {NOT_A_SAVINGS_PLAN}
                                THEN amount
                                ELSE 0.0
                            END
@@ -1193,7 +1188,7 @@ def get_budget_status(
             cat_macro = (
                 cat_macro_any[cat][1]
                 if cat in cat_macro_any
-                else DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+                else CATEGORY_TO_MACRO_GROUP.get(cat, "10% Leisure & Others")
             )
             remaining = round(target_val - actual_val, 2) if target_val is not None else None
             pct_used = (
@@ -1289,7 +1284,7 @@ def get_budget_status(
             elif cat in cat_macro_any:
                 cat_macro = cat_macro_any[cat][1]
             else:
-                cat_macro = DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+                cat_macro = CATEGORY_TO_MACRO_GROUP.get(cat, "10% Leisure & Others")
 
             remaining = round(target_val - actual_val, 2) if target_val is not None else None
             pct_used = (
@@ -3838,7 +3833,7 @@ def suggest_category_for_transaction(
     for sim, meta in labeled_neighbors:
         cat = str(meta["category"])
         macro = str(
-            meta.get("macro_group") or DEFAULT_CATEGORY_MACRO_MAP.get(cat, "10% Leisure & Others")
+            meta.get("macro_group") or CATEGORY_TO_MACRO_GROUP.get(cat, "10% Leisure & Others")
         )
         merchant = str(meta.get("normalized_merchant") or "").strip()
         weight = sim * sim

@@ -43,18 +43,19 @@ This glossary is the single authoritative definition for financial concepts acro
 
 | Macro Group | Target Share | Default Categories |
 |---|---|---|
-| **70% Needs/Fixed Pays** | 70% of Net Income | `Supermarket`, `Utilities`, `Insurance`, `Housing/Rent`, `Health`, `Taxes/Fees` |
-| **20% Savings & Invest** | 20% of Net Income | `Savings`, `Investment` |
+| **70% Needs/Fixed Pays** | 70% of Net Income | `Supermarket`, `Utilities`, `Insurance`, `Housing/Rent`, `House Loan`, `Health`, `Taxes/Fees` |
+| **20% Savings & Invest** | 20% of Net Income | `Savings`, `Investment`, `Retirement & Life Insurance`, `Car Plan` |
 | **10% Leisure & Others** | 10% of Net Income | `Leisure`, `Streaming`, `Food Delivery`, `Other/Uncategorized` |
 
 Two categories are outside the budget: `Transfer` always has `flow_type = 'transfer'`, and `Salary` is `income`.
 
-`House Loan` is a need. `Retirement & Life Insurance` and `Car Plan` are savings, even when charged to a credit card.
+`Retirement & Life Insurance` and `Car Plan` are savings, even when charged to a credit card. They count in the 20% group and are not part of Monthly Net Expenses (`INT-003 c10`). This table and `CATEGORY_TO_MACRO_GROUP` in `data_load/categorize.py` list the same categories.
 
 - **Fixed Rule**: Food delivery (`Rappi`, `PedidosYa`, `UberEats`, etc.) is **always** `Food Delivery` (`10% Leisure & Others`).
 - **Budget Target**: Monthly limit per Macro Group and/or Category, measured against monthly Net Income (bank inflows + manual income entries).
 - **Savings & Invest Credit**: `flow_type = 'investment_move'` contributions net of redemptions (monthly floor of `0`) and standalone unlinked `investment_events` (`event_type = 'contribution'`, `linked_transaction_id IS NULL`) credit **`20% Savings & Invest`** without inflating consumption expenses (`Net Monthly Expenses`). Linked events never double-count.
 - **Savings Rate**: `(Monthly Net Income − Monthly Net Expenses) / Monthly Net Income`.
+- **Budget or Overview**: Budget shows how money is spent; card purchases count in their statement closing month. The Overview (section 7) decides what has to be paid in a month and what is left. Their months are not meant to match.
 
 ---
 
@@ -78,7 +79,7 @@ Two categories are outside the budget: `Transfer` always has `flow_type = 'trans
 
 | Concept | Definition |
 |---|---|
-| **Money Leakage** | Avoidable, unintended, or silently growing drains on wealth: (1) UVA loan indexation + interest drag, (2) forgotten active recurring subscriptions, (3) recurring price creep, (4) duplicate charges within 48h, (5) bank/card maintenance fees, financing interest, and USD-on-ARS FX tax perceptions, (6) `Other/Uncategorized` blind spots, and (7) high-frequency small discretionary spend (*gastos hormiga*) ranked by annualized cost. |
+| **Money Leakage** | Avoidable, unintended, or silently growing drains on wealth: (1) UVA loan indexation + interest drag, (2) forgotten active recurring subscriptions, (3) recurring price creep, (4) duplicate charges within 48h, (5) bank/card maintenance fees, financing interest, and USD-on-ARS FX tax perceptions, (6) `Other/Uncategorized` blind spots, (7) high-frequency small discretionary spend (*gastos hormiga*) ranked by annualized cost, and (8) funds with an annual fee above `1.25%`. The same screen also shows (9) bonds that mature within 60 days, a reminder with no cost. |
 | **Embedding Encoder** | What turns a text into a 384-number vector, always on the user's computer. **Primary**: `all-MiniLM-L6-v2`, used when a copy is already on the computer. **Fallback**: `local_semantic_hash`, deterministic word lists built into the app. Vectors of different encoders have the same size but cannot be compared. |
 | **Vector Record** | The encoder and text each stored vector comes from (`transaction_vector_state`). A vector is rebuilt when its encoder is not the one in use or its movement's text changed (`INT-006 c2`). |
 | **Semantic Vector Document** | A vector made by the encoder in use and stored in `transaction_vectors` (`sqlite-vec`), constructed from normalized merchant, raw description, category, macro group, and user notes — excluding raw numeric amounts and dates so similarity reflects meaning rather than magnitudes. |
@@ -89,7 +90,7 @@ Two categories are outside the budget: `Transfer` always has `flow_type = 'trans
 
 | Concept | Definition |
 |---|---|
-| **To Pay** | The card statements whose **payment date** is in the month, with their full amount, and the house loan. The payment date is estimated as 10 days after closing until the user enters it. |
+| **To Pay** | The card statements whose **payment date** is in the month, with their full amount, and the house loan. The full amount is every row that is not a payment or a transfer, also those kept out of the budget (`INT-004 c4`). The payment date is estimated as 10 days after closing until the user enters it. |
 | **Paid Mark** | The user's own confirmation that a card statement or the house loan was paid. Bank movements never set it. |
 | **Month Income** | Income the user enters by hand for a month, in pesos: `salary`, `bonus`, `bond_coupon`, `dividend`, or `reimbursement`. |
 | **Reimbursement** | Money returned by someone the user paid for. It counts as month income, because the full card statement is in the total to pay (`INT-003 c8`). |
