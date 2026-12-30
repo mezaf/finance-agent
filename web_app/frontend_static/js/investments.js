@@ -9,11 +9,11 @@ const INVESTMENT_VEHICLE_LABELS = {
 };
 
 const INVESTMENT_VEHICLE_COLORS = {
-  stock: '#1B3A5C',
-  bond: '#3E7C74',
-  fund_deposit: '#6FA985',
-  retirement: '#2F6B4F',
-  real_estate: '#C58B2E'
+  stock: 'var(--chart-navy)',
+  bond: 'var(--chart-teal)',
+  fund_deposit: 'var(--chart-sage)',
+  retirement: 'var(--chart-green)',
+  real_estate: 'var(--chart-amber)'
 };
 
 const INVESTMENT_LIQUIDITY_LABELS = {
@@ -315,15 +315,15 @@ function renderInvestmentsAllocation() {
     barEl.innerHTML = activeVehicles.map(v => {
       const val = extractSummaryScalarForBar(byVehicle[v], singleCurr);
       const widthPct = (val / denom) * 100;
-      const color = INVESTMENT_VEHICLE_COLORS[v] || '#8C8378';
+      const color = INVESTMENT_VEHICLE_COLORS[v] || 'var(--chart-stone)';
       return `<div style="width: ${widthPct.toFixed(2)}%; background-color: ${color};" title="${escapeHtml(formatVehicleLabel(v))}: ${widthPct.toFixed(1)}%"></div>`;
     }).join('');
   } else {
-    barEl.innerHTML = '<div style="width: 100%; background-color: #E2E5E9;" title="Switch currency toggle to USD or ARS for unified allocation shares"></div>';
+    barEl.innerHTML = '<div style="width: 100%; background-color: var(--color-track);" title="Switch currency toggle to USD or ARS for unified allocation shares"></div>';
   }
 
   rowsEl.innerHTML = activeVehicles.map(v => {
-    const color = INVESTMENT_VEHICLE_COLORS[v] || '#8C8378';
+    const color = INVESTMENT_VEHICLE_COLORS[v] || 'var(--chart-stone)';
     const displayVal = formatCurrencySummaryInline(byVehicle[v], 'USD 0.00');
     let shareBadge = '';
     if (canComputeExactShares && denom > 0) {
@@ -356,11 +356,11 @@ function renderInvestmentsAllocation() {
       const offPct = jurTot > 0 ? Math.round((offNum / jurTot) * 100) : 0;
       const onPct = jurTot > 0 ? (100 - offPct) : 0;
       jurBarEl.innerHTML = `
-        <div style="width: ${offPct}%; background-color: #1B3A5C;" title="Offshore ${offPct}%"></div>
-        <div style="width: ${onPct}%; background-color: #3E7C74;" title="Onshore ${onPct}%"></div>`;
+        <div style="width: ${offPct}%; background-color: var(--chart-navy);" title="Offshore ${offPct}%"></div>
+        <div style="width: ${onPct}%; background-color: var(--chart-teal);" title="Onshore ${onPct}%"></div>`;
       jurLabelEl.textContent = `Offshore ${offPct}% · Onshore ${onPct}%`;
     } else {
-      jurBarEl.innerHTML = '<div style="width: 100%; background-color: #E2E5E9;"></div>';
+      jurBarEl.innerHTML = '<div style="width: 100%; background-color: var(--color-track);"></div>';
       jurLabelEl.textContent = `Offshore: ${offInline} · Onshore: ${onInline}`;
     }
   }
@@ -666,8 +666,8 @@ function renderRealEstateCards(properties) {
             <span style="color: var(--color-danger); font-weight: 600;">LTV: ${ltvPct.toFixed(1)}%</span>
           </div>
           <div class="inv-stacked-bar">
-            <div style="width: ${eqPct}%; background-color: #3E7C74;"></div>
-            <div style="width: ${ltvPct}%; background-color: #B54B3F;"></div>
+            <div style="width: ${eqPct}%; background-color: var(--chart-teal);"></div>
+            <div style="width: ${ltvPct}%; background-color: var(--color-danger);"></div>
           </div>
         </div>`
       : '';

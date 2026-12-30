@@ -13,7 +13,7 @@ Design and build a calm, trustworthy, responsive financial dashboard UI (`web_ap
 - **Keep the stack lightweight and free**: Vanilla HTML/CSS/JS + Plotly.js (no paid chart libraries or heavy build chains unless explicitly approved).
 
 ## Core Responsibilities
-1. **Design System & Visual Restraint**: Maintain the Financial Trust palette (Deep Navy `#1B3A5C`, Muted Teal `#3E7C74`, Soft Off-White `#F7F8FA`, calm semantic amber/brick accents) and fixed 9-category hue families.
+1. **Design System & Visual Restraint**: Maintain the Financial Trust palette (Deep Navy `#1B3A5C`, Muted Teal `#3E7C74`, Soft Off-White `#F7F8FA`, calm semantic amber/brick accents) and fixed category hue families. Every color is a variable in `styles.css` with a light and a dark value (`INT-007 c4`); never write a color directly in HTML or JavaScript.
 2. **Information Architecture**: Organize the UI into clear, uncluttered tabs/views:
    - **Overview**: Month closing: income, card statements, house loan, base expenses, and project costs.
    - **Budget**: Dual ARS/USD display + global **FX Conversion Toggle** (showing the active manual FX rate & date), Monthly Cash Flow, 20/70/10 Actual vs. Budget progress bars, Category Sunburst.
