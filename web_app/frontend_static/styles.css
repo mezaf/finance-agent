@@ -309,10 +309,7 @@ body {
   margin-right: var(--tab-width);
 }
 
-.app-container.panel-expanded .chart-area,
-.app-container.panel-expanded .triage-area,
-.app-container.panel-expanded .debt-area,
-.app-container.panel-expanded .leakage-area {
+.app-container.panel-expanded > main {
   margin-right: var(--panel-width);
 }
 
@@ -2730,10 +2727,7 @@ body {
     flex-wrap: wrap;
   }
 
-  .app-container.panel-expanded .chart-area,
-  .app-container.panel-expanded .triage-area,
-  .app-container.panel-expanded .debt-area,
-  .app-container.panel-expanded .leakage-area {
+  .app-container.panel-expanded > main {
     margin-right: var(--tab-width);
   }
 
@@ -2955,7 +2949,7 @@ body {
 @media (max-width: 640px) { .inv-checkin-row { grid-template-columns: 1fr; } }
 
 /* Month at a glance (INT-003 c3) */
-.home-view { display: flex; flex-direction: column; gap: 16px; flex: 1; min-width: 0; padding: 18px 20px 28px; margin-right: var(--tab-width); height: 100%; overflow-y: auto; }
+.home-view { display: flex; flex-direction: column; gap: 16px; flex: 1; min-width: 0; padding: 18px 20px 28px; margin-right: var(--tab-width); transition: margin-right var(--transition-speed) ease; height: 100%; overflow-y: auto; }
 .home-view > * { flex-shrink: 0; width: 100%; max-width: 1200px; margin-inline: auto; }
 .home-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--border-radius-lg); padding: 20px 22px; }
 .home-top, .home-line { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
