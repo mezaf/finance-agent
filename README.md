@@ -103,6 +103,8 @@ The app has no login: **do not publish it on the internet**. It answers only on 
 ALLOWED_HOSTS=my-computer.example.net
 ```
 
+The **Auto / ☀ / ☾** control at the top sets the colors. Auto is dark from 19:00 to 07:00.
+
 ### 3. Batch CLI Statement Intake
 Place statement PDFs in `local_input/` and run:
 ```bash

@@ -1,6 +1,6 @@
 # INT-007: Modular Dashboard UX, Multi-Turn Chat & Workspace Hygiene
 
-- **Status**: `in_progress` (reopened for `c2` and `c3`; earlier cycles remain `verified`)
+- **Status**: `in_progress` (reopened for `c2` to `c4`; earlier cycles remain `verified`)
 - **Phase**: Phase 4 — UX Polish & Operational Hardening
 - **Depends On**: `INT-001` through `INT-006`
 - **Invariants**: `INV-04`, `INV-05`, `INV-09`, `INV-10`
@@ -102,3 +102,30 @@ While the app runs, any website open in the same browser could send it requests,
 | `007-c3-3` | The same request from the app's own page | It works |
 | `007-c3-4` | A source PDF asked for as `*.pdf`, `?.pdf`, or `[a-z].pdf` | Not found; its exact name works |
 | `007-c3-5` | Any response | It forbids being shown inside another page |
+
+---
+
+## Cycle 4 — Dark Mode at Night
+
+- **Cycle status**: `in_progress` (requested by the user; implemented; pending independent verification)
+- **Invariants**: `INV-09`
+- **Owner Roles**: `ui-ux-expert`
+
+### Problem
+The dashboard is always light, which is uncomfortable at night.
+
+### Contract
+1. **Auto** (default): dark from 19:00 to 07:00 by the computer's clock, light the rest of the day. A page left open changes by itself.
+2. **Light** and **Dark** ignore the hour. The choice is kept in the browser.
+3. The theme is set before the page is painted, and changing it does not reload data or clear a form.
+4. Every color comes from the palette in `styles.css`, which has a light and a dark value for each. In dark mode, text has a contrast of at least 4.5 and chart colors of at least 3.
+5. A category keeps its hue family in both themes, and charts are redrawn when the theme changes.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `007-c4-1` | Auto at 18:59, 19:00, 06:59, and 07:00 | Light, dark, dark, light |
+| `007-c4-2` | Dark chosen at noon, or Light chosen at 23:00 | The choice is respected, also after reloading |
+| `007-c4-3` | The page opens at night | It does not flash white |
+| `007-c4-4` | Any text or chart color in dark mode | It meets the contrast above, and no color is left without a dark value |
+| `007-c4-5` | The theme changes with charts on screen | All five charts take the new colors |
