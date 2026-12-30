@@ -4,10 +4,12 @@ import re
 import sys
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
+from werkzeug.exceptions import SecurityError
 
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
@@ -84,6 +86,7 @@ if __package__:
         get_statements,
         get_transactions,
         get_uploaded_pdf_info,
+        find_source_pdf,
         get_uva_rates,
         init_db,
         is_uploaded_pdf_pending,
@@ -176,6 +179,7 @@ else:
         get_statements,
         get_transactions,
         get_uploaded_pdf_info,
+        find_source_pdf,
         get_uva_rates,
         init_db,
         is_uploaded_pdf_pending,
@@ -227,7 +231,20 @@ CORS(app, resources={r"/api/*": {"origins": _cors_origins}})
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_MB", "50")) * 1024 * 1024
 
+# Names the app answers to. Without this, a website can point its own name at this computer
+# and read the app as if it were that website (DNS rebinding).
+app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost"] + [
+    host.strip()
+    for host in f"{os.environ.get('FLASK_HOST', '')},{os.environ.get('ALLOWED_HOSTS', '')}".split(",")
+    if host.strip() and host.strip() not in ("0.0.0.0", "::")
+]
+
 init_db()
+
+
+@app.errorhandler(SecurityError)
+def untrusted_host(_error):
+    return jsonify({"error": "Unknown host name. Add it to ALLOWED_HOSTS to use it."}), 400
 
 
 @app.errorhandler(413)
@@ -239,6 +256,42 @@ def _parse_query_bool(raw: str | None) -> bool:
     if raw is None:
         return False
     return raw.strip().lower() in ("1", "true", "yes")
+
+
+def _is_known_origin(origin: str) -> bool:
+    if urlsplit(origin).netloc.lower() == request.host.lower():
+        return True
+    if isinstance(_cors_origins, re.Pattern):
+        return _cors_origins.fullmatch(origin) is not None
+    return origin in _cors_origins
+
+
+@app.before_request
+def refuse_other_websites():
+    """
+    CORS only stops other websites from reading answers: their requests still arrive.
+    Browsers say where a request comes from, so refuse those that come from elsewhere.
+    """
+    if not request.path.startswith("/api/"):
+        return None
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        known = _is_known_origin(origin)
+    else:
+        known = request.headers.get("Sec-Fetch-Site") != "cross-site"
+    if known:
+        return None
+    logger.warning(f"Refused {request.method} {request.path} from another website")
+    return jsonify({"error": "Requests from other websites are not allowed."}), 403
+
+
+@app.after_request
+def protect_page(response):
+    """Another website cannot show the app inside its own page to capture clicks."""
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @app.before_request
@@ -1572,29 +1625,11 @@ def source_pdf():
     if not requested:
         return jsonify({"error": "Source filename is required."}), 400
 
-    safe_name = Path(requested).name
-    roots = list(
-        dict.fromkeys([
-            ROOT_DIR / "local_processed",
-            UPLOAD_FOLDER,
-            PROCESSED_FOLDER,
-            ROOT_DIR / "uploaded_pdfs",
-            ROOT_DIR / "uploaded_pdfs" / "processed",
-        ])
-    )
-    matches = []
-    for root in roots:
-        if root.is_file():
-            matches.append(root)
-        elif root.is_dir():
-            matches.extend(path for path in root.rglob(safe_name) if path.is_file())
-            matches.extend(path for path in root.rglob(f"*_{safe_name}") if path.is_file())
-
-    unique_matches = list(dict.fromkeys(matches))
-    if not unique_matches:
+    path = find_source_pdf(requested)
+    if path is None:
         return jsonify({"error": "Source PDF not found."}), 404
 
-    return send_file(unique_matches[0], mimetype="application/pdf", as_attachment=False, download_name=safe_name)
+    return send_file(path, mimetype="application/pdf", as_attachment=False, download_name=Path(requested).name)
 
 
 @app.route("/", defaults={"path": ""})

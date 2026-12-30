@@ -97,6 +97,12 @@ DATA_SOURCE=local
 python web_app/app.py
 ```
 
+The app has no login: **do not publish it on the internet**. It answers only on this computer, and refuses requests from other websites. To open it by another name, for example over a private network, list the name in `.env`:
+
+```env
+ALLOWED_HOSTS=my-computer.example.net
+```
+
 ### 3. Batch CLI Statement Intake
 Place statement PDFs in `local_input/` and run:
 ```bash
