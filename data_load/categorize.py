@@ -480,6 +480,26 @@ def _classify_broker_cash(description: str, amount: float | None) -> tuple[str, 
     return "Investment", MACRO_GROUP_SAVINGS, "investment_move"
 
 
+_CARD_PAYMENT_TEXT_RE = re.compile(r"\b(?:su\s+pago|pago|acreditacion)\b", re.IGNORECASE)
+
+
+def is_card_payment_credit(
+    description: str | None, normalized_merchant: str, *, amount: float | None, account_type: str | None
+) -> bool:
+    """
+    A card's own credit that pays the card ("SU PAGO"). It repays spending already listed on
+    the card, so it is never a budget item, refund or Triage item (INT-004 c2).
+    """
+    raw_desc = description or ""
+    return (
+        (account_type or "").strip().lower() == "tdc"
+        and amount is not None
+        and float(amount) > 0
+        and bool(_CARD_PAYMENT_TEXT_RE.search(raw_desc))
+        and not _is_refund_text(raw_desc, normalized_merchant)
+    )
+
+
 def categorize_single_transaction(
     description: str,
     *,
@@ -562,6 +582,17 @@ def categorize_single_transaction(
             account_type=acct_norm,
         )
     )
+
+    if is_card_payment_credit(
+        raw_desc, norm_merchant, amount=amount, account_type=acct_norm
+    ):
+        return {
+            "category": "Payment",
+            "macro_group": MACRO_GROUP_NONE,
+            "flow_type": "transfer",
+            "excluded_from_budget": True,
+            "normalized_merchant": norm_merchant,
+        }
 
     if is_transfer:
         flow_type = "transfer"

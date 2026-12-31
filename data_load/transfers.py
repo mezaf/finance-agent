@@ -20,6 +20,7 @@ from data_load.categorize import (
     BANK_INCOME_ACCOUNT_TYPES,
     _is_bank_card_payment_debit,
     _is_refund_text,
+    is_card_payment_credit,
 )
 from db import db
 
@@ -267,13 +268,59 @@ def _resolve_pairs(debits: list[_Movement], credits: list[_Movement], is_edge) -
             nodes[node_id].possible = True
 
 
+def _mark_card_payment_credits(conn: sqlite3.Connection) -> None:
+    """Card payments already stored before this rule become neutral (INT-004 c2)."""
+    rows = conn.execute(
+        """
+        SELECT id, description, normalized_merchant, amount, account_type, category,
+               flow_type, excluded_from_budget
+        FROM transactions
+        WHERE account_type = 'tdc' AND amount > 0 AND COALESCE(manual_override, 0) = 0
+        """
+    ).fetchall()
+    for r in rows:
+        if not is_card_payment_credit(
+            r["description"],
+            r["normalized_merchant"] or "",
+            amount=r["amount"],
+            account_type=r["account_type"],
+        ):
+            continue
+        if (r["category"], r["flow_type"], r["excluded_from_budget"]) == ("Payment", "transfer", 1):
+            continue
+        conn.execute(
+            """
+            UPDATE transactions
+            SET category = 'Payment', macro_group = 'Outside Budget',
+                flow_type = 'transfer', excluded_from_budget = 1
+            WHERE id = ?
+            """,
+            (r["id"],),
+        )
+
+
 def reconcile_transfers(conn: sqlite3.Connection) -> dict:
     """
-    Recompute own transfers and same-bank card payments over all stored movements.
-
-    Joins the caller's transaction when there is one. Returns counts of linked pairs,
-    movements flagged for Triage, and rows changed.
+    Recompute own transfers, same-bank card payments and card payment credits over all
+    stored movements, in one transaction. Returns counts of linked pairs, movements
+    flagged for Triage, and rows changed.
     """
+    already_in_tx = conn.in_transaction
+    if not already_in_tx:
+        conn.execute("BEGIN TRANSACTION")
+    try:
+        _mark_card_payment_credits(conn)
+        result = _reconcile_stored_movements(conn)
+        if not already_in_tx:
+            conn.commit()
+    except Exception:
+        if not already_in_tx:
+            conn.rollback()
+        raise
+    return result
+
+
+def _reconcile_stored_movements(conn: sqlite3.Connection) -> dict:
     identities = db.list_owner_identities(conn)
     rows = conn.execute("SELECT * FROM transactions ORDER BY id").fetchall()
     movements = [_Movement(row, identities) for row in rows if _has_iso_date(row)]
@@ -302,33 +349,23 @@ def reconcile_transfers(conn: sqlite3.Connection) -> dict:
         [m for m in own if m.amount < 0], [m for m in own if m.amount > 0], _own_transfer_edge
     )
 
-    already_in_tx = conn.in_transaction
-    if not already_in_tx:
-        conn.execute("BEGIN TRANSACTION")
     changed = 0
-    try:
-        for m in movements:
-            is_transfer = m.known or m.pair_id is not None
-            flow = "transfer" if is_transfer and not m.manual else m.base_flow
-            state = {
-                "flow_type": flow,
-                "pre_transfer_flow_type": m.base_flow if flow != m.base_flow else None,
-                "transfer_pair_id": m.pair_id,
-                "transfer_candidate": m.possible and not is_transfer and not m.manual,
-            }
-            if all(
-                m.row[key] == (int(value) if isinstance(value, bool) else value)
-                for key, value in state.items()
-            ):
-                continue
-            db.update_transfer_state(conn, m.id, **state)
-            changed += 1
-        if not already_in_tx:
-            conn.commit()
-    except Exception:
-        if not already_in_tx:
-            conn.rollback()
-        raise
+    for m in movements:
+        is_transfer = m.known or m.pair_id is not None
+        flow = "transfer" if is_transfer and not m.manual else m.base_flow
+        state = {
+            "flow_type": flow,
+            "pre_transfer_flow_type": m.base_flow if flow != m.base_flow else None,
+            "transfer_pair_id": m.pair_id,
+            "transfer_candidate": m.possible and not is_transfer and not m.manual,
+        }
+        if all(
+            m.row[key] == (int(value) if isinstance(value, bool) else value)
+            for key, value in state.items()
+        ):
+            continue
+        db.update_transfer_state(conn, m.id, **state)
+        changed += 1
 
     return {
         "pairs": sum(m.pair_id is not None for m in movements) // 2,

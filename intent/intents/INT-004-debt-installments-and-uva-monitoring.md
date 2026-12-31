@@ -128,3 +128,29 @@ The Overview treated a statement without its network as another card and warned 
 | `004-c4-2` | The first one is marked as paid | It has no unpaid balance |
 | `004-c4-3` | Both close within 15 days | Two cards |
 | `004-c4-4` | A charge kept out of the budget and a payment row | Both screens count the charge and not the payment |
+
+---
+
+## Cycle 5 — Card Payment Credits Are Neutral
+
+- **Cycle status**: `in_progress` (decided by the user; implemented; pending independent verification)
+- **Depends On**: `INT-004 c2`, `INT-001 c4`
+- **Invariants**: `INV-02`, `INV-03`
+- **Owner Roles**: `intake-engineer`, `analytics-specialist`
+
+### Problem
+A card's own payment credit ("SU PAGO") counted as a refund. That reduced the card's spending, and it reached Triage when the bank debit was not paired.
+
+### Contract
+1. A positive card credit whose text reads as a payment (`SU PAGO`, `PAGO`, `ACREDITACION`) is category `Payment`, flow `transfer`, excluded from the budget, whether or not a bank debit is paired.
+2. It never appears in Triage.
+3. Payments already stored are corrected when transfers are reconciled.
+4. A refund credit is unchanged.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `004-c5-1` | Card charges `1,000` and `SU PAGO 400` with no bank debit loaded | Spending is `1,000`; the payment is neutral and not in Triage |
+| `004-c5-2` | A payment already stored as a refund | After reconciliation it is `Payment`, `transfer`, excluded |
+| `004-c5-3` | `DEVOLUCION COMPRA` on a card | Still a refund |
+

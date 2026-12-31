@@ -61,6 +61,39 @@ class OneMeaningTest(month_close.TestMonthClose):
         reply = self.query(answer_question, "¿Cuánto gasté en seguro de vida en octubre 2026?")["reply"]
         self.assertIn("ARS 200.00", reply)
 
+    # INT-004 c5: a card's own payment credit is a neutral payment, never a refund or Triage item
+    def test_int_004_c5_1_payment_credit_is_neutral_with_or_without_the_bank_debit(self):
+        from data_load.categorize import categorize_single_transaction
+        paid = categorize_single_transaction("SU PAGO", amount=117519.40, account_type="tdc")
+        self.assertEqual((paid["category"], paid["flow_type"], paid["excluded_from_budget"]),
+                         ("Payment", "transfer", True))
+        usd = categorize_single_transaction("SU PAGO EN USD", amount=19.99, account_type="tdc")
+        self.assertEqual(usd["category"], "Payment")
+        refund = categorize_single_transaction("DEVOLUCION COMPRA", amount=500, account_type="tdc")
+        self.assertEqual(refund["flow_type"], "refund")
+
+        self.card("visa", [("2026-10-05", "COTO", -1000), ("2026-10-20", "SU PAGO", 400)])
+        flow = self.query(analysis.get_cash_flow_summary, month="2026-10")["totals"]["by_currency"]["ARS"]
+        self.assertEqual(flow["expenses"], 1000.0)  # the payment does not reduce spending
+        with db.fresh_connection() as conn:
+            triage = conn.execute(
+                "SELECT COUNT(*) FROM transactions WHERE category = 'Other/Uncategorized' "
+                "AND description = 'SU PAGO'"
+            ).fetchone()[0]
+        self.assertEqual(triage, 0)
+
+    def test_int_004_c5_2_payments_stored_before_the_rule_are_fixed(self):
+        from data_load.transfers import reconcile_transfers
+        self.card("visa", [("2026-10-05", "COTO", -1000), ("2026-10-20", "SU PAGO", 400)])
+        self.run_sql("UPDATE transactions SET category='Other/Uncategorized', flow_type='refund', "
+                     "excluded_from_budget=0, macro_group='10% Leisure & Others' WHERE description='SU PAGO'")
+        with db.fresh_connection() as conn:
+            reconcile_transfers(conn)
+            conn.commit()
+            row = conn.execute("SELECT category, flow_type, excluded_from_budget FROM transactions "
+                               "WHERE description='SU PAGO'").fetchone()
+        self.assertEqual(tuple(row), ("Payment", "transfer", 1))
+
     # INT-003 c11: dollars are not income; the ARS that lands from a dollar sale is
     def test_c11_1_dollar_credits_are_not_income(self):
         self.load("bank", [("2026-10-01", "ACME HABERES", 5000), ("2026-10-02", "ACME FREELANCE", 300)])
