@@ -293,3 +293,25 @@ Retirement and car plans charged to a card counted as savings in 20/70/10 and al
 | `003-c10-1` | Income `5,000`; supermarket `1,000`, retirement `200`, and car plan `300` on a card | Expenses `1,000`, savings rate `80%`, and `500` in 20% Savings & Invest |
 | `003-c10-2` | The same card bill | **To pay** is `1,500`, and both plans are in Base Expenses |
 | `003-c10-3` | The same month in the chart and the assistant | `1,000` in both |
+
+---
+
+## Cycle 11 — Dollars Are Not Income
+
+- **Cycle status**: `in_progress` (decided by the user; implemented; pending independent verification)
+- **Depends On**: `INT-003 c10`
+- **Invariants**: `INV-01`, `INV-02`
+- **Owner Roles**: `analytics-specialist`
+
+### Problem
+Dollar credits in bank accounts counted as income, and the dollars are converted again when they land in ARS.
+
+### Contract
+1. Budget and savings-rate income counts ARS only. Dollar credits are not income.
+2. The ARS that lands in an ARS account from a dollar sale in Balanz is income, because the user handles the exchange there.
+3. Dollar expenses still count, in their own currency.
+
+### Acceptance Criteria
+| ID | Given | Then |
+|---|---|---|
+| `003-c11-1` | ARS salary `5,000`, ARS `300` landing from Balanz, and USD `200` credit | Income is `5,300 ARS` and `0 USD` |
