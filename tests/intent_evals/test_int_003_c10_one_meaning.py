@@ -61,6 +61,14 @@ class OneMeaningTest(month_close.TestMonthClose):
         reply = self.query(answer_question, "¿Cuánto gasté en seguro de vida en octubre 2026?")["reply"]
         self.assertIn("ARS 200.00", reply)
 
+    # INT-003 c11: dollars are not income; the ARS that lands from a dollar sale is
+    def test_c11_1_dollar_credits_are_not_income(self):
+        self.load("bank", [("2026-10-01", "ACME HABERES", 5000), ("2026-10-02", "ACME FREELANCE", 300)])
+        self.load("usd", [("2026-10-03", "ACME USD", 200)], currency="USD")
+        flow = self.query(analysis.get_cash_flow_summary, month="2026-10")["totals"]["by_currency"]
+        self.assertEqual(flow["ARS"]["income"], 5300.0)
+        self.assertEqual(flow.get("USD", {}).get("income", 0.0), 0.0)
+
     # INT-004 c4
     def test_int_004_c4_1_a_statement_without_network_is_the_same_card(self):
         self.card("old", [("2026-09-20", "COTO", -700)], close="2026-10-01", network=None)

@@ -52,7 +52,7 @@ class _Case(unittest.TestCase):
 
     def totals(self, currency="ARS"):
         with self.connect() as conn:
-            return get_cash_flow_summary(conn, month="2026-07")["totals"]["by_currency"][currency]
+            return get_cash_flow_summary(conn, month="2026-07")["totals"]["by_currency"].get(currency, {})
 
     def savings(self, currency="ARS", **kwargs):
         with self.connect() as conn:
@@ -102,7 +102,7 @@ class TestCashFlowAndBudget(_Case):
         self.load(MONTH)
         self.load([("TRANSFERENCIA BALANZ", -100), ("ACREDITAMIENTO HABERES", 1_000)], currency="USD")
         self.assertEqual((self.savings("ARS"), self.savings("USD")), (600_000, 100))
-        self.assertEqual(self.totals("USD")["expenses"], 0)
+        self.assertEqual(self.totals("USD").get("expenses", 0), 0)  # no USD income or spend in this month
         with self.connect() as conn:
             db.upsert_fx_rate(conn, as_of_date="2026-07-31", ars_per_usd_mep=1000.0)
             conn.commit()
