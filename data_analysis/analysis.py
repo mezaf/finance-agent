@@ -774,6 +774,7 @@ def get_cash_flow_summary(
                    SUM(
                        CASE
                            WHEN COALESCE(flow_type, 'expense') = 'income' AND amount > 0
+                                AND UPPER(COALESCE(NULLIF(TRIM(currency), ''), 'ARS')) = 'ARS'
                            THEN amount
                            ELSE 0.0
                        END

@@ -359,12 +359,9 @@ class TestINT003BudgetVsActualNativeAndConverted(unittest.TestCase, _IsolatedFla
 
         # USD derived check (on_track)
         needs_usd = by_key[("70% Needs/Fixed Pays", "USD")]
-        self.assertEqual(needs_usd["target_source"], "income_20_70_10")
-        self.assertEqual(needs_usd["target"], 700.0)
+        # USD has no income of its own now (INT-003 c11), so there is no derived target
+        self.assertEqual(needs_usd["target_source"], "none")
         self.assertEqual(needs_usd["actual"], 100.0)
-        self.assertEqual(needs_usd["remaining"], 600.0)
-        self.assertAlmostEqual(needs_usd["pct_used"], 14.29, places=2)
-        self.assertEqual(needs_usd["burn_status"], "on_track")
 
         # Explicit 'default' target overridden by explicit month ('2026-07') target
         with db.fresh_connection(self.db_path) as conn:
@@ -416,8 +413,8 @@ class TestINT003BudgetVsActualNativeAndConverted(unittest.TestCase, _IsolatedFla
         self.assertEqual(missing_body["mode"], "native")
         self.assertIsNone(missing_body["fx_applied"])
 
-        # 2. Add FX rate 1000 ARS/USD -> total income = 1000 (ARS->USD) + 1000 (USD) = 2000 USD
-        #    70% Needs target = 1400 USD; actual = 595 (ARS->USD) + 100 (USD) = 695 USD
+        # 2. Add FX rate 1000 ARS/USD -> total income = 1000 ARS->USD (USD credits are not income, INT-003 c11)
+        #    70% Needs target = 700 USD; actual = 595 (ARS->USD) + 100 (USD) = 695 USD
         with db.fresh_connection(self.db_path) as conn:
             db.upsert_fx_rate(conn, as_of_date="2026-07-20", ars_per_usd_mep=1000.0)
 
@@ -428,30 +425,30 @@ class TestINT003BudgetVsActualNativeAndConverted(unittest.TestCase, _IsolatedFla
         self.assertEqual(usd_body["currency"], "USD")
         self.assertFalse(usd_body["fx_missing"])
         self.assertEqual(usd_body["fx_applied"]["rate"], 1000.0)
-        self.assertEqual(usd_body["cash_flow"]["totals"]["income"], 2000.0)
+        self.assertEqual(usd_body["cash_flow"]["totals"]["income"], 1000.0)
         self.assertEqual(usd_body["cash_flow"]["totals"]["expenses"], 915.0)
 
         usd_needs = next(
             m for m in usd_body["macro_groups"] if m["macro_group"] == "70% Needs/Fixed Pays"
         )
-        self.assertEqual(usd_needs["target"], 1400.0)
+        self.assertEqual(usd_needs["target"], 700.0)
         self.assertEqual(usd_needs["actual"], 695.0)
-        self.assertEqual(usd_needs["remaining"], 705.0)
-        self.assertAlmostEqual(usd_needs["pct_used"], 49.64, places=2)
-        self.assertEqual(usd_needs["burn_status"], "on_track")
+        self.assertEqual(usd_needs["remaining"], 5.0)
+        self.assertAlmostEqual(usd_needs["pct_used"], 99.29, places=2)
+        self.assertEqual(usd_needs["burn_status"], "watch")
 
-        # 3. convert_to=ARS -> total income = 2,000,000 ARS; 70% Needs target = 1,400,000 ARS; actual = 695,000 ARS
+        # 3. convert_to=ARS -> total income = 1,000,000 ARS (dollar credits are not income)
         ars_resp = self.client.get("/api/budget?month=2026-07&convert_to=ARS")
         self.assertEqual(ars_resp.status_code, 200)
         ars_body = ars_resp.get_json()
         self.assertEqual(ars_body["mode"], "converted")
         self.assertEqual(ars_body["currency"], "ARS")
-        self.assertEqual(ars_body["cash_flow"]["totals"]["income"], 2000000.0)
+        self.assertEqual(ars_body["cash_flow"]["totals"]["income"], 1000000.0)
         self.assertEqual(ars_body["cash_flow"]["totals"]["expenses"], 915000.0)
         ars_needs = next(
             m for m in ars_body["macro_groups"] if m["macro_group"] == "70% Needs/Fixed Pays"
         )
-        self.assertEqual(ars_needs["target"], 1400000.0)
+        self.assertEqual(ars_needs["target"], 700000.0)  # 70% of ARS income only (INT-003 c11)
         self.assertEqual(ars_needs["actual"], 695000.0)
 
 
